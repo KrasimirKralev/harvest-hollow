@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { startThrottle } from './throttle-proxy.mjs';
+import { chromePath } from './chrome-path.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(REPO, 'package.json'));
@@ -145,7 +146,7 @@ export const GPU_ARGS = {
 
 export function launch({ gpu = 'gl', hostRules = null, extra = [] } = {}) {
   return puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new', protocolTimeout: 900_000,
+    executablePath: chromePath(), headless: 'new', protocolTimeout: 900_000,
     args: ['--no-sandbox', ...(GPU_ARGS[gpu] || GPU_ARGS.gl), '--mute-audio', '--autoplay-policy=no-user-gesture-required',
       ...(hostRules ? [`--host-resolver-rules=${hostRules}`] : []), ...extra],
   });

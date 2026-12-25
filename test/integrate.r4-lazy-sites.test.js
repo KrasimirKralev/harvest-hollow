@@ -14,7 +14,7 @@ const code = (rel) => src(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\
 
 // file -> how many lazyImport( calls the patch put there
 const SITES = {
-  'public/js/ui/index.js': 1, // installPanels
+  'public/js/ui/index.js': 2, // installPanels, the bare field's "Plant all" (v2, first)
   'public/js/ui/social.js': 1, // the gift sheet
   'public/js/ui/harness/boot.js': 2, // Harvey and his words
   'public/js/i18n/core.js': 2, // every Bulgarian area and data table
@@ -22,14 +22,15 @@ const SITES = {
   'public/js/ui/panels/league.js': 1,
   'public/js/ui/panels/w4.js': 1,
   'public/js/ui/panels/market.js': 1,
-  'public/js/ui/panels/index.js': 1,
+  'public/js/ui/panels/index.js': 2, // one panel of its own, and later() for the shed and tidy up
   'public/js/ui/panels/building.js': 1,
   'public/js/render/objects-view.js': 1,
   'public/js/ui/toolbar.js': 1,
   'public/js/ui/qr-scan.js': 2,
   'public/js/ui/ideas.js': 1,
   'public/js/ui/harness/link.js': 2,
-  'public/js/ui/recap.js': 1,
+  'public/js/ui/recap.js': 2, // the weekly lines, "Bring it all in" (v2, moments)
+  'public/js/ui/levelup.js': 1, // the four pictures of version 2 (v2, first)
 };
 
 test('I4-01: each lazy import site of the breaker\'s table goes through lazyImport', () => {

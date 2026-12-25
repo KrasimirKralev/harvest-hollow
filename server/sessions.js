@@ -126,10 +126,13 @@ export class Sessions {
     if (!conn.closed) conn.out.push(JSON.stringify(msg), urgent);
   }
 
-  /** Queue one message to every joined connection (optionally except one pid). Serialized once. */
+  /**
+   * Queue one message to every joined connection (optionally except one pid). Serialized once. A connection whose welcome
+   * is being made (`greeting`) gets no delta: the welcome's state has it, and a client that came back would read it as a gap.
+   */
   broadcast(msg, exceptPid = null) {
     const s = JSON.stringify(msg);
-    for (const c of this.conns) if (c.pid && c.pid !== exceptPid) c.out.push(s);
+    for (const c of this.conns) if (c.pid && c.pid !== exceptPid && !(c.greeting && msg.t === MSG.DELTA)) c.out.push(s);
   }
 
   /**
@@ -291,6 +294,7 @@ export class Sessions {
     if (!this.engine.client(cid, pid, this.clock.now())) return this.deny(conn, ERR.BAD_HELLO);
     conn.pid = pid;
     conn.cid = cid;
+    conn.greeting = true;        // the first farmer online makes a balloon due (version 2): that delta is ahead of the welcome
     // The same tab reconnected while its old socket still looked alive: the old one is dead weight.
     for (const old of [...this.conns]) {
       if (old !== conn && old.cid === cid && old.pid === pid) {
@@ -328,6 +332,7 @@ export class Sessions {
     clearTimeout(conn.resyncTimer);
     conn.resyncTimer = null;
     this.engine.runDue();
+    conn.greeting = false;
     const rec = this.engine.client(conn.cid, conn.pid, this.clock.now());
     const msg = {
       t: MSG.WELCOME, proto: PROTOCOL_VERSION, pid: conn.pid, state: this.state, v: this.engine.v,

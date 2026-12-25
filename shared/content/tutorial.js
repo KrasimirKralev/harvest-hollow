@@ -36,7 +36,7 @@ export const TUTORIAL = {
     { id: 'sell_wheat', track: 'fields', text: 'Sell 10 Wheat at the Market Stand. Coins fly to the treasury.',
       quest: 'a2', task: { verb: 'sell', ref: 'wheat', qty: 10 } },
     { id: 'first_order', track: 'fields',
-      text: `Mabel's first order: ${FIRST_ORDER_WHEAT} Wheat. Orders pay more than the market, in coins and XP.`,
+      text: `Mabel's first order: ${FIRST_ORDER_WHEAT} Wheat. Orders pay more than the market, in coins and XP together.`,
       level: 2, quest: 'a4', task: { verb: 'fill', ref: 'order', qty: 1 } },
   ],
   barnyard: [
@@ -117,4 +117,7 @@ export const TUTORIAL = {
   /** Release 1.0 (M1a; ux-first#1): the coach retires at this farm level or after this many minutes of the player's
    * play (players[pid].play.n), whichever comes first (shared/rules/actions/tutorial.js coachRetired). */
   retire: { level: 6, playMin: 45 },
+  /** Version 2 (gameplay audit G5): the time a new farm's first Wheat and first Chicken Feed batch take, whatever cuts
+   * the farm has (shared/rules/first-steps.js says when each is over). */
+  first: { ms: 10_000 },
 };

@@ -14,8 +14,8 @@
 //   svgIcon(name, size?) -> SVGElement       the shell's inline SVG glyphs (GDD §7.3 dock + right edge)
 //   touchPlayer(controller?) -> bool         the player is on a phone or tablet (a touch last, or a coarse pointer)
 //   touchText(text, touch) -> string         "click" reads "tap" and "(G)" key hints drop out for a touch player
-import { assetUrl, assetPath, assetIntegrity } from '../net/asset-base.js';
-import { iconUrl } from '../render/icons.js';
+import { sheetUrl, assetPath, assetIntegrity } from '../net/asset-base.js';
+import { setIcon } from '../render/icons.js';
 import { portraitSpec, peekPortrait } from '../render/portrait.js';
 import { farm } from '../net/farm.js';
 import { fmtNum, fmtShort as i18nShort, fmtDuration as i18nDuration, lang, touchOf } from '../i18n/index.js';
@@ -94,7 +94,7 @@ export function tabCue(s) {
 export function icon(id, { size = 32, alt = '', cls = '' } = {}) {
   const img = document.createElement('img');
   img.className = `ic${cls ? ` ${cls}` : ''}`;
-  img.src = iconUrl(id, size * (globalThis.devicePixelRatio || 1) > 64 ? 128 : 64);
+  setIcon(img, id, size * (globalThis.devicePixelRatio || 1) > 64 ? 128 : 64);
   img.width = size;
   img.height = size;
   img.alt = alt;
@@ -198,10 +198,14 @@ const GLYPHS = {
   note: `<path d="M9 7h22l8 8v26H9z" fill="#FFF4D6" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M31 7v8h8" fill="#EFD49A" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M15 22h17M15 28h17M15 34h10" stroke="#8A6440" stroke-width="2.5" stroke-linecap="round"/>`,
-  book: `<path d="M24 12c-5-4-12-4-17-2v28c5-2 12-2 17 2 5-4 12-4 17-2V10c-5-2-12-2-17 2z" fill="#FFF4D6" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
-    <path d="M24 12v28" stroke="${INK}" stroke-width="2.5"/>`,
+  book: `<path d="M4 13h40v27c-6-2-15-2-20 2-5-4-14-4-20-2z" fill="#D8573F" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M24 11c-4-4-11-4-16-2v26c5-2 12-2 16 2 4-4 11-4 16-2V9c-5-2-12-2-16 2z" fill="#FFF4D6" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M24 11v26" stroke="${INK}" stroke-width="2.5"/><path d="M12 16c3-.8 5-.7 8 .4M12 22c3-.8 5-.7 8 .4M28 16.4c3-1.1 5-1.2 8-.4" fill="none" stroke="#C9A264" stroke-width="2" stroke-linecap="round"/>
+    <path d="M30 21l3-1.5 3 .5v8l-3-2-3 2.5z" fill="#5DAE3A"/>`,
   check: `<path d="M10 25l9 9 19-20" fill="none" stroke="${INK}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="M10 25l9 9 19-20" fill="none" stroke="#9BE06A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+  clock: `<circle cx="24" cy="24" r="17" fill="#FFF4D6" stroke="${INK}" stroke-width="3.5"/>
+    <path d="M24 14v11l7 4" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`,
   lock: `<rect x="10" y="21" width="28" height="21" rx="4" fill="#FFC83D" stroke="${INK}" stroke-width="2.5"/>
     <path d="M16 21v-6a8 8 0 0 1 16 0v6" fill="none" stroke="${INK}" stroke-width="2.5"/>
     <circle cx="24" cy="30" r="3" fill="${INK}"/><path d="M24 31v5" stroke="${INK}" stroke-width="2.5"/>`,
@@ -259,7 +263,7 @@ export function ensureStylesheet(href) {
     // the server's own hash of the file on a host page)
     const has = [...doc.querySelectorAll('link')].some((l) => assetPath(String(l.getAttribute('href') || '')).split('?')[0] === href);
     if (!has) {
-      const link = Object.assign(doc.createElement('link'), { rel: 'stylesheet', href: assetUrl(href) });
+      const link = Object.assign(doc.createElement('link'), { rel: 'stylesheet', href: sheetUrl(href) });
       const sri = assetIntegrity(href);
       if (sri) Object.assign(link, { integrity: sri, crossOrigin: 'anonymous' });
       doc.head.append(link);
@@ -319,6 +323,11 @@ export function playerMark(pid, player, { size = 18, title = null } = {}) {
   return el;
 }
 
+/** New words in `el`, only if they are new: a rolling "7.2M" says the same sixty times, and each write is a style pass. */
+export function say(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 /**
  * Count up/down a number in a text node over `ms` (outCubic); instant under reduced motion. A new value while a roll
  * runs re-targets it from the number on screen (one rAF loop per element, never a restart from the old target).
@@ -332,7 +341,7 @@ export function rollNumber(el, to, { ms = 400, format = fmt } = {}) {
   if (shown === to || still) {
     if (el._rollRaf) { cancelAnimationFrame(el._rollRaf); el._rollRaf = 0; }
     el._rollAt = to;
-    el.textContent = format(to);
+    say(el, format(to));
     return;
   }
   el._rollSpec = { from: shown, to, t0: performance.now(), ms, format };
@@ -343,7 +352,7 @@ export function rollNumber(el, to, { ms = 400, format = fmt } = {}) {
     const e = 1 - (1 - k) ** 3;
     const v = Math.round(r.from + (r.to - r.from) * e);
     el._rollAt = v;
-    el.textContent = r.format(v);
+    say(el, r.format(v));
     el._rollRaf = k < 1 ? requestAnimationFrame(step) : 0;
   };
   el._rollRaf = requestAnimationFrame(step);
@@ -402,24 +411,34 @@ export function menuCloseHooks({ wrap, isOpen, close, panels = null, win = globa
 }
 
 /**
- * Shrink a one-line label until it fits its box (QA r1 S-07: "Царевиц(а)" cut in the 360 phone bar's tool slot): the
- * font size steps down to what the box holds, never under `min` of the CSS size. The label must be a block (or
- * inline-block) with `max-width: 100%` so its clientWidth is the room it has. Measured once per text (a layout read:
- * never per frame; whoever changes the room clears `data-fit`); false when the label is not on screen.
+ * Fit a one-line label into its box (QA r1 S-07: "Царевиц(а)" cut in the 360 phone bar's tool slot). Its letters keep their
+ * size (13 px is the least a phone shows; a shrunk name stood at 9 to 11, QA v2 r1 N-6): they move closer; what is still too
+ * wide goes on two lines when it has two words (.two), else it is set narrower. The label must be a block with
+ * `max-width: 100%`, so its clientWidth is the room it has. Measured once per text (a layout read: never per frame; whoever
+ * changes the room clears `data-fit`); false when the label is not on screen.
  */
-export function fitLabel(el, { min = 0.72 } = {}) {
+export function fitLabel(el) {
   // the cache key is the text alone: no layout read on a render that changed nothing (qa2 CL-05); a size change
   // clears `data-fit` (the toolbar's ResizeObserver) and the label is measured again
   if (!el || el.dataset.fit === el.textContent) return true;
   if (typeof el.getClientRects !== 'function' || !el.getClientRects().length) return false;
   const key = el.textContent;
-  el.style.fontSize = '';
+  unfitLabel(el);
   const cw = el.clientWidth;
-  const sw = el.scrollWidth;
-  if (cw > 0 && sw > cw) {
-    const fs = parseFloat(globalThis.getComputedStyle?.(el)?.fontSize) || 13;
-    el.style.fontSize = `${Math.max(fs * min, Math.floor(((fs * cw) / sw) * 10) / 10)}px`;
+  if (cw > 0 && el.scrollWidth > cw) {
+    el.style.letterSpacing = '-.06em';
+    const sw = el.scrollWidth;
+    if (sw > cw) {
+      if (/\s/.test(key.trim())) el.classList.add('two');
+      else { el.classList.add('narrow'); el.style.transform = `scaleX(${Math.max(0.8, Math.floor((cw / sw) * 100) / 100)})`; }
+    }
   }
   el.dataset.fit = key;
   return true;
+}
+
+/** Back to the label's own look (it is no longer a phone's, or its text or its room changed). */
+export function unfitLabel(el) {
+  el.classList.remove('two', 'narrow');
+  el.style.letterSpacing = el.style.transform = '';
 }

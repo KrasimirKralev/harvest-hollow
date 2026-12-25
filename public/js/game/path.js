@@ -22,6 +22,16 @@ export const CLEARANCE = 0.26;
 const SQRT2 = Math.SQRT2;
 
 let cache = { key: null, grid: null };
+let land = { key: null, mask: null };
+/** Which tiles are the farm's own land (v2: asked once per piece of land, not with every fence that is placed). */
+function landMask(state, key) {
+  if (land.key === key) return land.mask;
+  const n = WORLD_TILES;
+  const mask = new Uint8Array(n * n);
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) if (inLand(state, x, z)) mask[z * n + x] = 1;
+  land = { key, mask };
+  return mask;
+}
 
 /** The walk cost of every tile of the world (0 = solid or off the farm's land). */
 export function walkGrid(state) {
@@ -29,13 +39,14 @@ export function walkGrid(state) {
   const key = `${state.farm.expansions.join(',')}|${JSON.stringify(state.farm.restore ?? null)}`;
   if (cache.grid && cache.tiles === tiles && cache.key === key) return cache.grid;
   const n = WORLD_TILES;
+  const mask = landMask(state, key);
   const cost = new Float32Array(n * n);
   const plot = new Uint8Array(n * n);
   const objs = state.farm.objects;
   for (let z = 0; z < n; z++) {
     for (let x = 0; x < n; x++) {
       const i = z * n + x;
-      if (!inLand(state, x, z)) continue;
+      if (!mask[i]) continue;
       const id = tiles.object[i];
       if (id) {
         const o = Object.hasOwn(objs, id) ? objs[id] : null;

@@ -3,9 +3,12 @@
 // the capacity upgrade and buying more. Opened with args { id } = a home or one of its animals; args.focus 'room'
 // scrolls to the room step.
 import { itemOf, MASTERY, COOP, BOOSTS } from '../../../../shared/content/index.js';
-import { h, icon, fmt, fmtDuration, createKit, bar, chip, empty, pill, ribbonTag, stars, price, placeTitle, listRole } from './kit.js';
+import { h, icon, svgIcon, fmt, fmtDuration, createKit, bar, chip, empty, pill, ribbonTag, stars, price, placeTitle, listRole } from './kit.js';
 import { homeView, levelOf, starsOf, priceOf, durationText, placedOf, hurryQuote, blockerText } from './model.js';
 import { I } from './intents.js';
+import { viewCtx } from './core.js';
+import { planTend, feedEverybody } from '../../../../shared/rules/actions/animals.js';
+import { ERR } from '../../../../shared/net/protocol.js';
 import { rosette } from './art.js';
 import { m1bSection } from './animals-m1b.js';
 import { homeGrowth, growthTiles, buyQuote } from './w4b-rules.js';
@@ -14,6 +17,25 @@ import { pairOf } from './w5-rules.js';
 import { t, N, Q, list, getters, name as cname } from '../../i18n/index.js';
 
 const lazy = (f) => ({ type: () => f().type, args: () => f().args });
+
+/**
+ * What one tap does in this home (version 2, M4): its goods collected and everybody fed, feed bought where the Barn has
+ * none. { feed, collect, coins, code } as feedEverybody() says it for the whole farm. Pure.
+ */
+export function tendHome(state, id, ctx) {
+  const plan = (s) => planTend(s, { ids: [id], buy: true }, ctx, 'both');
+  const eat = (q) => q.ok.filter((a) => q.how[a].feed).length;
+  const p = plan(state);
+  // too few coins for everybody: the same question with coins enough says how many are hungry and what all of them cost
+  const w = Object.keys(p.short).length ? plan({ ...state, farm: { ...state.farm, wallet: { ...state.farm.wallet, coins: Number.MAX_SAFE_INTEGER } } }) : p;
+  const { code } = p;
+  return { feed: eat(p), hungry: eat(w), collect: p.ok.filter((a) => p.how[a].collect).length, coins: code === ERR.NO_COINS ? w.coins : p.coins,
+    need: Math.max(0, w.coins - state.farm.wallet.coins), code };
+}
+/** "Collect and feed all ◎ 934", "Feed 3 of 5 ◎ 36": the words of what it does and the coins it takes. */
+const tendLabel = (p) => [p.feed && p.feed < p.hungry ? t(p.collect ? 'v2-playui.ani.tendSome' : 'v2-playui.ani.feedSome', { n: p.feed, all: p.hungry })
+  : t(!p.feed && p.collect ? 'v2-rules.btn.collectAll' : p.collect ? 'v2-rules.btn.tendAll' : 'v2-rules.btn.feedAll'),
+  p.coins > 0 ? h('span.pn-cost', svgIcon('coin', 18), fmt(p.coins)) : null].filter(Boolean);
 
 const STATUS = getters({
   baby: () => t('farm.ani.status.baby'),
@@ -30,7 +52,7 @@ export const animalsPanel = {
     return v ? placeTitle(v.def.id, v.name) : t('farm.ani.title');
   },
   size: 'wide',
-  topics: ['objects', 'inventory', 'wallet', 'xp', 'mastery', 'keep'],
+  topics: ['objects', 'inventory', 'wallet', 'xp', 'mastery', 'keep', 'names'],
   mount(body, ctx) {
     const kit = createKit(ctx);
     const view = () => homeView(ctx.store.state, ctx.args.id, ctx.now());
@@ -40,9 +62,15 @@ export const animalsPanel = {
       const v = view();
       const g = v && homeGrowth(ctx.store.state, v.id);
       return v && [v.cap, v.animals.map((a) => [a.id, a.status, a.end, a.cycle, a.petBy, a.name, a.refundable]), v.feeds, levelOf(ctx.store.state),
+        tendHome(ctx.store.state, v.id, viewCtx(ctx.store)), everybody(),
         g && [g.code, g.next, g.coins, g.grows, g.blockers], pairSig(ctx.store.state, v.id, ctx.now(), pairSel)];
     };
     const update = kit.memo(body, sig, render);
+    /** Every other home with something to do, for "All homes": [homes, coins], or null. */
+    const everybody = () => {
+      const p = feedEverybody(ctx.store.state, viewCtx(ctx.store));
+      return p.code === null && p.homes.some((x) => x !== view()?.id) ? [p.homes.length, p.coins, p.homes, Object.keys(p.short).length > 0] : null;
+    };
 
     function render() {
       body.replaceChildren();
@@ -53,6 +81,7 @@ export const animalsPanel = {
       const sp = v.species[0];
       const mastery = sp ? starsOf(st, 'animals', sp.id) : null;
       const prize = prizeLine(v);
+      const all = everybody();
       body.append(
         h('div.pn-bhead',
           h('div.pn-bhead-art', icon(v.def.id, { size: 72 })),
@@ -69,7 +98,10 @@ export const animalsPanel = {
               rosette(prize.next ? 1 : 2, 18), prize.next ? bar(prize.next.cycle / prize.at, null, 'pn-thin pn-ribbonbar') : null, h('small', prize.text)) : null)),
           h('div.pn-bhead-acts',
             // a colony eats nothing: its one button collects (QA r1 P-21: "Feed all" beside "Bees need no feed")
-            kit.button({ label: sp && sp.feed === null ? t('farm.ani.collectAll') : t('farm.ani.tendAll'), glyph: 'check', cls: 'btn--sun', ...lazy(() => I.tend(v.id)), data: { tend: v.id },
+            kit.button({ label: sp && sp.feed === null ? t('farm.ani.collectAll') : tendLabel(tendHome(st, v.id, viewCtx(ctx.store))), glyph: sp && sp.feed === null ? 'check' : null, cls: 'btn--sun pn-tendgo',
+              ...lazy(() => (sp && sp.feed === null ? I.tend(v.id) : I.tendAll([v.id]))), data: { tend: v.id }, key: `tend-${v.id}`,
+              // some are hungry and the coins are gone: the reason with how many more it takes
+              gate: () => { const p = tendHome(ctx.store.state, v.id, viewCtx(ctx.store)); return p.code === ERR.NO_COINS ? { code: p.code, hint: { coins: p.need } } : null; },
               hint: () => {
                 const cur = view();
                 const left = cur && Number.isFinite(cur.nextAt) ? cur.nextAt - ctx.now() : null;
@@ -78,7 +110,9 @@ export const animalsPanel = {
                   texts: { NOT_READY: left !== null ? t('farm.ani.allTended', { what, prod: prodName(sp?.product), d: fmtDuration(left) }) : t('market.relic.noneToTend') } };
               } }),
             sp && sp.feed === null ? null : kit.button({ label: t('farm.ani.petAll'), glyph: 'hand', cls: 'pn-sm btn--sky', ...lazy(() => I.pet(v.id)), data: { pet: v.id },
-              hint: { done: t('farm.ani.allPetted') } }))),
+              hint: { done: t('farm.ani.allPetted') } }),
+            all ? kit.button({ label: [t(all[3] ? 'v2-playui.ani.someHomes' : 'v2-playui.ani.allHomes', { n: all[0] }), all[1] > 0 ? h('span.pn-cost', svgIcon('coin', 16), fmt(all[1])) : null].filter(Boolean), cls: 'pn-sm btn--paper', ...lazy(() => I.tendAll(everybody()?.[2] ?? [v.id])),
+              data: { tend: 'all' }, key: 'tend-all', title: t(all[3] ? 'v2-playui.ani.someHomesTip' : 'v2-playui.ani.allHomesTip') }) : null)),
         // Element.append(null) prints "null": a colony has no ❤ card (QA r1 P-02), so every part that may be absent is
         // filtered out
         ...[pairSection(ctx, kit, v.id, pairSel),
@@ -160,7 +194,8 @@ export const animalsPanel = {
             if (save && v && v !== a.name) { const it = I.nameAnimal(a.id, v); ctx.act(it.type, it.args); }
             input.replaceWith(btn);
           };
-          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
+          // the key ends here: the field leaves, the focus goes to the sheet's ✕, and the same Enter pressed it (QA r3 D3-3)
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } if (e.key === 'Escape') { e.stopPropagation(); done(false); } });
           input.addEventListener('blur', () => done(true));
           btn.replaceWith(input);
           input.focus();

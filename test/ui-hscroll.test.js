@@ -82,7 +82,7 @@ test('every rule that lets a row scroll sideways (overflow-x: auto) names a row 
 test('wiring: the HUD loads the helper through the lazy door after it is up; it is not in the boot\'s eager graph', () => {
   const hud = fs.readFileSync(path.join(ROOT, 'public/js/ui/hud.js'), 'utf8');
   assert.match(hud, /import \{[^}]*\blazyImport\b[^}]*\} from '\.\.\/net\/lazy\.js';/);
-  assert.match(hud, /setTimeout\(\(\) => lazyImport\('hscroll', \(\) => import\('\.\/hscroll\.js'\)\)/);
+  assert.match(hud, /setTimeout\(\(\) => lazyImport\('hscroll', \(\) => import\('\.\/hscroll\.js'\)[,)]/);
   const quiet = { info() {}, warn() {}, error() {}, log() {} };
   const page = String(new StaticFiles({ root: ROOT, log: quiet }).indexHtml().body);
   assert.ok(page.includes('rel="modulepreload"'), 'the page preloads its graph');

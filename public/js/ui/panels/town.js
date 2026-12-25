@@ -9,13 +9,13 @@
 import { CONTENT, TOWN_PROJECT_RULES, itemOf, defOf } from '../../../../shared/content/index.js';
 import * as TW from '../../../../shared/rules/actions/town.js';
 import { systemLive } from '../../../../shared/rules/coop.js';
-import { h, icon, svgIcon, fmt, fmtShort, playerMark, createKit, fill, hintable, phoneTitle } from './kit.js';
+import { h, icon, svgIcon, fmt, playerMark, createKit, fill, price, hintable, phoneTitle } from './kit.js';
 import { levelOf, available } from './core.js';
 import { s as sv } from './art.js';
 import { actionOf, banner, speech, lockedBody, leftText, need, toTop, fairView, fmtPts, tParts, num } from './fair.js';
 import { bargeView } from './barge.js';
 import { townsfolkView } from './townsfolk.js';
-import { t, ctext, name as cname } from '../../i18n/index.js';
+import { t, ctext, fmtPct, name as cname } from '../../i18n/index.js';
 import { FESTIVAL_PAVILION } from '../../../../shared/content/index.js';
 
 /** A Town Project's name and words in the language in effect (authored: the names table; the Festival Pavilion's tiers:
@@ -99,6 +99,14 @@ export function townView(state, pid, now) {
   const built = projects.filter((p) => p.status === 'built');
   return { live, open, unlock: R.unlock, level, has: Boolean(tw), projects, cur, built: pavilion ? [...built, pavilion] : built,
     donors, more, waiting, made, need: R.goods, pavilionTiers: tiers };
+}
+
+/** How much of the open project is in, 0..1: its goods and its coins weigh the same; all of it once the village builds. */
+export function builtPart(c) {
+  if (c.stage !== 'gathering') return 1;
+  const need = c.goods.reduce((n, g) => n + g.qty, 0);
+  const got = c.goods.reduce((n, g) => n + g.given, 0);
+  return ((need ? got / need : 1) + (c.need ? c.funded / c.need : 1)) / 2;
 }
 
 /** The village's badge: '!' when the barn can give something the open project still needs. Pure. */
@@ -350,15 +358,16 @@ export const townPanel = {
         ? h('button.btn.btn--paper.btn--small.wk-board-link', { type: 'button', 'data-sfx': 'own', on: { click: () => ctx.ui.panels.open('townsfolk') } },
           svgIcon('letter', 20), t('weekly.town.board'))
         : null;
+      // (v2) the picture of what is being built and the one thing to do come first; the village so far stands below
+      const village = h('section.wk-village-sec', banner('e', t('weekly.town.banner'), v.pavilionTiers ? t('weekly.town.bannerPavilion', { n: v.pavilionTiers })
+        : t('weekly.town.bannerSub', { n: v.built.length, of: v.projects.length }), { chip: board }),
+      (() => { const sw = stripWindow(v.projects); // a phone scrolls the village sideways: the keyboard can too (a named, focusable region; axe scrollable-region-focusable)
+        return h('div.wk-village-wrap', { role: 'region', tabindex: '0', 'aria-label': t('weekly.town.villageAria') }, villageStrip(sw.list, { more: sw.after + v.more })); })());
       fill(body,
-        banner('e', t('weekly.town.banner'), v.pavilionTiers ? t('weekly.town.bannerPavilion', { n: v.pavilionTiers })
-          : t('weekly.town.bannerSub', { n: v.built.length, of: v.projects.length }),
-          { chip: board }),
-        (() => { const sw = stripWindow(v.projects); // a phone scrolls the village sideways: the keyboard can too (a named, focusable region; axe scrollable-region-focusable)
-          return h('div.wk-village-wrap', { role: 'region', tabindex: '0', 'aria-label': t('weekly.town.villageAria') }, villageStrip(sw.list, { more: sw.after + v.more })); })(),
         h('div.wk-town-cols',
-          h('section.wk-col', speech('ollie', ollieLine(v), null, 64), c ? projectCard(st, v, c, now) : waitingCard(v)),
-          h('section.wk-col.wk-side', c ? rewardCard(c) : null, builtCard(v))));
+          h('section.wk-col', c ? leadCard(st, v, c, now) : null, speech('ollie', ollieLine(v), null, 64), c ? goodsCard(st, v, c) : waitingCard(v)),
+          h('section.wk-col.wk-side', c ? rewardCard(c) : null, builtCard(v))),
+        village);
       kit.refresh();
       kit.tick();
     }
@@ -384,43 +393,54 @@ export const townPanel = {
           : h('div.wk-good-acts',
             kit.button({ label: t('weekly.town.giveN', { n: 1 }), cls: 'btn--small btn--paper', key: `tg:${g.item}:1`, type: gT, args: { item: g.item, qty: 1 },
               hint: need(g.item, 1), data: { give: g.item } }),
-            can > 1 ? kit.button({ label: t('weekly.town.giveN', { n: can }), cls: 'btn--small btn--sun', key: `tg:${g.item}:n`, type: gT,
+            can > 1 ? kit.button({ label: t('weekly.town.giveN', { n: can }), cls: 'btn--small', key: `tg:${g.item}:n`, type: gT,
               args: { item: g.item, qty: can } }) : null));
     }
 
+    /** The coins: the bar in the givers' colours, a tenth at a tap with its price on it, the rest beside it once it fits. */
     function fundEl(st, c) {
       const fT = fundType();
       const coins = st.farm.wallet.coins;
-      const tenth = Math.max(1, Math.ceil(c.need / 10));
-      const steps = [...new Set([Math.min(tenth, c.coinsLeft), Math.min(c.coinsLeft, coins)].filter((n) => n > 0))].sort((a, b) => a - b);
-      const label = (n) => (n >= c.coinsLeft ? t('weekly.town.fundRest', { n: fmtShort(n) }) : t('weekly.town.giveCoins', { n: fmtShort(n) }));
+      const tenth = Math.min(c.coinsLeft, Math.max(1, Math.ceil(c.need / 10)));
+      const pay = (n, words, cls, i) => kit.button({ label: h('span.wk-pay', h('span', words), price({ coins: n })), cls, key: `tf:${i}`, type: fT, args: { coins: n },
+        data: { fund: String(n) }, hint: { coins: Math.max(0, n - coins) } });
+      const last = tenth >= c.coinsLeft;
       return h('div.wk-fund',
         h('div.wk-fund-head', svgIcon('coin', 26), h('b', t('weekly.town.funding')), h('span', t('weekly.town.coinsOf', { n: c.funded, of: c.need }))),
         h('span.wk-fund-bar', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(c.need), 'aria-valuenow': String(c.funded),
           'aria-label': t('weekly.town.coinsOf', { n: c.funded, of: c.need }) },
         ...fundSegments(st, c).map((sg) => h('i', { style: { '--who': sg.color, '--w': String(sg.w) }, title: sg.title }))),
         c.coinsLeft > 0
-          ? h('div.wk-fund-acts', ...steps.map((n, i) => kit.button({ label: label(n), cls: `btn--small ${i === steps.length - 1 ? 'btn--sun' : 'btn--paper'}`,
-            key: `tf:${i}`, type: fT, args: { coins: n }, data: { fund: String(n) }, hint: { coins: Math.max(0, n - coins) } })),
-          coins <= 0 ? h('small', t('weekly.town.emptyPurse')) : null)
+          ? h('div.wk-fund-acts', pay(tenth, last ? t('v2-yard.town.last') : t('v2-yard.town.tenth', { pct: fmtPct(10) }), 'wk-pay-lead', 0),
+            !last && coins >= c.coinsLeft ? pay(c.coinsLeft, t('v2-yard.town.last'), 'btn--paper', 1) : null)
           : h('p.wk-fund-ok', svgIcon('check', 18), t('weekly.town.funded')));
     }
 
-    function projectCard(st, v, c, now) {
+    /** What is being built: its picture fills with colour as goods and coins come in; under it the tenth to pay. */
+    function leadCard(st, v, c, now) {
       const gathering = c.stage === 'gathering';
       const when = c.readyAt > now ? t('weekly.town.readyIn', { left: leftText(c.readyAt, now) })
         : c.stage === 'built' ? t('weekly.town.lightsUp') : t('weekly.town.tomorrow');
-      return h('section.wk-project', { dataset: { project: c.id ?? '' } },
-        h('div.wk-project-head', c.souvenir ? icon(c.souvenir, { size: 56 }) : null,
-          h('div', h('small', t('weekly.town.projectN', { n: c.n, of: v.projects.length + v.more })), h('h3', c.name), c.text ? h('p', c.text) : null)),
-        stagesEl(c),
-        gathering ? null : h('div.wk-building', svgIcon('hammer', 30),
+      const p = builtPart(c);
+      const pic = c.souvenir ?? 'ferry_landing_souvenir';
+      return h('section.wk-project.wk-lead', { dataset: { project: c.id ?? '' } },
+        h('div.wk-lead-art', { style: { '--p': String(p) }, role: 'img', 'aria-label': `${c.name}: ${fmtPct(Math.floor(p * 100))}` },
+          h('span.wk-lead-pic', icon(pic, { size: 132, cls: 'ghost' }), icon(pic, { size: 132, cls: 'real' })),
+          h('b.wk-lead-pct', fmtPct(Math.floor(p * 100)))),
+        h('div.wk-project-head', h('div', h('small', t('weekly.town.projectN', { n: c.n, of: v.projects.length + v.more })), h('h3', c.name), c.text ? h('p', c.text) : null)),
+        gathering ? fundEl(st, c) : h('div.wk-building', svgIcon('hammer', 30),
           h('div', h('b', c.stage === 'built' ? t('weekly.line.townDone', { name: c.name }) : t('weekly.town.building', { name: c.name })), h('span', when))),
-        gathering ? h('h4.wk-sub', t('weekly.town.goodsHead'), h('small', t('weekly.town.goodsNote'))) : null,
-        gathering ? h('div.wk-goods', ...(c.goods.length ? c.goods.map((g) => goodRow(st, g)) : [h('p.wk-muted', t('weekly.town.writing'))]))
-          : null,
-        gathering ? fundEl(st, c) : null,
-        Object.keys(v.donors).length ? donorsEl(st, v) : null);
+        stagesEl(c));
+    }
+
+    function goodsCard(st, v, c) {
+      const gathering = c.stage === 'gathering';
+      const donors = Object.keys(v.donors).length ? donorsEl(st, v) : null;
+      if (!gathering) return donors ? h('section.wk-project', donors) : null;
+      return h('section.wk-project',
+        h('h4.wk-sub', t('weekly.town.goodsHead'), h('small', t('weekly.town.goodsNote'))),
+        h('div.wk-goods', ...(c.goods.length ? c.goods.map((g) => goodRow(st, g)) : [h('p.wk-muted', t('weekly.town.writing'))])),
+        donors);
     }
 
     function donorsEl(st, v) {

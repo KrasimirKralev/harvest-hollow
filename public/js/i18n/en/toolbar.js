@@ -112,6 +112,7 @@ export default {
   'toolbar.carry.rotateTip': 'Turn it a quarter',
   'toolbar.carry.cancel': 'Cancel (Esc)',
   'toolbar.carry.putBack': 'Put it back',
+  'toolbar.hint.pick': 'Pick what to move',
   // "Finish now" for crops (ui/crop-hurry.js)
   'toolbar.hurry.locked': 'Finish now opens at level {level}',
   'toolbar.hurry.need': { one: 'Need {n} more Acorn', other: 'Need {n} more Acorns' },

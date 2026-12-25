@@ -1,20 +1,22 @@
-// The landing page's pictures (public/landing.html: the "Screenshots" viewer, the wide logo), made from the game itself:
-// a multi-mode host on --port (default 4103) with the level-12 QA fixture farm (test/fixtures/save-m1a-l12.json, its
-// farmers renamed Ana and Leo) as one farm, both farmers connected, one headless Chrome. Writes WebP into
-// public/assets/landing/:
+// The landing page's pictures (public/landing.html: the "Screenshots" viewer, the wide logo) and the README's, made from
+// the game itself: a multi-mode host on --port (default 4103) with the staged winter farm of tools/landing-farm.mjs
+// (level 26, Winter Lights, invented names; nobody's save), both farmers connected (a desktop and an iPhone 13), one
+// headless Chrome on the machine's own GPU. Writes WebP into public/assets/landing/:
 //   shot-<n>-<name>.webp (1600 x 1000), shot-<n>-<name>_960.webp      the five screenshots
 //   logo-wide_560.webp, logo-wide_880.webp, logo-wide_1120.webp        the wide logo (srcset), from assets/art/logo-wide.png
-// Encoding is Chrome's own (canvas.toDataURL('image/webp')): no image dependency. The orbiting farm in the page's orb
+// Encoding is Chrome's own (canvas.toDataURL('image/webp')): no image dependency. The orbiting farm in the page's globe
 // comes from tools/landing-video.mjs.
 //
-//   node tools/landing-assets.mjs [--port 4103] [--only logo|shots] [--keep <dir>]   (--keep: also the raw PNGs)
-import { spawn } from 'node:child_process';
+//   node tools/landing-assets.mjs [--port 4103] [--only logo|shots] [--keep <dir>] [--hero <dir>]
+//        --keep: also every scene as PNG (the five, and the ones only the README shows)
+//        --hero: the README's moving picture: one swipe of the Hand over the field, frame by frame (f<nnn>.png and
+//                frames.json with each frame's milliseconds)
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
+import { CHROME, hostFarm } from './landing-farm.mjs';
+import { scratchDir } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -25,14 +27,17 @@ const port = Number(args.port || 4103);
 if (port === 3000 || port === 3300) throw new Error('ports 3000 and 3300 are reserved for the real services');
 const OUT = path.join(ROOT, 'public', 'assets', 'landing');
 const KEEP = typeof args.keep === 'string' ? path.resolve(args.keep) : null;
+const HERO = typeof args.hero === 'string' ? path.resolve(args.hero) : null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
-if (KEEP) fs.mkdirSync(KEEP, { recursive: true });
+for (const d of [KEEP, HERO]) if (d) fs.mkdirSync(d, { recursive: true });
 const written = [];
 
 const W = 1280;
 const H = 800;
 const DSF = 1.25;          // 1600 x 1000 masters
+/** The five on the page, in this order: js/landing.js SHOTS names the same files. */
+const SHOTS = ['farm', 'together', 'night', 'machines', 'phone'];
 
 /** PNG bytes -> WebP bytes at `width` (the height follows), encoded by the page's canvas. */
 async function webp(page, png, width, quality = 0.8) {
@@ -76,57 +81,16 @@ async function logos(browser) {
   await page.close();
 }
 
-// ---- the fixture farm on a multi-mode host -------------------------------------------------------------------------
-let server = null;
-let serverLog = '';
-async function startServer(dataDir) {
-  serverLog = '';
-  server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), HH_MODE: 'multi', HH_DATA_DIR: dataDir,
-    HH_DEV: '1', NODE_ENV: 'development', HH_TZ: 'Europe/Sofia', HH_FARM_IDLE_MS: '3600000' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  server.stdout.on('data', (d) => { serverLog += d; });
-  server.stderr.on('data', (d) => { serverLog += d; });
-  for (let i = 0; i < 150 && !serverLog.includes('running at') && server.exitCode === null; i++) await sleep(100);
-  if (!serverLog.includes('running at')) throw new Error(`server did not start: ${serverLog.slice(-800)}`);
-}
-async function stopServer() {
-  const s = server;
-  server = null;
-  if (!s || s.exitCode !== null) return;
-  s.kill('SIGTERM');
-  await new Promise((r) => s.once('exit', r));
-}
-
-/** A farm made through the API, then its save replaced by the fixture (two farmers, fresh tokens). */
-async function fixtureFarm(dataDir) {
-  await startServer(dataDir);
-  const res = await fetch(`http://localhost:${port}/api/farms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-  const { id } = await res.json();
-  await stopServer();
-  const dir = path.join(dataDir, 'farms', id);
-  for (const f of fs.readdirSync(dir)) if (/journal|^backups?$/.test(f)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
-  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/save-m1a-l12.json'), 'utf8'));
-  const st = fx.state;
-  st.players.p1.name = 'Ana';
-  st.players.p2.name = 'Leo';
-  st.farm.name = 'Willow Creek';
-  const tokens = { p1: crypto.randomBytes(32).toString('hex'), p2: crypto.randomBytes(32).toString('hex') };
-  const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
-  const at = fx.now ?? Date.now();
-  fs.writeFileSync(path.join(dir, 'farm.json'), JSON.stringify({ schema: st.schema, savedAt: at, version: st.meta.version, state: st,
-    server: { auth: { p1: { tokenHash: hash(tokens.p1) }, p2: { tokenHash: hash(tokens.p2) } }, clients: {}, clock: { lastNow: at } } }));
-  const metaFile = path.join(dir, 'farm-meta.json');
-  fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf8')), members: 2, reserve: null, lastSeenAt: Date.now() }));
-  await startServer(dataDir);
-  return { id, tokens };
-}
-
+// ---- the farm, two farmers, the scenes ------------------------------------------------------------------------------
+let host = null;
 async function farmer(browser, farm, pid, device) {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
   if (device) await page.emulate(device); else await page.setViewport({ width: W, height: H, deviceScaleFactor: DSF });
   page.on('pageerror', (e) => console.error(`${pid} pageerror: ${e.message}`));
   await page.evaluateOnNewDocument((id, p, t) => {
-    try { localStorage.setItem(`hh.f.${id}.tokens`, JSON.stringify({ [p]: t })); localStorage.setItem('hh.settings', JSON.stringify({ muted: true })); } catch { /* none */ }
+    try { localStorage.setItem(`hh.f.${id}.tokens`, JSON.stringify({ [p]: t })); localStorage.setItem('hh.settings', JSON.stringify({ muted: true }));
+      localStorage.setItem(`hh.f.${id}.keySave`, JSON.stringify({ saved: true })); } catch { /* none */ }
   }, farm.id, pid, farm.tokens[pid]);
   await page.goto(`http://localhost:${port}/f/${farm.id}?quality=high`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.__hh?.pid && window.__hh.controller && window.__hh.state), { timeout: 120_000 });
@@ -139,129 +103,170 @@ const clean = (page) => page.evaluate(() => {
   document.querySelectorAll('.unlock-banner, .rosette, .bloom-banner, .banner-more, .toast').forEach((e) => e.remove());
 });
 
+/** The light of phase `phase` ('day' | 'dusk' | 'night'), `k` 0..1 into it, winter and clear, whatever the hour is now. */
+const light = (page, phase, k) => page.evaluate(async (want, at) => {
+  const { phaseAt } = await import('/js/render/daynight.js');
+  const h = window.__hh;
+  const now = h.serverNow();
+  let best = now;
+  let off = Infinity;
+  for (let t = now; t < now + 40 * 60_000; t += 5000) {
+    const p = phaseAt(t);                               // setClock is the sky's own clock (view.setClock)
+    if (p.phase === want && Math.abs(p.k - at) < off) { off = Math.abs(p.k - at); best = t; }
+  }
+  h.view.setSeason('winter');
+  h.view.setWeather('sunny');
+  h.view.setClock(best);
+}, phase, k);
+
+/** The camera over tile (x, z), `dist` away. */
+const look = async (page, x, z, dist) => {
+  await page.evaluate((tx, tz, d) => {
+    const v = window.__hh.view;
+    v.focus(tx, tz);
+    v.camera.zoom(d / v.camera.get().dist);
+  }, x, z, dist);
+  await sleep(2600);
+};
+
 async function shots(browser) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-landing-assets-'));
+  const dataDir = scratchDir('hh-landing-assets-');
   try {
-    const farm = await fixtureFarm(dataDir);
-    const A = await farmer(browser, farm, 'p1', null);
-    const B = await farmer(browser, farm, 'p2', KnownDevices['iPhone 13']);
-    const conv = await browser.newPage();
-    await conv.goto('about:blank');
-    await sleep(4000);
-    // the same light every time: a sunny afternoon (the real clock's weather and hour vary run to run)
-    const afternoon = new Date();
-    afternoon.setHours(15, 30, 0, 0);
+    host = await hostFarm({ port, dataDir });
+    const A = await farmer(browser, host, 'p1', null);
+    const B = await farmer(browser, host, 'p2', KnownDevices['iPhone 13']);
+    await sleep(5000);
     for (const p of [A, B]) {
-      await p.evaluate((t) => { window.__hh.view.setWeather?.('sunny'); window.__hh.view.setClock?.(t); }, afternoon.getTime());
-      // the drip-fed tip cards queue up again whenever one leaves: keep their column out of the pictures
-      await p.addStyleTag({ content: '#banners { visibility: hidden !important; }' });
+      await p.addStyleTag({ content: '#banners, .notice, .toast, .tip { visibility: hidden !important; }' });
       await clean(p);
+      await light(p, 'day', 0.35);
     }
-    const objs = await A.evaluate(() => Object.fromEntries(Object.entries(window.__hh.state.farm.objects).filter(([, o]) => o.x !== undefined)
-      .map(([id, o]) => [id, { def: o.def, x: o.x, z: o.z }])));
-    const of = (def) => Object.entries(objs).filter(([, o]) => o.def === def);
-    const center = (list) => [list.reduce((s, [, o]) => s + o.x, 0) / list.length, list.reduce((s, [, o]) => s + o.z, 0) / list.length];
-    const masters = [];
-    const shot = async (n, name, page = A) => {
+    const masters = {};
+    const shot = async (name, page = A, keepOpen = false, settle = 900) => {
+      if (!keepOpen) await clean(page);
+      await sleep(settle);
+      masters[name] = Buffer.from(await page.screenshot({ type: 'png' }));
+      if (KEEP) fs.writeFileSync(path.join(KEEP, `${name}.png`), masters[name]);
+      console.error(`shot ${name}`);
+    };
+    const stand = async (page, x, z) => { await page.evaluate((px, pz) => { window.__hh.avatar.place(px, pz); window.__hh.avatar.flush?.(); }, x, z); };
+    const panel = async (page, name, a = {}) => {
       await clean(page);
-      await sleep(900);
-      const png = Buffer.from(await page.screenshot({ type: 'png' }));
-      if (KEEP) fs.writeFileSync(path.join(KEEP, `shot-${n}-${name}.png`), png);
-      masters.push([n, name, png]);
-      return png;
-    };
-    const placeBoth = async ([ax, az], [bx, bz]) => {
-      await A.evaluate((x, z) => { window.__hh.avatar.place(x, z); window.__hh.avatar.flush?.(); }, ax, az);
-      await B.evaluate((x, z) => { window.__hh.avatar.place(x, z); window.__hh.avatar.flush?.(); }, bx, bz);
-      await sleep(1200);
+      await page.evaluate((n, q) => window.__hh.ui.panels.open(n, q), name, a);
+      await sleep(2200);
     };
 
-    // 1. the farm in full swing: pond, sheep, fields, the farmhouse, both farmers
-    await placeBoth([21.2, 27.4], [22.1, 28.1]);
-    const plots = center(of('plot'));
-    await A.evaluate((x, z) => { window.__hh.view.focus(x, z); window.__hh.view.camera.zoom(1.45); }, plots[0] - 3, plots[1] - 2);
-    await sleep(2500);
-    const overview = await shot(1, 'farm');
-    await A.evaluate(() => window.__hh.view.camera.zoom(1 / 1.45));
+    // 1. the whole farm on a clear winter day
+    await stand(A, 24.4, 29.4);
+    await stand(B, 26.2, 29.4);
+    await look(A, 31, 33.5, 122);
+    await sleep(15_000);                               // roofs outside the first view get their snow one after another
+    await shot('farm');
 
-    // 2. two farmers side by side on the path by the field, a heart and a wave
-    const near = of('dirt_path').map(([, o]) => [o.x + 0.5, o.z + 0.5])
-      .sort((a, b) => Math.hypot(a[0] - plots[0], a[1] - plots[1]) - Math.hypot(b[0] - plots[0], b[1] - plots[1]));
-    const spot = near[0];
-    const next = near.find((q) => q !== spot && Math.hypot(q[0] - spot[0], q[1] - spot[1]) <= 1.01) ?? [spot[0] + 0.8, spot[1]];
-    await placeBoth([spot[0] - 0.25, spot[1]], [next[0] + 0.25, next[1]]);
-    await A.evaluate((x, z) => { window.__hh.view.focus(x, z); window.__hh.view.camera.zoom(0.55); }, (spot[0] + next[0]) / 2, (spot[1] + next[1]) / 2 - 1.5);
-    await sleep(2500);
+    // 2. together, by the Holiday Tree and the snowman: a wave and a heart
+    await stand(A, 23.3, 25.4);
+    await stand(B, 24.3, 25.4);
+    await look(A, 23.9, 26.4, 34);
     await clean(A);
     await B.evaluate(() => window.__hh.controller.emote?.('heart'));
     await A.evaluate(() => window.__hh.controller.emote?.('wave'));
-    await sleep(800);
-    await shot(2, 'together');
-    await A.evaluate(() => window.__hh.view.camera.zoom(1 / 0.55));
+    await shot('together');
 
-    // 3. the barnyard: chickens, cows, sheep
-    const coop = center(of('coop'));
-    const cows = center(of('cow_barn'));
-    await A.evaluate((x, z) => { window.__hh.view.focus(x, z); window.__hh.view.camera.zoom(0.75); }, (coop[0] + cows[0]) / 2, (coop[1] + cows[1]) / 2 + 0.5);
-    await sleep(2500);
-    await shot(3, 'animals');
-    await A.evaluate(() => window.__hh.view.camera.zoom(1 / 0.75));
+    // 3. the Machine Shed; the festival's ladder (README)
+    await look(A, 24, 27, 60);
+    await panel(A, 'shed');
+    await shot('machines', A, true);
+    await panel(A, 'event');
+    await shot('lights', A, true);
 
-    // 4. the bakery: bread and pies from your own harvest
-    const [bakeryId, bakery] = of('bakery')[0];
-    await A.evaluate((x, z) => window.__hh.view.focus(x, z), bakery.x, bakery.z);
-    await sleep(1500);
+    // 4. the phone: the farm, and Today (README)
+    await stand(B, 24.6, 29.5);
+    await look(B, 27.4, 32.6, 62);
+    await shot('phone-farm', B);
+    await panel(B, 'today');
+    await shot('phone-today', B, true);
+
+    // 5. after sunset: bulbs, lamps and windows
+    await light(A, 'dusk', 0.72);
+    await stand(A, 25.2, 27.4);
+    await stand(B, 26.1, 27.4);
+    await look(A, 26.5, 29.5, 74);
+    await shot('dusk');
+    await light(A, 'night', 0.4);
+    await look(A, 27.5, 31.5, 96);
+    await shot('night');
+    await light(A, 'day', 0.35);
+
+    // 6. last, for it empties the field: one swipe of the Hand cuts and sows it again behind the finger (the picture
+    //    is taken halfway)
+    const row = (z) => A.evaluate((rz) => {
+      const h = window.__hh;
+      return Object.values(h.state.farm.objects).filter((o) => o.def === 'plot' && o.z === rz).sort((a, b) => a.x - b.x)
+        .map((o) => { const p = h.view.toScreen(o.x + 0.5, o.z + 0.5, 0.05); return [p.x, p.y]; });
+    }, z);
+    await stand(A, 23.4, 29.5);
+    await stand(B, 33.4, 34.5);
+    await look(A, 28.6, 33.6, 52);
     await clean(A);
-    await A.evaluate((id) => window.__hh.ui.panels.open('building', { id }), bakeryId);
-    await sleep(1800);
-    const png4 = Buffer.from(await A.screenshot({ type: 'png' }));
-    masters.push([4, 'bakery', png4]);
-    if (KEEP) fs.writeFileSync(path.join(KEEP, 'shot-4-bakery.png'), png4);
-    await A.evaluate(() => window.__hh.ui.panels.closeAll());
+    const zs = await A.evaluate(() => [...new Set(Object.values(window.__hh.state.farm.objects).filter((o) => o.def === 'plot').map((o) => o.z))].sort((a, b) => a - b));
+    const route = [];
+    for (const [i, z] of zs.slice(0, 4).entries()) { const r = await row(z); route.push(...(i % 2 ? r.reverse() : r)); }
+    const frames = [];
+    const t0 = Date.now();
+    const frame = async () => {
+      if (!HERO) return;
+      const at = Date.now() - t0;
+      const f = `f${String(frames.length).padStart(3, '0')}.png`;
+      fs.writeFileSync(path.join(HERO, f), await A.screenshot({ type: 'png' }));
+      frames.push({ f, at });
+    };
+    await frame();
+    await A.mouse.move(...route[0]);
+    await A.mouse.down();
+    for (let i = 1; i < route.length; i++) {
+      const [ax, ay] = route[i - 1];
+      const [bx, by] = route[i];
+      for (const k of [0.5, 1]) { await A.mouse.move(ax + (bx - ax) * k, ay + (by - ay) * k); await sleep(HERO ? 10 : 45); await frame(); }
+      if (i === Math.floor(route.length * 0.62)) await shot('sweep', A, true, 0);              // at once: a finger that rests opens the plot's card
+    }
+    await A.mouse.up();
+    for (let i = 0; i < 16; i++) { await sleep(60); await frame(); }
+    if (HERO) fs.writeFileSync(path.join(HERO, 'frames.json'), JSON.stringify(frames));
 
-    // 5. the same farm on a phone, framed on the desktop view
-    await B.evaluate((x, z) => window.__hh.view.focus(x, z), plots[0] - 1, plots[1]);
-    await sleep(2500);
-    await clean(B);
-    await sleep(900);
-    const phone = Buffer.from(await B.screenshot({ type: 'png' }));
-    const frame = await browser.newPage();
-    await frame.setViewport({ width: W, height: H, deviceScaleFactor: DSF });
-    await frame.setContent(`<!doctype html><html><body style="margin:0;width:${W}px;height:${H}px;overflow:hidden;position:relative;
-      background:url(data:image/png;base64,${overview.toString('base64')}) center/cover">
-      <div style="position:absolute;inset:0;backdrop-filter:blur(6px) saturate(1.1);background:rgba(255,236,200,.28)"></div>
-      <div style="position:absolute;left:50%;top:50%;width:330px;height:714px;transform:translate(-50%,-50%) rotate(-4deg);border-radius:52px;
-        background:#2b1d10;padding:14px;box-shadow:0 30px 60px rgba(40,24,10,.45),0 0 0 3px #5a3215 inset">
-        <img src="data:image/png;base64,${phone.toString('base64')}" style="display:block;width:100%;height:100%;object-fit:cover;border-radius:40px">
-        <div style="position:absolute;left:50%;top:22px;width:96px;height:26px;transform:translateX(-50%);border-radius:14px;background:#2b1d10"></div>
+    // the phone's own picture, framed on the day view
+    const frameTab = await browser.newPage();
+    await frameTab.setViewport({ width: W, height: H, deviceScaleFactor: DSF });
+    await frameTab.setContent(`<!doctype html><html><body style="margin:0;width:${W}px;height:${H}px;overflow:hidden;position:relative;
+      background:url(data:image/png;base64,${masters.farm.toString('base64')}) center/cover">
+      <div style="position:absolute;inset:0;backdrop-filter:blur(7px);background:rgba(214,230,241,.42)"></div>
+      <div style="position:absolute;left:50%;top:50%;width:336px;height:728px;transform:translate(-50%,-50%) rotate(-4deg);border-radius:54px;
+        background:#2B2118;padding:12px;box-shadow:0 30px 60px -10px rgba(45,78,108,.6)">
+        <img src="data:image/png;base64,${masters['phone-farm'].toString('base64')}" style="display:block;width:100%;height:100%;object-fit:cover;border-radius:43px">
       </div></body></html>`, { waitUntil: 'load' });
     await sleep(300);
-    const png5 = Buffer.from(await frame.screenshot({ type: 'png' }));
-    masters.push([5, 'phone', png5]);
-    if (KEEP) fs.writeFileSync(path.join(KEEP, 'shot-5-phone.png'), png5);
-    await frame.close();
-
-    for (const [n, name, png] of masters) {
-      save(`shot-${n}-${name}.webp`, await webp(conv, png, W * DSF, 0.8));
-      save(`shot-${n}-${name}_960.webp`, await webp(conv, png, 960, 0.78));
+    masters.phone = Buffer.from(await frameTab.screenshot({ type: 'png' }));
+    if (KEEP) fs.writeFileSync(path.join(KEEP, 'phone.png'), masters.phone);
+    for (const f of fs.readdirSync(OUT)) if (/^shot-\d/.test(f)) fs.rmSync(path.join(OUT, f));
+    for (const [i, name] of SHOTS.entries()) {
+      save(`shot-${i + 1}-${name}.webp`, await webp(frameTab, masters[name], W * DSF, 0.76));
+      save(`shot-${i + 1}-${name}_960.webp`, await webp(frameTab, masters[name], 960, 0.74));
     }
+    await frameTab.close();
   } finally {
-    await stopServer();
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await host?.stop();
   }
 }
 
 let browser;
 try {
-  browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
-    args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio'] });
+  browser = await puppeteer.launch(CHROME);
   if (args.only !== 'shots') await logos(browser);
   if (args.only !== 'logo') await shots(browser);
   console.log(JSON.stringify({ ok: true, written }));
 } catch (err) {
-  console.log(JSON.stringify({ ok: false, error: String(err && err.stack || err), written, server: serverLog.slice(-1200) }));
+  console.log(JSON.stringify({ ok: false, error: String(err && err.stack || err), written, server: host?.log().slice(-1200) ?? '' }));
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close().catch(() => {});
-  await stopServer();
+  await host?.stop();
 }

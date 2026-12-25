@@ -42,17 +42,21 @@
 //   any open panel: who wrapped what, the giver's note in quotes, ♥ Thanks (giftCard); L-05 the opening has a soft reveal
 //   sound; L-11 the Farm book's dock button ticks on hover and opens with 'open' like the other dock buttons
 import { landRef } from '../ui/panels/w5-rules.js';
-import { defOf, itemOf, COOP, SAFETY, CONTENT, FAIR, isLive, levelFromXp } from '../../../shared/content/index.js';
+import { defOf, itemOf, COOP, SAFETY, CONTENT, FAIR, isLive, levelFromXp, machineOf } from '../../../shared/content/index.js';
 import { acornsToday } from '../../../shared/rules/economy.js';
 import { SOFT, ERR } from '../../../shared/net/protocol.js';
 import { goldenHourBp, comboActive } from '../../../shared/rules/coop.js';
 import { EMOTE_VIEW } from './controller.js';
 import { dropKeyHints } from './touch.js';
+import { screenW } from './screen-size.js';
 import { feedRows } from '../../../shared/rules/feed.js';
 import { t, tn, list, N, name as cname } from '../i18n/index.js';
 import { noteText, goalText } from '../ui/goal-text.js';
+import { RUN_GAP_S, markLevel, markPassed, MACHINE_LEAD_MS, machineWorkMs } from './combo.js';
 import { halvesOf, halfMsg } from '../../../shared/rules/goals.js';
 
+/** Seconds until a machine is done (render/machines-view.js drives it): its sounds are spread over them. */
+const machineS = (ev) => (MACHINE_LEAD_MS + machineWorkMs(ev.id, ev.n ?? 1)) / 1000;
 const LADDER = new Set(['planted', 'harvested', 'picked', 'collected', 'crafted']);
 const PRODUCTIVE = new Set(['harvested', 'picked', 'collected', 'crafted', 'fed', 'chopped', 'cleared']);
 /** Own events that buzz a touch player's phone once (throttled in game/haptics.js). */
@@ -104,6 +108,7 @@ export function soundsOf(ev, state) {
     case 'harvested': return ev.ribbon ? [['pop'], ['mastery', { gain: 0.6 }]] : [['pop', { gain: 0.8 }]];
     case 'watered': return [['water']];
     case 'composted': return [['compost']];
+    case 'enriched': return [['compost', { gain: 0.7, rate: 0.85 }], ['find', { gain: 0.3, rate: 1 + 0.12 * (ev.soil ?? 1) }]];
     case 'uprooted': return [['uproot']];
     case 'picked': return [['shake']];
     case 'chopped': return [[CHOPS[Math.floor(Math.random() * 3)]]];
@@ -135,6 +140,13 @@ export function soundsOf(ev, state) {
     case 'keepSet': return [['click', { bus: 'ui' }]];
     case 'hurried': return [['acorn']];
     case 'expanded': return [['expand']];
+    // ---- version 2 (moments lane): the deeds that used to be silent. A machine: its engine, then the goods in the crate
+    // (what it did sounds as it does it: runNotes); bought: hammering, the till and a small fanfare
+    case 'machineRun': return [['hum', { gain: 0.5, rate: 0.7 }], ['hum', { gain: 0.35, rate: 0.75, at: 0.9 }], ['crate', { gain: 0.5, at: machineS(ev) + 0.1 }]];
+    case 'machineBought': return [['build'], ['register', { gain: 0.5 }], ['fanfare', { gain: 0.5, at: 0.3 }]];
+    case 'layoutRemembered': return [['note', { gain: 0.7 }], ['find', { gain: 0.35, at: 0.15 }]];
+    case 'autoSet': return [['click', { bus: 'ui' }], ...(ev.n === null ? [] : [['done', { gain: 0.35, at: 0.06 }]])];
+    case 'fertilizedAll': return [['compost', { gain: 0.8 }], ['compost', { gain: 0.5, rate: 1.15, at: 0.12 }], ['find', { gain: 0.45, rate: 1.1, at: 0.2 }]];
     case 'bloomed': return [['together', { gain: 0.7 }]];
     case 'chopHit': return [[CHOPS[Math.floor(Math.random() * 3)], { gain: 0.8 }]];
     // ---- M1b (wave 2): giant crops, the Fair, the barge, collections, Restoration and Town Projects, beauty --------
@@ -231,6 +243,13 @@ export function soundsOf(ev, state) {
     case 'furnishStored': return [['close']];
     case 'furnishRefunded': return [['coin']];
     case 'interiorOpened': return [['door', { gain: 0.7 }], ['lights_on', { gain: 0.8 }]];
+    // version 2 (season lane): Winter Lights: a snowflake is a soft high chime, a reached step the achievement jingle
+    case 'flakes': return [['find', { gain: 0.25, rate: 1.5 }]];
+    case 'eventStep': return [['achievement', { gain: 0.7 }]];
+    case 'eventPrize': return [['fanfare', { gain: 0.55 }], ['find', { gain: 0.5, at: 0.3 }]];
+    case 'snowBall': return ev.done ? [['pop', { gain: 0.6 }], ['together', { gain: 0.6, at: 0.2 }]] : [['pop', { gain: 0.6, rate: 0.8 }]];
+    case 'wagonBought': return [['register', { gain: 0.7 }], ['find', { gain: 0.4, at: 0.25 }]];
+    case 'eventOpened': case 'eventClosed': return [['find', { gain: 0.5 }]];
     case 'duelInvited': return [['note', { gain: 0.7 }]];
     case 'duelAccepted': return [['duel_start']];
     case 'duelDeclined': case 'duelCancelled': case 'duelLapsed': return [['close', { gain: 0.7 }]];
@@ -314,7 +333,7 @@ export function giftCard(ev, state, me, { thank = null } = {}) {
 export const ACT_FROM_MS = 1500;
 /** F1 (feel#14): controls whose press has a sound of its own (a tool's tab, a panel's open, a seed's planting). */
 // (QA r1 L-11: the Farm book, the dock's fifth button, sounds like the other four: a hover tick, 'open' on its press)
-export const OWN_SFX = '[data-sfx="own"], [data-dock], [data-farmbook], [data-tool], [data-tile], .dock-btn, .dock-mini, .m-menu-btn, .tool, .seed, .sp-seed, .ss-seed, .m-tile';
+export const OWN_SFX = '[data-sfx="own"], [data-dock], [data-farmbook], [data-tool], [data-tile], .dock-btn, .dock-mini, .m-menu-btn, .tool, .seed, .sp-seed, .ss-seed, .ps-chip:not(.ps-all), .m-tile';
 /** F1: hover ticks only here (moving across a 45-button HUD made the interface chatter). */
 export const HOVER_SFX = '[data-dock], [data-farmbook], [data-tool], .dock-btn, .dock-mini, .m-menu-btn, .tool';
 /** A sound of its own within this long after a generic click is the same press (one sound per press). */
@@ -426,9 +445,13 @@ export function bigSpendLine(events, state, by, now) {
     text = land ? t('game.spend.landNamed', { who, land: N(what, land.family), price }) : t('game.spend.land', { who, price });
   } else {
     const tool = what ? CONTENT.tools.get(what) : null;
+    const machine = what && !def && !tool ? machineOf(what) : null;            // version 2: the Machine Shed
     const item = what && !def && !tool ? itemOf(what) : null;
     const name = def ? def.name : tool ? tool.name : item ? item.name : null;
-    if (what === 'golden_seeds') text = t('game.spend.goldenSeeds', { who, price, daily });
+    if (machine) text = t('game.spend.thingA', { who, _a: article(machine.name), thing: N(what, 'machines'), price, daily });
+    else if (what === 'golden_seeds') text = t('game.spend.goldenSeeds', { who, price, daily });
+    else if (what === 'wagon') text = t('v2season.spend.wagon', { who, price });
+    else if (what === 'soil') text = t('v2season.spend.soil', { who, n: big.n ?? 1, price });
     else if (!name) text = t('game.spend.big', { who, price, daily });
     // English says "a Bakery" / "an Apple Tree" ({_a}); Bulgarian has no article
     else if (def || tool) text = t('game.spend.thingA', { who, _a: article(name), thing: N(what), price, daily });
@@ -495,7 +518,7 @@ export function createFeedback({ store, controller, view, audio, ui }) {
     const t = tileOf(ev);
     if (!t || typeof view.toScreen !== 'function') return { pan: 0, visible: true };
     const s = view.toScreen(t.x, t.z, 0);
-    const w = (typeof window !== 'undefined' && window.innerWidth) || 1;
+    const w = screenW() || 1;                                // never window.innerWidth here: a layout per planted plot
     return { pan: Math.max(-0.8, Math.min(0.8, ((s.x / w) * 2 - 1) * 0.8)), visible: s.visible };
   }
 
@@ -558,24 +581,67 @@ export function createFeedback({ store, controller, view, audio, ui }) {
   // `farmhandDone`, the Time Turner's `timeTurned`) follows one event per crop / animal / item; its own sound stands for
   // all of them (render plays them as one wave too), never a run of 80 waterings
   // (only those per-item kinds wait for the end of the task; every other sound plays at once)
-  const HEAD_OF = { wateredAll: ['watered'], farmhandDone: ['collected', 'fed', 'petted'], timeTurned: ['crafted'] };
+  // v2: a machine's run and its goods too (runSound below); goods a "keep N" rule sells ring the till once for all of them
+  const HEAD_OF = { wateredAll: ['watered'], fertilizedAll: ['fertilized'], farmhandDone: ['collected', 'fed', 'petted'], timeTurned: ['crafted'],
+    machineRun: ['harvested', 'planted', 'picked', 'collected', 'fed', 'crafted', 'queued', 'sold'] };
   const SWEPT = new Set(Object.values(HEAD_OF).flat());
   let soundBatch = null;
+  const pull = { n: 0, at: -Infinity };                   // my harvests in a row (combo.js: the same run the view counts)
+  const reaped = new Set();                               // the plots harvested in this task
   let heads = new Set();
+  let ran = null;                                         // the machine that ran in this task
   function queueSound(ev, by, local) {
+    // v2: a `sweep` harvests and plants a plot in one act: the harvest's rising note is the tune, the planting is silent
+    if (ev.e === 'harvested') { if (!reaped.size) queueMicrotask(() => reaped.clear()); reaped.add(ev.id); }
+    else if (ev.e === 'planted' && reaped.has(ev.id)) return;
     const head = HEAD_OF[ev.e];
     if (head || SWEPT.has(ev.e)) { if (!soundBatch) { soundBatch = []; queueMicrotask(flushSounds); } }
     if (head) for (const k of head) heads.add(k);
+    if (ev.e === 'machineRun') ran = ev;
     if (!SWEPT.has(ev.e)) { playEvent(ev, by, local); return; }
     soundBatch.push([ev, by, local]);
+    // a phone's tick at 10, 25, 50, 95 plots of one pull, with a note above the others (the picture: fx.js markShow)
+    if (ev.e === 'harvested' && isMe(by)) {
+      const t = performance.now();
+      if (t - pull.at > RUN_GAP_S * 1000) pull.n = 0;
+      pull.at = t;
+      const mark = markPassed(pull.n, ++pull.n);
+      if (mark && local) { haptic('mark'); audio?.play('find', { gain: 0.5, rate: 1 + 0.12 * markLevel(mark), at: 0.06, force: true }); }
+    }
+  }
+  /** A machine's work, heard as it goes: at most sixteen soft notes up the ladder over its way, whatever it did. */
+  function runNotes(batch, ev) {
+    const n = Math.min(16, batch.filter(([ev]) => ['harvested', 'picked', 'collected', 'fed', 'crafted'].includes(ev.e)).length);
+    const partner = batch[0] && !isMe(batch[0][1]);
+    for (let i = 0; i < n; i++) audio?.ladder(i, { gain: 0.42, partner, at: MACHINE_LEAD_MS / 1000 + (machineWorkMs(ev.id, ev.n ?? 1) * i) / 1000 / Math.max(1, n - 1) });
   }
   function flushSounds() {
     const batch = soundBatch;
     const quiet = heads;
+    const machine = ran;
+    ran = null;
     soundBatch = null;
     heads = new Set();
-    for (const [ev, by, local] of batch) if (!quiet.has(ev.e)) playEvent(ev, by, local);
+    const till = new Map();                               // by -> { ev, by, local }: every sale of this moment is one ring ("keep N", Tidy up)
+    for (const [ev, by, local] of batch) {
+      if (quiet.has(ev.e)) continue;
+      if (ev.e === 'sold') {
+        const one = till.get(by) ?? { ev: { ...ev, coins: 0 }, by, local };
+        one.ev.coins += ev.coins ?? 0;
+        till.set(by, one);
+        continue;
+      }
+      playEvent(ev, by, local);
+    }
+    for (const one of till.values()) playEvent(one.ev, one.by, one.local);
+    if (machine) runNotes(batch, machine);
   }
+  // the pull is over: light runs over the field it did, and a chime (ten plots and more also get their tally: ui/toolbar.js)
+  controller.on('stroke', (s) => {
+    if (!s || s.active !== false || s.again || !(s.reaped >= 8)) return;
+    view.fx?.fieldWave?.();
+    audio?.play('done', { gain: 0.55, at: 0.1 });
+  });
   store.on('delta', (d) => {
     if (d.cid === store.cid && (d.ev || []).some((ev) => PRODUCTIVE.has(ev.e))) productive.me = performance.now();
     // the partner's BIG_SPEND: one heads-up per action, from the server's verdict (confirmed deltas only)
@@ -624,10 +690,14 @@ export function createFeedback({ store, controller, view, audio, ui }) {
   });
   if (store.state) for (const id of Object.keys(store.state.farm.objects)) remember(id);
   function movedMine(ev, by) {
-    if (!['moved', 'stored'].includes(ev.e) || !by || by === store.pid || by === 'sys' || typeof ev.id !== 'string') return;
+    if (!['moved', 'stored', 'removed'].includes(ev.e) || !by || by === store.pid || by === 'sys' || typeof ev.id !== 'string') return;
     const m = mine.get(ev.id);
-    if (ev.e === 'stored') mine.delete(ev.id);
-    if (!m) return;
+    if (ev.e !== 'moved') mine.delete(ev.id);
+    // it was in my hand: the hand is empty now, and says why, once (QA r2 D-1): mine, put away, has its own line below, a sale
+    // the farm's (ui/panels/w4.js)
+    const held = controller.letGo?.(ev.id);
+    if (held && !(m && ev.e === 'stored') && !(ev.reason === 'sell' && ev.kind === 'decor')) ui.toast(t('game.moved.held', { name: name(by), thing: N(ev.def) }), { icon: ev.def, ms: 5000 });
+    if (!m || ev.e === 'removed') return;
     const d = defOf(ev.def ?? m.def);
     const thing = d ? N(d.id) : t('game.moved.thing');
     const pin = m.pin === store.pid ? 'Pinned' : '';
@@ -650,8 +720,10 @@ export function createFeedback({ store, controller, view, audio, ui }) {
         // a PERSONAL level (a new title) is a small chime for its owner only; the farm level is the big fanfare
         // (release 1.0 S6: personal titles stay quiet below farm level 5, like their cards in ui/levelup.js)
         if (ev.scope === 'player') { if (ev.pid === store.pid && levelFromXp(store.state?.farm?.xp ?? 0) >= 5) audio.play('mastery', { force: true }); break; }
-        audio.duck(1.8);
-        audio.play('levelup', { force: true });
+        // v2: a chord while the light runs over the farm, the fanfare with the star
+        { const wait = Math.min(1.2, (view.levelWave?.() ?? 0) / 1000);
+          audio.duck(1.8 + wait);
+          audio.play('levelup', { force: true, at: wait }); }
         break;
       case 'mastery': audio.play('mastery', { force: true }); break;
       case 'fairCeremony': ceremony(ev); break;
@@ -729,7 +801,8 @@ export function createFeedback({ store, controller, view, audio, ui }) {
     if (race.by && race.by !== r.by) flushRace();
     race.by = r.by;
     race.code = r.code;
-    race.n++;
+    // a stroke's act names many things, and all of them were the partner's (QA r2 D-5: "8 of them" stood there for 56 plots)
+    race.n += Array.isArray(r.args?.ids) ? r.args.ids.length || 1 : 1;
     if (id) race.ids.push(id);
     if (!race.timer) race.timer = setTimeout(flushRace, RACE_MS);
   });
@@ -878,7 +951,7 @@ export function createFeedback({ store, controller, view, audio, ui }) {
   view.on?.('ripened', (r) => {
     if (!r || !r.pos || !ripen(r.pos, performance.now())) return;
     try { view.fx.play({ e: 'ripened', id: r.id, crop: r.crop }, r.pos, { by: null, local: true }); } catch { /* fx not ready */ }
-    const w = (typeof window !== 'undefined' && window.innerWidth) || 1;
+    const w = screenW() || 1;
     const pan = r.screen && Number.isFinite(r.screen.x) ? Math.max(-0.8, Math.min(0.8, ((r.screen.x / w) * 2 - 1) * 0.8)) : 0;
     audio?.play('find', { gain: 0.25, pan });
   });

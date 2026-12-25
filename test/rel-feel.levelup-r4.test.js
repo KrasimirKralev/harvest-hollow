@@ -47,17 +47,17 @@ function env({ level = 1, seen = 1 } = {}) {
 }
 const levelCards = (specs) => specs.filter((x) => String(x.id ?? '').startsWith('level-'));
 
-test('L4-04: a partner who joins a level-2 farm gets "New at level 2" at the join, once; a later welcome tours nothing', () => {
+test('L4-04: a partner who joins a level-2 farm finds "New at level 2" in the Farm book, whatever the link does (v2: never a card)', () => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   try {
     const e = env({ level: 2, seen: 1 });
     createLevelup(e.S);                        // made after the join's welcome (the store already holds the state)
     mock.timers.tick(2000);
-    assert.equal(levelCards(e.specs).length, 1, `one tour within 2 s of the join: ${e.specs.map((x) => x.id).join(', ') || 'none'}`);
-    assert.equal(levelCards(e.specs)[0].id, 'level-2');
-    e.welcome();                               // a dev drop and reconnect, before the card was closed (seen.lvl still 1)
-    mock.timers.tick(2000);
-    assert.equal(levelCards(e.specs).length, 1, 'the reconnect tours the same level again');
+    assert.deepEqual(e.S.news.levels(), [2]);
+    e.welcome();                               // a dropped link and a reconnect, before they looked (seen.lvl still 1)
+    mock.timers.tick(20_000);
+    assert.deepEqual(e.S.news.levels(), [2], 'still there to read');
+    assert.equal(levelCards(e.specs).length, 0, 'no card over the field');
   } finally { mock.timers.reset(); }
 });
 

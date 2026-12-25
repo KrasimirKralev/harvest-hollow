@@ -44,9 +44,13 @@ export const ECON_EVENTS = Object.freeze({
   watered: 'id, kind: "crop" | "tree", by, tend, savedMs  '
     + '(tend: a partner tend after the OTHER player watered; savedMs = how much earlier it ripens)',
   composted: 'id, kind: "crop" | "tree", by',
+  enriched: 'id, soil, coins, by  (version 2: a plot\'s golden soil went up to tier `soil`)',
   uprooted: 'id, crop, by, refund  (refund = seed coins back, 0 after the undo window)',
-  harvested: 'id, crop, qty, by, planter, xp, fresh, ribbon, bonus, star, lady?  '
-    + '(qty includes bonus units; xp has Fresh +10 %; star = mastery stars at harvest; lady: a Ladybugs unit)',
+  harvested: 'id, crop, qty, by, planter, xp, fresh, ribbon, bonus, star, soil?, lady?  '
+    + '(qty includes bonus units; xp has Fresh +10 %; star = mastery stars at harvest; lady: a Ladybugs unit; '
+    + 'soil: the golden soil earned the ribbon, the base yield came twice)',
+  swept: 'by, harvested, planted, short?, full?  (v2: closes a `sweep`, after its plots\' own harvested / planted events; '
+    + 'short: a plot was left empty for want of coins; full: ripe plots the Barn had no room for)',
   seedBasket: 'crop, n, by  (Grandma\'s seed basket: n free plantings)',
 
   // ---- trees and debris (actions/trees.js) --------------------------------------------------------------------
@@ -80,11 +84,14 @@ export const ECON_EVENTS = Object.freeze({
   slotUpgraded: 'id, def, slots, by, coins',
 
   // ---- market, storage, Wishlist (actions/market.js, storage.js) ------------------------------------------------
-  sold: 'item, qty, coins, by, demand, surplus?  (demand = units sold at the Demand bonus)',
-  purchased: 'item, qty, coins, acorns, by  (General Store goods; item "golden_seeds" for Golden Seeds)',
+  sold: 'item, qty, coins, by, demand, surplus?, auto?  (demand = units sold at the Demand bonus; auto: a "keep N, sell '
+    + 'the rest" rule at the end of a stroke, version 2)',
+  purchased: 'item, qty, coins, acorns, by, fed?  (General Store goods; item "golden_seeds" for Golden Seeds; fed: feed '
+    + 'bought straight to the animals by tend { buy }, version 2)',
   overflowed: 'item, qty  (intake landed in the overflow pile)',
   barnUpgraded: 'n, capacity, by, coins',
   keepSet: 'item, n, by',
+  autoSet: 'item, n, by  (version 2: the "keep n, sell the rest" rule of an item; n null: the rule is off)',
   noFeedSet: 'item, on, by',
   wishAdded: 'id, def, by',
   wishDeposit: 'id, def, coins, by',
@@ -185,12 +192,27 @@ export const ECON_EVENTS = Object.freeze({
     + 'pu?, puUntil?, puN?',
   // an Acorn shop relic bought (actions/relics.js); def = the placed relic's def now waiting in the build tray
   relicBought: 'relic, acorns, by, def?',
+  // the festival of the season (version 2, actions/event.js); a reached step is the celebration `eventStep`
+  eventOpened: 'id, y, by',
+  eventClosed: 'id, y, steps, auto, coins, by   (steps reached; auto = handed over now; coins = the flakes left)',
+  flakes: 'pid, n, total, today, by   (snowflakes from one action; total = the farm, today = this farmer)',
+  wagonBought: 'day, id, give, coins, by  (a deal of the merchant\'s wagon; give as in WAGON, one piece or coat picked)',
+  eventPrize: 'id, n, reward, by      (step n handed over; reward { decor, n } | { hat } | { acorns })',
+  snowBall: 'n, parts, done, by       (a ball on the farm\'s snowman)',
   // a player picked the relic they save for (relic null = the tracker picks): their Goal Tracker card follows it
   savingFor: 'pid, relic, by',
   // the Golden Watering Can watered n crops and trees (each also has its own `watered`)
   wateredAll: 'n, by',
   // the Farmhand tended n animals (each also has its own `collected` / `fed`)
   farmhandDone: 'n, by',
+  // ---- version 2 (rules lane) -------------------------------------------------------------------------------------
+  // the Machine Shed (actions/machines.js). A run emits the events of its chores, then one machineRun
+  machineBought: 'id, tier, by, coins  (id: tractor | feedcart | foreman | shaker; tier 2 and 3 are improvements)',
+  machineRun: 'id, n, by, harvested?, planted?, short?, collected?, fed?, trays?, queued?  (n = plots / homes / workshops '
+    + '/ trees worked; short: the coins did not reach for every seed)',
+  layoutRemembered: 'n, by  (the Tractor: n plots remembered)',
+  // spreadFertilizer (actions/farming.js): follows one `fertilized` per crop, like wateredAll
+  fertilizedAll: 'n, by',
   // the Time Turner finished every queue of the buildings `ids` (n items)
   timeTurned: 'ids, n, by',
   // a home took a room step (buyAnimal folded it into the purchase, or upgradeHome): capacity now, size [w, d] at

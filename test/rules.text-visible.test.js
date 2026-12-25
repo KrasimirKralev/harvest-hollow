@@ -9,5 +9,5 @@ test('I2-02: nameFarm refuses a name of Hangul fillers or the braille blank; rea
   for (const name of ['ㅤㅤ', '⠀', 'ᅟᅠ', 'ﾠ', '​​']) {
     assert.equal(act(s, 'nameFarm', { name }).code, 'BAD_ARGS', JSON.stringify(name));
   }
-  for (const name of ['Honeybee Acres', 'Пчелна ферма', '한글 농장', '🌻']) assert.equal(act(s, 'nameFarm', { name }).ok, true, name);
+  for (const name of ['Willow Meadow', 'Пчелна ферма', '한글 농장', '🌻']) assert.equal(act(s, 'nameFarm', { name }).ok, true, name);
 });

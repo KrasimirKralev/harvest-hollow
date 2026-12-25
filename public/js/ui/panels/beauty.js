@@ -15,6 +15,7 @@ import { levelOf } from './model.js';
 import { h, fmt, fmtDuration, createKit, icon, svgIcon, phoneTitle } from './kit.js';
 import { s } from './art.js';
 import { t, onLang, fmtDec, name as cname } from '../../i18n/index.js';
+import { beat } from '../beat.js';
 import { tParts } from './kit.js';
 
 const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
@@ -216,9 +217,7 @@ export function mountBeautyMeter(ui, store) {
   flower, h('span.pc-meter-body', num, h('span.pc-meter-bar', fill)), stars);
   host.append(btn);
   let last = null;
-  let timer = 0;
   const paint = () => {
-    timer = 0;
     const st = store.state;
     if (!st) return;
     let v;
@@ -237,14 +236,15 @@ export function mountBeautyMeter(ui, store) {
       : t('collect.beauty.meterAria', { score: v.score, stars: v.stars, max: v.maxStars }));
     if (grew) { btn.classList.remove('bloom'); void btn.offsetWidth; btn.classList.add('bloom'); }
   };
-  const later = () => { if (!timer) timer = setTimeout(paint, 250); };
-  const offs = [store.subscribe?.('objects', later), store.subscribe?.('xp', later),
-    store.subscribe?.('beauty', later), store.on('welcome', later)];
+  // v2: on the HUD's beat, so the farm-wide count waits for the finger and never lands inside a stroke
+  const off = beat.on({ store, topics: ['objects', 'xp', 'beauty'], draw: paint, priority: 4, every: 600 });
+  const later = off.soon;
+  const offs = [off, store.on('welcome', later)];
   const tick = setInterval(later, 60_000);                   // receipts settle with time alone
   // a language switch: the tip and the spoken label in the new words
   const offLang = onLang(() => { btn.dataset.tip = t('collect.beauty.meterTip'); last = null; paint(); });
   paint();
-  return () => { for (const f of offs) f?.(); offLang(); clearTimeout(timer); clearInterval(tick); btn.remove(); };
+  return () => { for (const f of offs) f?.(); offLang(); clearInterval(tick); btn.remove(); };
 }
 
 // ---- the new-star banner --------------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 {
  "version": 1,
- "hash": "8c4ff9bfb5",
+ "hash": "fab332ffcd",
  "size": [
   128,
   64
@@ -631,6 +631,9 @@
   "golden_seeds": {
    "kind": "item"
   },
+  "golden_soil": {
+   "kind": "event"
+  },
   "golden_sprinkler": {
    "kind": "item"
   },
@@ -694,6 +697,9 @@
   "harvest_hamper": {
    "kind": "item"
   },
+  "hat_knitted": {
+   "kind": "prize"
+  },
   "hay_bales": {
    "kind": "decor"
   },
@@ -714,6 +720,9 @@
   },
   "hoe": {
    "kind": "tool"
+  },
+  "holiday_tree": {
+   "kind": "prize"
   },
   "honey": {
    "kind": "item"
@@ -745,6 +754,9 @@
   "ice_cream": {
    "kind": "item"
   },
+  "ice_rink": {
+   "kind": "prize"
+  },
   "jam_shelf": {
    "kind": "decor"
   },
@@ -768,6 +780,9 @@
   },
   "lantern": {
    "kind": "decor"
+  },
+  "lantern_post": {
+   "kind": "prize"
   },
   "lavender": {
    "kind": "item"
@@ -808,6 +823,9 @@
   "library_souvenir": {
    "kind": "decor"
   },
+  "light_string": {
+   "kind": "prize"
+  },
   "lighthouse_souvenir": {
    "kind": "decor"
   },
@@ -840,6 +858,18 @@
   },
   "mabel_stall": {
    "kind": "decor"
+  },
+  "machine_feedcart": {
+   "kind": "machine"
+  },
+  "machine_foreman": {
+   "kind": "machine"
+  },
+  "machine_shaker": {
+   "kind": "machine"
+  },
+  "machine_tractor": {
+   "kind": "machine"
   },
   "mailbox": {
    "kind": "building"
@@ -1360,11 +1390,26 @@
   "skating_pond_souvenir": {
    "kind": "decor"
   },
+  "sleigh": {
+   "kind": "prize"
+  },
   "snail_shell": {
    "kind": "find"
   },
   "snow_lantern": {
    "kind": "decor"
+  },
+  "snowflake": {
+   "kind": "event"
+  },
+  "snowman_1": {
+   "kind": "prize"
+  },
+  "snowman_2": {
+   "kind": "prize"
+  },
+  "snowman_3": {
+   "kind": "prize"
   },
   "sofa": {
    "kind": "furniture"
@@ -1507,6 +1552,9 @@
   "village_potatoes": {
    "kind": "item"
   },
+  "wagon_merchant": {
+   "kind": "machine"
+  },
   "walnut": {
    "kind": "item"
   },
@@ -1594,5 +1642,27 @@
   "yogurt": {
    "kind": "item"
   }
+ },
+ "pack": {
+  "size": 128,
+  "of": "fab332ffcd",
+  "core": {
+   "v": "09f7218abd",
+   "bytes": 416110,
+   "ids": "coins:3000 acorns:2606 xp:3280 hearts:2964 hand:3202 seed_bag:2764 sickle:2494 watering_can:2850 feed_scoop:2692 basket:3044 compost_scoop:2680 axe:2410 hammer:3006 barn:3894 order_board:3538 market_stand:4818 farmhouse:4192 plot:2532 apple_tree:2632 chicken:3118 bakery:3604 flower_bed:3674 dog_house:4174 snowflake:4390 wheat:2954 chicken_feed:2870 egg:2736 carrot:2932 corn:3030 strawberry:2948 apple:2710 potato:2608 tomato:2798 wood:3658 livestock_feed:2826 milk:2726 baby_bottle:2650 sugarcane:2648 compost:2604 pumpkin:2856 fertilizer:2998 sunflower:3102 cherry:3226 cabbage:2712 raspberry:2648 wool:2522 oats:2870 rose:3234 orange:2802 honey:2940 blueberry:2750 pomegranate:2866 rabbit_greens:3416 angora_wool:2498 lemon:2742 quail_egg:2580 cotton:2448 coffee:3286 paprika:2636 savory:3740 peach:2516 pig_slop:2676 prairie_hay:3046 truffle:2174 bison_wool:2304 lavender:2902 chili:2858 cumin:3460 pear:2784 cinnamon:3176 duck_egg:2564 goat_milk:2716 plum:2638 onion:2582 manure:2278 walnut:2420 watermelon:2552 olive:2618 pepper:2960 alpaca_fiber:2462 maple_sap:2810 rice:2330 cocoa:2636 fig:2380 flour:2820 cornmeal:2844 bread:3302 corn_bread:2690 carrot_muffin:2626 planks:3068 wooden_crate:3418 apple_juice:3076 carrot_juice:3320 cream:2576 butter:3410 yogurt:3068 sugar:2480 pancakes:2508 bird_house:3012 omelette:2258 veggie_soup:2622 pumpkin_soup:2592 cookies:2396 cheese:2434 popcorn:3090 dog_biscuit:2864 cat_treat:2372 sweetheart_cake:3032 roasted_seeds:2548 strawberry_jam:2914 ketchup:2562 cherry_jam:2940 coleslaw:2830 potato_gratin:3408 sauerkraut:2508 yarn:2780 raspberry_jam:3026 toy_horse:3846 cotton_cloth:3606 angora_yarn:2770 quilt:3566 lavender_dye:2708 beeswax:3568 plum_jam:3082 peach_cobbler:2422 apple_pie:2638 breakfast_hamper:3100 watermelon_juice:3014 watermelon_salad:2592 grand_sickle:2496 big_watering_can:2988 wide_sickle:3384 cow:3162 pig:2820 sheep:3174 goat:3160 horse:2804 duck:2818 blue_rosette:3438 ribbon_rosette:3216 rainbow_rosette:3668 _fallback:3706"
+  },
+  "rest": {
+   "v": "492ab651bf",
+   "bytes": 1305556,
+   "ids": "aged_goat_cheese:2504 alpaca:2956 alpaca_plush:2654 alpaca_shawl:3468 alpaca_yarn:2734 ammonite:3222 angora_mittens:3432 arbor_of_lights:5388 armchair:3114 arrowhead:2478 bandstand_souvenir:3754 barred_feather:2784 bath_house:3386 bee:2860 beehive:3890 beehive_skep:3182 bench_swing:4080 big_stump:2826 bird_bath:3398 bird_feeder:2574 bison:2834 bison_blanket:3682 bison_down:2446 bison_range:4192 bison_yarn:2384 black_tomato_tin:2972 black_truffle:2148 blossom_jar:2828 blue_corn_tin:3202 blue_morpho:3514 blueberry_jam:3058 blueberry_muffin:2630 blueberry_pie:2748 boathouse_souvenir:3894 bookcase:4280 boulder:2900 braided_rug:2564 brass_button:3216 brass_oil_can:2612 bunny_slippers:3298 bunting:3336 butter_churn:2268 butterflies_display:4938 buttons_display:3534 cabbage_white:3384 candle_stand:2998 captains_lantern:2636 carousel:3794 cat:3144 cat_basket:2822 champion_banner:3566 chandlery:3890 chapel_souvenir:3568 cherry_blossom:2412 cherry_pie:2656 cherry_tree:2710 chick:2862 chocolate:2936 chocolate_cake:2410 chocolate_truffles:3242 chocolatier:4124 cinnamon_rolls:2618 cinnamon_tree:2704 clock_square_souvenir:3890 clock_tower:3210 cloud_angora:2574 clover_jar:2940 cocoa_tree:2688 coffee_cake:2728 compost_bin:4294 coop:4040 copper_feather:2932 copper_penny:2748 cotton_tote:3286 couple_photo:2996 cow_barn:4120 cozy_winter_gift:3748 craft_hall_souvenir:3806 cream_top_milk:2734 cuckoo_clock:2840 custard:2720 dairy:4244 daybed:3610 dining_table:4196 dirt_path:2762 dog:3294 dresser:3528 duck_pond:3940 duel_pennant:2792 duet_table:3944 fair_rosettes_display:3910 fair_trophy:4172 farm_coffee:2994 farmhand:3422 farmhouse_window:3270 feathers_display:3292 feed_mill:2818 felt_slippers:2498 fern_fossil:3044 fern_pot:2766 ferry_landing_souvenir:4214 festival_arch_souvenir:4180 fig_crate:3452 fig_jam:3084 fig_tart:2532 fig_tree:2560 fireplace:2934 first_note:3588 fish_bream:2006 fish_carp:2064 fish_golden_carp:2192 fish_koi:2154 fish_old_boot:2496 fish_perch:2004 fish_pike:1972 fish_roach:1972 fish_tench:1942 fishing_rod:1572 floor_lamp:2404 flower_cart:3504 flower_market_souvenir:4304 flower_maze:3914 footstool:2350 fossils_display:3430 fountain:2688 french_onion_soup:2572 frog_figurine:2898 garden_gnome:2846 gazebo:3210 giant_trophy:3718 gift_box:3926 glasshouse_garden_souvenir:3830 goat_cheese:2442 goat_yard:4098 gold_scale:3988 gold_sovereign:3028 golden_barn:3556 golden_can:3088 golden_cow_statue:4092 golden_egg:2850 golden_feather:3070 golden_feather_piece:3242 golden_gate:3822 golden_scarecrow:2880 golden_seeds:3138 golden_soil:2918 golden_sprinkler:3808 gourmet_hamper:3060 gramophone:3106 grand_windmill:3316 grandma_rocker:3546 granola_bar:3240 greenhouse:4344 greenhouse_frame:3258 grenadine:2742 grill_spice:2752 ground_cinnamon:2632 ground_paprika:2490 growth_totem:3458 hall_runner:2316 hamper_rosette:3146 harbour_inn_souvenir:3920 harvest_feast:3338 harvest_hamper:3052 hat_knitted:3588 hay_bales:3168 hazel_portrait:3254 heart_arbor:3984 heather_jar:2850 heirloom_seeds_display:3832 hoe:2280 holiday_tree:3810 honey_candle:2714 honey_jars_display:3808 hope_chest:3336 hot_air_balloon:4152 hot_cocoa:2994 hurry:3720 hutch:4122 ice_cream:2822 ice_rink:4862 jam_shelf:4182 juice_press:4580 keepsake_shelf:3374 kitchen:3526 kitchen_hutch:3668 koi_pond:3102 lantern:1952 lantern_post:3772 lavender_candle:2740 lavender_jar:2840 lavender_soap:3048 legacy_statue:3324 lemon_cake:2782 lemon_meringue_pie:2662 lemon_pot:3542 lemon_tree:3074 lemonade:2972 library_souvenir:3810 light_string:4338 lighthouse_souvenir:3346 log:2680 loot_crate:4454 lost_tools_display:3318 love_notes_display:3118 lucky_clover:3288 lucky_coin:3254 lucky_horseshoe:2768 lyutenitsa:3248 mabel_stall:3670 machine_feedcart:3838 machine_foreman:4570 machine_shaker:3864 machine_tractor:4112 mailbox:2286 maple_fudge:2640 maple_pancakes:2728 maple_syrup:2736 maple_tree:2710 mastery_sign:2716 mastery_sign_gold:2612 melon_awning:4660 memory_frame:3128 memory_wall:4644 milk_churn:2840 mill:4258 millpond_bridge_souvenir:3824 mini_quiche:3180 monarch:3640 moon_melon_tin:2924 music_hall_souvenir:3916 nail_tin:2760 oat_flakes:2398 observatory_souvenir:3536 oil_press:4234 old_bottle:2752 old_coins_display:4708 old_florin:2914 old_pitchfork:2648 olive_bread:3206 olive_jar:3604 olive_oil:2672 olive_tree:2648 orange_juice:3058 orange_marmalade:3028 orange_tree:2872 orangery:4126 orchard_walk_souvenir:4066 oval_mirror:3164 packing:4194 paddock:4250 pasture:4160 pavilion_souvenir:3786 peach_jam:3044 peach_tree:2570 peacock_butterfly:3466 peacock_feather:2804 pear_nectar:2980 pear_tart:2478 pear_tree:2914 pet_bed:2362 piano:3174 picket_fence:3914 pickled_peppers:3014 picnic_basket:3048 picnic_blanket:4032 picnic_table:3670 pie_oven:4054 pig_mud_bath:1940 pig_pen:4262 pincushion:2970 pine:2442 pizza:2862 plate_rack:3600 plum_cake:2764 plum_tree:2844 pocket_knife:2772 polaroid:3586 pomegranate_juice:3028 pomegranate_tree:2592 pond_dock:3248 pond_treasures_display:4898 post_office_souvenir:3914 potato_chips:3340 preserves:3870 pressed_flower:3342 pumpkin_lanterns:3456 pumpkin_pie:2486 purple_carrot_tin:2984 purple_rosette:3312 quail:2372 quail_canapes:2408 quail_coop:4258 quilt_hanging:3024 rabbit:3068 rag_rug:2648 rainbow_tree:2968 range_stove:2724 raspberry_tart:2594 recipe_bread:3260 recipe_cake:3388 recipe_cards_display:3992 recipe_jam:3438 recipe_pie:3620 recipe_soup:3374 red_rosette:3500 ribbon_letter:3670 ribbon_trophy:3942 ribbon_wall:3718 rice_pudding:2330 risotto:2340 rock:2828 rocking_horse:3668 rope_coil:2830 rose_arch:4616 rose_candle:2784 rose_jelly:2896 royal_fiber:2494 royal_jelly:3036 rusty_trowel:2776 saddle_rack:2994 salted_bread:2566 sawmill:3716 scarecrow:2750 scarf:2792 schoolhouse_souvenir:3802 sea_glass:2512 season_pennant:2868 season_trophy:3942 seed_packet:3432 seed_spreader:2854 sewing:4188 sharena_sol:2828 shark_tooth:2576 ship_bell:3224 show_ribbon:3218 side_table:2714 silk_wool:2530 silver_needle:2988 silver_rosette:3106 silver_sixpence:2790 silver_spoon:2434 skating_pond_souvenir:3760 sleigh:4386 snail_shell:2860 snow_lantern:3382 snowman_1:2756 snowman_2:3454 snowman_3:3900 sofa:3272 spa_basket:3082 speckled_egg:2908 speckled_feather:3056 spice_mill:4260 spiced_cider:3144 sprinkler:3454 stable:4272 star_lanterns:2938 statue_cow:3748 stone_well:3926 striped_beet_tin:3074 stuffed_peppers:2512 stump:2818 sugar_shack:3918 sunflower_jar:2962 sunflower_oil:2736 sunflower_planter:4388 sunset_bench:3462 swallowtail:3720 sweater:3098 tea_room_souvenir:4056 tea_trolley:5174 thimble:2872 ticket_stub:2694 time_turner:3756 topiary:3132 treehouse:3710 trilobite:2794 truffle_oil:2660 truffle_pasta:2428 tulip_planter:4528 valley_painting:2802 village_bakery_souvenir:3974 village_carousel_souvenir:4190 village_green_souvenir:3842 village_potatoes:2482 wagon_merchant:4476 walnut_cookies:2270 walnut_honey_cake:2758 walnut_tree:3254 watermill_souvenir:3690 weaver:3948 wedding_cake:2994 weed:2842 well:3640 wheelbarrow:3706 wind_chime:2580 windmill_toy:3364 window_seat:3644 wooden_button:2896 wool_pillow:2102 writing_desk:3914 yellow_rosette:3700"
+  }
+ },
+ "aliases": {
+  "feedcart": "machine_feedcart",
+  "foreman": "machine_foreman",
+  "merchant_wagon": "wagon_merchant",
+  "shaker": "machine_shaker",
+  "snowman": "snowman_3",
+  "tractor": "machine_tractor"
  }
 }

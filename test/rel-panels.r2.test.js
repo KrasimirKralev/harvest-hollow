@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { installDom, textOf } from './ui-qa2-dom.js';
 import { storyFarm } from './helpers/ui-panels.js';
 import { farmAt, give, actOk, evs, T0, MIN } from './helpers/rules-goals.js';
+import { contrast } from './helpers/v2-skin.js';
 import { allAreas } from '../public/js/i18n/catalogs.js';
 import * as I from '../public/js/i18n/index.js';
 
@@ -476,8 +477,10 @@ test('P2-06 siblings (the gate\'s first pixel run): no see-through words on late
   assert.equal(winner('.pn-cal-day.done > :not(small)', 'opacity')?.value, '.55', 'a claimed day\'s picture still dims');
   assert.equal(winner('.pc-slot.spare .pc-slot-art', 'opacity')?.value, '.5');
   assert.equal(winner('.pn-tree-give small', 'color')?.value, 'var(--go-900)', 'go-700 on paper was 3.7:1');
-  assert.match(winner('.lg-tier-n', 'background')?.value ?? '', /wood-700/, 'cream on wood-500 was 3.5:1');
-  assert.match(String(winner('.fi-board > small', 'background')?.value), /rgba\(62, 38, 18/, 'a dark band under the planks\' line');
+  const pair = (sel) => contrast(winner(sel, 'color')?.value, winner(sel, 'background')?.value);
+  assert.ok(pair('.lg-tier-n') >= 4.5, 'the tier number on its tab (cream on wood-500 was 3.5:1)');
+  // v2: the fishing board is a white card like every other one, so its line needs no band of its own
+  assert.ok(contrast(winner('.fi-board > small', 'color')?.value, winner('.fi-board', 'background')?.value) >= 4.5, 'the board\'s line');
   assert.equal(winner('.pc-stamp', 'opacity'), null, 'the album stamp at full ink');
   // the town strip's "+18 more" stands outside the faded lot (inside its .5 group it was 2.5:1)
   const { villageStrip } = await import('../public/js/ui/panels/town.js');

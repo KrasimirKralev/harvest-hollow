@@ -120,7 +120,7 @@ test('S4-01: the painting comes back whole after Play (no fade-in from 0), and a
 
 test('S4-03: the right column follows her card\'s top, which the stroke chip lifts', () => {
   const tut = src('ui/tutorial.js');
-  assert.match(tut, /setProperty\('--coach-up', `\$\{coachUpAt\(innerHeight, r\.top, /, 'HEAD: only her height (--coach-h) was known');
+  assert.match(tut, /bodyVar\('--coach-up', `\$\{coachUpAt\(innerHeight, r\.top, /, 'HEAD: only her height (--coach-h) was known');
   assert.match(tut, /coachRo\.observe\(wrap, \{ box: 'border-box' \}\)/, 'the bottom stack\'s size (the chip in it) re-measures');
   const m = css('mobile.css');
   // owner 2026-10-19 (test/rel-shell.phone-edge.test.js): the column stands at the top of the edge lane under the coins

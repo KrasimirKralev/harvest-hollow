@@ -7,9 +7,10 @@
 //   'keep' panel (card)   "Keep your farm safe": Share to myself (the share sheet), Copy, Show a QR code, "I saved it",
 //                         Later. Says whether a partner could make a new key, or that the link is the only way back.
 //                         Any action asks for persistent storage (navigator.storage.persist).
-//   When it shows by itself: a little after this farmer's first finished guide step (one with a deed: naming the farm,
-//   the first Wheat; not the welcome card's "Let's go!", which is the first load), and on a later day (a while into
-//   the visit) until "I saved it"; at most once a day, never over a big panel or another overlay, never during Golden
+//   When it shows by itself: a little after this farmer's own first sale or filled order (the first sowing and the first
+//   harvest belong to the farm: it lay over both, under a finger that was still sowing), or a few minutes after their
+//   first finished guide step (one with a deed) when nothing was sold; and on a later day (a while into the visit) until
+//   "I saved it"; at most once a day, never over a big panel or another overlay, a stroke on the farm or during Golden
 //   Hour (it waits for them to end). Remembered per farm in kv 'hh.keySave' = { saved, day }.
 //   The dot: html[data-keep="unsaved"] until then (css/farm.css draws a quiet dot on Settings and the menus).
 //   Settings > Farm: the "Keep your farm safe" row, and Farmers: each other farmer with when they were last here and
@@ -22,11 +23,13 @@ import { goldenHourBp } from '../../../shared/rules/coop.js';
 import { TUTORIAL } from '../../../shared/content/index.js';
 import { t, tn, fmtDate } from '../i18n/index.js';
 import { qrSvg } from './qr.js';
-import { linkBox, copyText } from './invite.js';
+import { linkBox, copyText, mySale } from './invite.js';
 
 const DAY_MS = 86_400_000;
-/** After the first finished guide step: a breath, so Grandma's line is read first. */
-export const STEP_DELAY_MS = 1500;
+/** After this farmer's first sale: a breath, so the coins land first. */
+export const SALE_DELAY_MS = 1500;
+/** After the first finished guide step, when no sale came: the first evening's sowing and harvest are over by then. */
+export const STEP_DELAY_MS = 4 * 60_000;
 /** On a later day: a while into the visit, never the moment the farm opens. */
 export const LATER_DELAY_MS = 90_000;
 /** Busy (a big panel, Golden Hour...): look again this often, for at most RETRIES tries. */
@@ -211,20 +214,23 @@ export function createKeepUi(S, opts = {}) {
     const overlay = Boolean(doc?.body?.querySelector?.('#farm-gate, #photo-sheet, .lvl, .rosette')
       || doc?.body?.classList?.contains('hud-hidden')
       || (doc?.getElementById?.('slot-picker') && !doc.getElementById('slot-picker').hidden));
-    return Boolean(big || golden || overlay);
+    return Boolean(big || golden || overlay || doc?.body?.classList?.contains('farm-stroke'));
   }
   let timer = null;
+  let at = 0;                                     // when it goes off: a sale brings it forward
   let tries = 0;
   function soon(ms) {
-    if (!due() || timer) return;
+    if (!due() || (timer && at <= now() + ms)) return;
+    if (timer) clearTimer(timer);
     tries = 0;
+    at = now() + ms;
     timer = setTimer(attempt, ms);
   }
   function attempt() {
     timer = null;
     if (!due()) return;
     if (!session.secret || busy()) {
-      if (++tries < RETRIES) timer = setTimer(attempt, RETRY_MS);
+      if (++tries < RETRIES) { at = now() + RETRY_MS; timer = setTimer(attempt, RETRY_MS); }
       return;
     }
     kv.set('hh.keySave', { ...record(), day: dayKey(now()) });
@@ -238,6 +244,7 @@ export function createKeepUi(S, opts = {}) {
   store.on('fx', ({ ev } = {}) => {
     // a farmer came back with the new key this device made: that link is spent
     if (ev && ev.e === 'key' && ev.what === 'back') { forgetRejoin(ev.pid); return; }
+    if (mySale(ev, store.pid)) { soon(SALE_DELAY_MS); return; }
     if (!ev || ev.e !== 'tutorialStep' || !ev.done || ev.pid !== store.pid || !TASK_STEPS.has(ev.step)) return;
     soon(STEP_DELAY_MS);
   });

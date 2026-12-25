@@ -325,7 +325,7 @@ test('the Golden Watering Can: one click waters every unwatered growing crop and
   assert.equal(run(s, 'waterAll', {}, { now: T0 + 2 * MIN }).code, ERR.NOT_NEEDED);
 });
 
-test('the Farmhand: once a farm day it tends every animal (goods in, the hungry fed; kept feed untouched)', () => {
+test('the Farmhand: once a farm day it tends every animal (goods in, the hungry fed with his own feed: version 2)', () => {
   const s = farmAt(12);
   allLand(s);
   const coop = placeDef(s, 'coop');
@@ -334,17 +334,17 @@ test('the Farmhand: once a farm day it tends every animal (goods in, the hungry 
   assert.equal(run(s, 'farmhand', {}).code, ERR.LOCKED);
   s.farm.relics.farmhand = { at: T0, by: 'p2' };
   const r = must(s, 'farmhand', {}, { now: T0 + MIN });
-  assert.equal(evs(r, 'farmhandDone')[0].n, 3, 'three fed, the fourth has no feed left');
-  assert.equal(evs(r, 'fed').length, 3);
+  assert.equal(evs(r, 'farmhandDone')[0].n, 4);
+  assert.ok(evs(r, 'fed').length === 4 && evs(r, 'fed').every((e) => e.free && e.qty === 0));
+  assert.equal(s.farm.inventory.chicken_feed, 3, 'no feed left the Barn');
   assert.equal(run(s, 'farmhand', {}, { now: T0 + 2 * HOUR }).code, ERR.COOLDOWN, 'once a farm day');
-  // the next day: the products are collected, and Keep N keeps the last 2 feed
-  give(s, 'chicken_feed', 2);
-  must(s, 'keep', { item: 'chicken_feed', n: 2 });
+  // the next day, without a single feed in the Barn: the products are collected and everybody eats again
+  delete s.farm.inventory.chicken_feed;
   const next = T0 + DAY;
   const r2 = must(s, 'farmhand', {}, { now: next });
-  assert.equal(evs(r2, 'collected').length, 3);
-  assert.equal(evs(r2, 'fed').length, 0, 'kept feed is never used');
-  assert.equal(s.farm.inventory.chicken_feed, 2);
+  assert.equal(evs(r2, 'collected').length, 4);
+  assert.equal(evs(r2, 'fed').length, 4);
+  assert.ok(evs(r2, 'collected').every((e) => e.xp > 0));
   assert.deepEqual(validateState(s), []);
 });
 

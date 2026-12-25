@@ -16,6 +16,7 @@
 import { assetUrl } from '../net/asset-base.js';
 import { h, kv } from './dom.js';
 import { LAYOUT_Q } from './layout.js';
+import { screenW, screenH } from '../game/screen-size.js';
 import { farmName } from '../../../shared/brand.js';
 import { t, liveRows, live, lang, setLang, LANGS, LANG_NAMES, fmtPct } from '../i18n/index.js';
 
@@ -183,7 +184,7 @@ export function createSettings(S) {
     if (o && Object.hasOwn(o, 'rightDrag')) return o.rightDrag === 'rotate' || o.rightDrag === true ? 'rotate' : 'pan';
     return cur.rightDrag;
   };
-  const scale = () => uiScaleOf(cur, globalThis.innerWidth || 1366, globalThis.innerHeight || 768);
+  const scale = () => uiScaleOf(cur, screenW() || 1366, screenH() || 768);      // asked per frame of a stroke: no layout read
 
   function apply() {
     document.documentElement.style.setProperty('--ui-scale', String(scale() / 100));

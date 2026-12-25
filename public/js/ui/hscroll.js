@@ -23,11 +23,11 @@ import { t } from '../i18n/index.js';
 
 /** Every row of the game's UI that scrolls sideways (css overflow-x: auto; test/ui-hscroll.test.js keeps it whole). */
 export const ROWS = ['.seed-strip', '.seed-tray', '.hh-tabs', '.up-strip', '.lg-hub', '.lg-track', '.pn-quick',
-  '.pn-slots', '.sp-grid', '.wk-village-wrap'].join(', ');
+  '.pn-slots', '.pn-filters', '.pn-mach-crops', '.sp-grid', '.wk-village-wrap'].join(', ');
 /** Rows that draw their own arrows or cue: no overlay, no fade classes. */
 export const OWN_CUE = '.seed-tray, .hh-tabs, .lg-hub';
 /** The rows this helper draws arrows and fades for. */
-export const ARROW_ROWS = '.seed-strip, .up-strip, .lg-track, .pn-quick, .pn-slots, .sp-grid, .wk-village-wrap';
+export const ARROW_ROWS = '.seed-strip, .up-strip, .lg-track, .pn-quick, .pn-slots, .pn-filters, .pn-mach-crops, .sp-grid, .wk-village-wrap';
 /** Presses that are not a drag of the row: fields, sliders, the workshop queue's own drag (panels/queue-drag.js). */
 const NOT_A_DRAG = ['input', 'textarea', 'select', '[contenteditable="true"]', '[draggable="true"]', '[role="slider"]',
   '.pn-slot.queued[data-k]'].join(', ');
@@ -232,17 +232,18 @@ export function installHscroll() {
   doc.addEventListener('pointerout', (e) => { if (!e.relatedTarget && cur) hide(); }, { passive: true });
 
   // ---- the fades: .hs-l / .hs-r on a row with more past that edge -------------------------------------------------
-  function mark(row) {
-    if (!row.matches(ARROW_ROWS)) return;
-    const { l, r } = shown(row) ? more(row) : { l: false, r: false };
+  const edges = (row) => (shown(row) ? more(row) : { l: false, r: false });
+  function wear(row, { l, r }) {
     row.classList.toggle('hs-l', l);
     row.classList.toggle('hs-r', r);
   }
+  function mark(row) { if (row.matches(ARROW_ROWS)) wear(row, edges(row)); }
   const dirty = new Set();
   let flushing = 0;
   function flush() {
     flushing = 0;
-    for (const row of dirty) if (row.isConnected) mark(row);
+    // every row measured before the first is written to: one layout for all of them, not one each
+    for (const [row, e] of [...dirty].filter((x) => x.isConnected).map((x) => [x, edges(x)])) wear(row, e);
     dirty.clear();
     if (cur) place();
   }
@@ -250,7 +251,9 @@ export function installHscroll() {
     adopt(row);
     if (!row.matches(ARROW_ROWS)) return;
     dirty.add(row);
-    if (!flushing) flushing = requestAnimationFrame(flush);
+    // after the frame that drew the row: its layout is done by then, and measuring costs none of its own (v2: a panel's
+    // first frame paid for it twice)
+    if (!flushing) flushing = requestAnimationFrame(() => setTimeout(flush, 0));
   }
   const touchAll = (root) => {
     if (!root || root.nodeType !== 1) return;

@@ -21,7 +21,7 @@ import path from 'node:path';
 import { ROOT } from './helpers.js';
 import { ASSET_PENDING as PENDING } from './rel-infra.pending.js';
 
-const ROUTERS = /(?:\bassetUrl|\bensureStylesheet|\bfromPack|\binImportMap)\(\s*$|\bCSS_HREF\s*=\s*$/;
+const ROUTERS = /(?:\bassetUrl|\bsheetUrl|\bensureStylesheet|\bfromPack|\binImportMap|\bhelperInstalled)\(\s*$|\bCSS_HREF\s*=\s*$/;
 const STATIC = /^\/(assets|css|js)\//;
 
 /** The lane that owns a file (release-scope §6), for the report. */

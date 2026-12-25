@@ -130,7 +130,7 @@ export function nameEditor(ctx, a, { label = t('home.nursery.nameIt') } = {}) {
       'aria-label': t('home.nursery.nameAria', { noun: a.noun }), dataset: { key: `name-${a.id}` },
       on: { keydown: (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') save();
+        if (e.key === 'Enter') { e.preventDefault(); save(); }       // or the ✕ gets the same Enter (QA r3 D3-3)
         if (e.key === 'Escape') hide();
       } } });
     const save = () => {

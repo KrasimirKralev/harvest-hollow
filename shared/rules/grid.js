@@ -303,7 +303,8 @@ export function idsAround(state, x, z, w, d, r) {
 /** Ids of the objects living in home `homeId`, sorted (key order is not replicated; index.js rule 3). */
 export function occupantsOf(state, homeId) {
   const out = [];
-  for (const [id, o] of Object.entries(state.farm.objects)) if (o.home === homeId) out.push(id);
+  const objs = state.farm.objects;
+  for (const id of Object.keys(objs)) if (objs[id].home === homeId) out.push(id);
   return out.sort();
 }
 

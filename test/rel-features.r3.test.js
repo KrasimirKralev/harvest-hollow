@@ -22,7 +22,7 @@ import * as Social from '../shared/rules/actions/social.js';
 import * as TutR from '../shared/rules/actions/tutorial.js';
 import { porchSteps, giftSpot } from '../shared/rules/actions/coop.js';
 import { recap, feedRows } from '../shared/rules/feed.js';
-import { dayOf } from '../shared/rules/coop.js';
+import { dayOf, seasonKey } from '../shared/rules/coop.js';
 import { check } from '../shared/rules/schema.js';
 import { localHour } from '../shared/rules/calendar.js';
 import { resetGrid, inLand, objTiles } from '../shared/rules/grid.js';
@@ -124,7 +124,7 @@ test('F3-01: a pre-1.0 L21 farm whose Ribbon Track opened at the 1.0 boot meets 
   s.farm.track = { s: '2026-autumn', L: 21, need: 16_000, xp: 0, got: {}, coats: [] };
   for (const p of Object.values(s.players)) {
     // the owners' queue: the level-1 cards seen long ago, every later system card still waiting
-    p.seen.cards = {};
+    p.seen.cards = { new_2_0: 1 };                           // version 2's news has its own test (v2-first.news)
     for (const f of CONTENT.features.values()) if (f.card && f.unlock <= 1 && !f.drip) p.seen.cards[f.id] = 1;
     p.play.n = 2000;
     p.play.card = 1000;
@@ -138,7 +138,7 @@ test('F3-01: a pre-1.0 L21 farm whose Ribbon Track opened at the 1.0 boot meets 
   const low = farmAt(15);
   delete low.farm.coop.born;
   for (const p of Object.values(low.players)) {
-    p.seen.cards = {};
+    p.seen.cards = { new_2_0: 1 };                           // version 2's news has its own test (v2-first.news)
     for (const f of CONTENT.features.values()) if (f.card && f.unlock <= 1 && !f.drip) p.seen.cards[f.id] = 1;
     p.play.n = 2000;
     p.play.card = 1000;
@@ -159,7 +159,9 @@ async function bootLate() {
   }
   const quiet = { info() {}, warn() {}, error() {}, log() {} };
   const persist = new Persist(tmp, { log: quiet });
-  const b = loadFarm(persist, { tz: TZ, log: quiet });
+  // a day after the save was made, whatever day the tests run (v2)
+  const at = JSON.parse(fs.readFileSync(path.join(tmp, 'farm.json'), 'utf8')).savedAt + 86_400_000;
+  const b = loadFarm(persist, { tz: TZ, log: quiet, wall: () => at });
   b.engine.runDue();
   return { ...b, done: () => { persist.close(); fs.rmSync(tmp, { recursive: true, force: true }); } };
 }
@@ -167,10 +169,11 @@ async function bootLate() {
 test('F3-01 on the owners\' late save: both farmers meet the Ribbon Track in their first two drip cards', { skip: noLate }, async () => {
   const b = await bootLate();
   try {
-    assert.match(String(b.state.farm.track.s), /-autumn$/, 'the catch-up opened the track');
+    assert.equal(b.state.farm.track.s, seasonKey(b.state, b.clock.now()), 'the catch-up opened the track of the season');
     for (const pid of ['p1', 'p2']) {
       const p = b.state.players[pid];
       p.play.card = p.play.n - 20;                           // the next drip turn is due
+      p.seen.cards.new_2_0 = 1;                              // version 2's news comes before both (v2-first.news)
       const first = dripRun(b.state, pid, 2);
       assert.ok(first.includes('seasonal_track'), `${pid}'s first two cards: ${first.join(', ')}`);
     }

@@ -48,7 +48,7 @@ export default {
   'settings.touch.tap': 'Tap',
   'settings.touch.tapDo': 'Use the tool in hand',
   'settings.touch.drag': 'Drag',
-  'settings.touch.dragDo': 'Paint with a farming tool; with the Hand, move the view',
+  'settings.touch.dragDo': 'Over ripe plots: harvest and plant again. With a tool: paint. Elsewhere: move the view',
   'settings.touch.two': 'Two fingers',
   'settings.touch.twoDo': 'Move the view; pinch to zoom; twist to turn',
   'settings.touch.tilt': 'Two fingers up / down',

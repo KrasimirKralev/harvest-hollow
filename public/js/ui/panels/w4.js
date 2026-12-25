@@ -43,7 +43,7 @@ export function lazyPanel(spec, load) {
       let inst = null;
       let dead = false;
       body.append(h('p.w4-wait', { role: 'status' }, t('farm.w4.wait')));
-      Promise.all([lazyImport(ctx.name, load), loadCss()]).then(([mod]) => {
+      Promise.all([lazyImport(ctx.name, load, true), loadCss()]).then(([mod]) => {
         if (dead) return;
         body.replaceChildren();
         inst = mod.mount(body, ctx) || {};
@@ -125,7 +125,7 @@ export default function installW4(ui, deps = {}) {
         : null;
       // a function: the line is put together from content words, so a language switch while it is up asks it again
       const st = store.state;
-      ui.toast(() => partnerLine(ev, st, by)?.text ?? line.text, { kind: 'info', icon: line.icon || undefined, ms: 4500, action: act || undefined });
+      ui.toast(() => partnerLine(ev, st, by)?.text ?? line.text, { kind: 'info', icon: line.icon || undefined, ms: 4500, action: act || undefined, own: act ? 'w4.partner' : null });
     }));
   }
   return () => { for (const f of off.splice(0)) { try { f(); } catch { /* gone */ } } };

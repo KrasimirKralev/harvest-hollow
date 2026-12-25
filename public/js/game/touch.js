@@ -29,11 +29,14 @@ export const TOUCH = Object.freeze({
   snapRad: (38 * Math.PI) / 180,   // a two-finger twist this large turns the view a quarter
   minSpreadPx: 48,      // two fingers closer than this: their angle is noise, no twist
   ghostLiftPx: 56,      // the build ghost rides this far above a dragging finger, so the finger never hides it
+  edgePx: 44,           // a stroke's finger this near the edge of the free part of the screen takes the view along (v2)
+  edgeMousePx: 24,      // ... and a mouse, whose pointer hides nothing
   flingMin: 0.6,        // tiles/s: a slower release just stops
   flingRate: 4.2,       // 1/s: how fast the glide after a pan dies out (~0.5 s to a near stop)
   flingMax: 60,         // tiles/s: a wild flick is capped
   quietMs: 400,         // createQuiet: deaf this long ...
   quietLinkMs: 300,     // ... after a sheet closed this soon after a press
+  trustMs: 20_000,      // ... by the finger's own time, when that is no older than this (5.9 s late was seen at load 35)
 });
 
 /**
@@ -120,13 +123,15 @@ export const KEY_HINT = / \((?:[A-Z0-9]|(?:Ctrl|Shift|Alt)\+\w+|wheel|Space|Esc|
 export const dropKeyHints = (text) => (typeof text === 'string' ? text.replace(KEY_HINT, '') : text);
 
 /** The second tap of a double tap whose first tap closed a sheet lands on the farm: `press` (off the farm) and `closed`
- *  (a sheet) on one clock; `blocks(t)` while the farm stays deaf (2026-10-19). Pure. */
+ *  (a sheet) on one clock; `blocks(t, ts)` while the farm stays deaf (2026-10-19). `ts`, the event's own time, says when the
+ *  finger came down: a busy phone handled the twin 1.3 s late, after the deaf moment, and it pulled a weed (v2). A time that
+ *  makes no sense (another clock, or older than `trustMs`) is not believed, or the farm would stay deaf. Pure. */
 export function createQuiet({ ms = TOUCH.quietMs, link = TOUCH.quietLinkMs } = {}) {
   let pressAt = -Infinity;
   let until = -Infinity;
   return {
     press(t) { pressAt = t; },
     closed(t) { if (t >= pressAt && t - pressAt <= link) until = Math.max(until, t + ms); },
-    blocks: (t) => t < until,
+    blocks: (t, ts = t) => (ts <= t && t - ts < TOUCH.trustMs ? ts : t) < until,
   };
 }

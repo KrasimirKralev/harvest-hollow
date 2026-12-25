@@ -12,7 +12,8 @@
 //   `n` is the order's own number (order.n, the order the player SAW): a stale or simultaneous intent whose order
 //   was filled or discarded meanwhile answers NOT_FOUND ("Mia got there first") instead of filling, discarding or
 //   pinning the NEW order in that slot (wave-1 QA RC-07). An empty slot answers EMPTY.
-//   orderRush    { slot }   refill a waiting slot now: the first of a farm day is free, later ones cost 1 Acorn
+//   orderRush    { slot, max? }  refill a waiting slot now: the first of a farm day is free, later ones cost 1 Acorn;
+//   `max` = the Acorns on the button: when the partner took the free one first, PRICE asks (QA v2 r2 D-2)
 // Kept goods (Keep N) need no confirm when used for an order (GDD §6.3).
 import { ERR } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
@@ -136,12 +137,14 @@ export function rushPrice(state, now) {
 }
 
 export const orderRush = {
-  schema: { slot: SLOT },
+  schema: { slot: SLOT, max: V.opt(V.int(0, 1000)) },
   check(state, a, ctx) {
     const s = slotOf(state, a.slot);
     if (!s) return ERR.NOT_FOUND;
     if (s.order || s.availableAt <= ctx.now) return ERR.ALREADY_DONE;
-    return state.farm.wallet.acorns < rushPrice(state, ctx.now) ? ERR.NO_ACORNS : null;
+    const price = rushPrice(state, ctx.now);
+    if (state.farm.wallet.acorns < price) return ERR.NO_ACORNS;
+    return a.max !== undefined && price > a.max && !confirmed(a, ERR.PRICE) ? ERR.PRICE : null;
   },
   apply(tx, a, ctx) {
     const acorns = rushPrice(tx.state, ctx.now);

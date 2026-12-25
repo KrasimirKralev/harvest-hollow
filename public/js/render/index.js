@@ -3,7 +3,8 @@
 // arguments and return shapes below stay stable. Units: rule TILES at this boundary (floats allowed for
 // presence); metres only inside render/ (TILE_M).
 //
-//   view.init(canvas, { quality?, now, overlay }) -> Promise<void>
+//   view.init(canvas, { quality?, now, overlay, covered? }) -> Promise<void>   (covered: the boot's painting hides the
+//                                       canvas; the frame loop rests until the first view's models are in, or view.uncover())
 //        quality: 'high'|'medium'|'low'|'auto' (default 'high'; a remembered auto-settled tier wins over the
 //        default); now(): estimated server epoch ms (ClockSync); overlay: a DOM element above the canvas
 //   view.setState(state, { me })      after every welcome: (re)build everything from the replicated state
@@ -144,34 +145,42 @@
 //   with neither in view)
 import * as THREE from 'three';
 import { TILE_M } from '../../../shared/content/config.js';
-import { defOf } from '../../../shared/content/index.js';
+import { defOf, levelFromXp } from '../../../shared/content/index.js';
+import { footprint, spawnAt } from '../../../shared/rules/grid.js';
 import { seasonOf } from '../../../shared/rules/calendar.js';
 import { createRenderer, startLoop, noteAutoTier, applyTier, createAutoTier, createIntervalTier, createGpuTimer, QUALITY, LOOP, WANT,
-  qualityOf, deviceProfile, bootTier, gpuName, warmupCompile, SHADOW_INTENSITY, PHONE_SHADOW_TAPS } from './renderer.js';
+  qualityOf, deviceProfile, bootTier, gpuName, warmupCompile, fallShown, SHADOW_INTENSITY, PHONE_SHADOW_TAPS, GRADE } from './renderer.js';
 import { createScene, buildBackdrop } from './scene.js';
-import { createCamera, CAM } from './camera.js';
-import { createGround, addOcclusionFade, cheapShadows, shadowKernelKey, SHADOW_KERNEL, SHADOW_WIDE, OCCLUSION, GROUND_BOOT } from './ground.js';
-import { createObjectsView, homeTier, createRings } from './objects-view.js';
+import { createCamera, openingView, wholeField, fitMove, OPEN_YARD, CAM } from './camera.js';
+import { createGround, addOcclusionFade, cheapShadows, shadowKernelKey, SHADOW_KERNEL, SHADOW_WIDE, SHADOW_SOFT, OCCLUSION, GROUND_BOOT } from './ground.js';
+import { createObjectsView, homeTier, treeScale, createRings } from './objects-view.js';
 import { createPicker, pickNear, TOUCH_PICK } from './picking.js';
 import { createGhost } from './ghost.js';
 import { createBadges } from './badges.js';
 import { createLod } from './lod.js';
-import { createBatch } from './instancing.js';
-import { createDayNight } from './daynight.js';
+import { createBatch, hidePlaceholders } from './instancing.js';
+import { paceTurns, firstTurns, lifted as turnsLifted, turnsWaiting } from './turns.js';
+import { createDayNight, shadowIntensity, shadowSpread } from './daynight.js';
+import { createLookLadder, createPace, loadLook, saveLook } from './look-ladder.js';
 import { createWeather, setWeatherSource } from './weather.js';
 import { weatherAt as rulesWeatherAt } from '../../../shared/rules/time.js';
 import { updateTweens, isAnimating } from './tweens.js';
 import { WORLD, SEASON_INDEX, cursors, addSway, addFoliageTint } from './world-uniforms.js';
-import { models, LOOK, addShaderPatch, LAMP_N } from './models.js';
+import { models, LOOK, addShaderPatch, LAMP_N, LAMP_R } from './models.js';
 import { initIcons } from './icons.js';
+import { pending as assetsPending, linkWait } from './assets.js';
 import { createAvatarsView } from './avatars-view.js';
 import { createAnimalsView } from './animals-view.js';
+import { underHud } from './need-spots.js';
 import { createFx } from './fx.js';
+import { createStage, rollOut, WAVE } from './stage.js';
 import { createAmbientLife } from './ambient-life.js';
 import { skyClock } from './daynight.js';
 import { createRiver } from './river.js';
 import { createBargeView } from './barge-view.js';
 import { createFair } from './fair-view.js';
+import { createYard } from './yard-view.js';
+import { yardLayout } from './yard-layout.js';
 import { createTown } from './town-view.js';
 import { createRestoration } from './restoration-view.js';
 import { createLandFeatures, dockSeats } from './land-features.js';
@@ -193,6 +202,22 @@ setWeatherSource((seed, hour) => rulesWeatherAt(seed, hour, R?.state?.meta?.crea
 
 let R = null;            // internals, created by init()
 let dirty = true;
+// v2 S5: the boot's painting covers the canvas (view.init's `covered`): nothing is drawn under it but the odd frame that
+// brings the shaders and textures in while the main thread is idle, until the first view's models are in (uncover)
+let covered = false;
+let coverT = null;               // the idle callback (or timer) of the next covered frame
+const idleSoon = (fn) => (typeof requestIdleCallback === 'function' ? { idle: requestIdleCallback(fn) } : { timer: setTimeout(fn, 60) });
+/** Under the painting, the first drawn frame of the farm waits this long for the models (a warm boot has them by then). */
+const COVER_FRAME_MS = 600;
+/** The boot's painting waits for the home, the fields, my farmer and everything this near them (centres, metres: nothing
+ *  may appear within 6 m of the farmer, and a wide building's centre lies ~3 m behind its wall). */
+const CLOSE_M = 9;
+/** After the painting, an object still without its model shows its tan box after this long, when the link keeps it: a file that
+ *  is here and waits for a slow processor comes soon, and its spot stays empty until it grows in (QA R-2). */
+const ARRIVE_MAX_MS = 4000;
+/** While the last models arrive the static shadow map is drawn again at most this often. */
+const ARRIVE_SHADOW_MS = 250;
+const cancelIdle = (h) => { if (h?.idle !== undefined) cancelIdleCallback(h.idle); if (h?.timer !== undefined) clearTimeout(h.timer); };
 // release 1.0 (render-look): the first reveal's gate (G12) and the facade's event listeners (G11a), made before init so a
 // caller can wait or subscribe at any time
 const gate = createReadyGate();
@@ -202,15 +227,27 @@ const v3 = new THREE.Vector3();
 const BASE_WIND = WORLD.uWind.value;
 const TREE_EVENTS = new Set(['picked', 'shaken', 'treeHarvested', 'chopped']);
 // wave 4b: the per-target events a mass action emits, and the action's own event that closes the moment
-const MASS = new Set(['watered', 'wateredAll', 'farmhandDone', 'fed', 'collected']);
+const MASS_EACH = new Set(['watered', 'fed', 'collected']);
+/** The machines that drive (render/machines-view.js). */
+const MACHINE_KEYS = Object.freeze({ tractor: 1, feedcart: 1, foreman: 1, shaker: 1 });
 const MASS_HEADS = new Set(['wateredAll', 'farmhandDone']);
+/** How long the farm-wide reads may wait for a finger (ms; view.hurry). */
+const LATE_MS = 700;
+/** What a frame gives to things whose moment has come (ms), `n` at a time: a new level ripens a whole field (QA 0-11). What is
+ *  `late` ms over its moment shows whatever it costs. */
+const SHOW = Object.freeze({ ms: 4, n: 4, late: 300 });
+/** The farmhouse as the first view frames it (metres round its middle; the snow and the steps with it). */
+const HOUSE = Object.freeze({ half: 3.3, top: 6.6 });
 
 function toScreenM(mx, mz, my = 0) {
-  if (!R) return { x: 0, y: 0, visible: false };
+  if (!R) return { x: 0, y: 0, visible: false, behind: false };
   v3.set(mx, my, mz).project(R.cam.camera);
   const r = R.rect;
-  return { x: (v3.x * 0.5 + 0.5) * r.width + r.left, y: (-v3.y * 0.5 + 0.5) * r.height + r.top, visible: v3.z < 1 && Math.abs(v3.x) <= 1.1 && Math.abs(v3.y) <= 1.1 };
+  return { x: (v3.x * 0.5 + 0.5) * r.width + r.left, y: (-v3.y * 0.5 + 0.5) * r.height + r.top, visible: v3.z < 1 && Math.abs(v3.x) <= 1.1 && Math.abs(v3.y) <= 1.1, behind: v3.z >= 1 };
 }
+
+/** The files that hold these model keys, each once, in the keys' order. */
+const filesOf = (keys) => [...new Set(keys.map((k) => models.info(k)?.file).filter(Boolean))];
 
 const call = (obj, name, ...args) => (obj && typeof obj[name] === 'function' ? obj[name](...args) : undefined);
 
@@ -318,7 +355,8 @@ function fingerTarget(q) {
 }
 
 export const view = {
-  async init(canvas, { quality = 'high', now = () => Date.now(), overlay = document.body } = {}) {
+  async init(canvas, { quality = 'high', now = () => Date.now(), overlay = document.body, covered: hidden = false } = {}) {
+    if (hidden) { paceTurns(true); hidePlaceholders(true); }     // v2 S5.5: see _firstModels
     // R3-01: a lost manifest (assets.js warns) is asked for again by models.js; _lateManifest re-syncs when it comes
     try { await models.init(); } catch { /* said by assets.js */ }
     initIcons().catch(() => {});
@@ -345,10 +383,14 @@ export const view = {
     // R3-02: the shadow taps, before any program compiles
     SHADOW_KERNEL.taps = profile.kind === 'desktop' ? 4 : PHONE_SHADOW_TAPS;
     // R4-01: the desktop's wide lookup (ground.js SHADOW_WIDE)
-    Object.assign(SHADOW_KERNEL, profile.kind === 'desktop' ? SHADOW_WIDE : { wideAbove: 0, maxRadius: Infinity });
-    const q0 = qualityOf(tier, profile.kind);
+    Object.assign(SHADOW_KERNEL, profile.kind === 'desktop' ? SHADOW_WIDE : SHADOW_SOFT);
+    // version 2 (scope decision 6): the look inside High. ?look=top|0..3 pins a step (look-dev, measurements)
+    const pinned = typeof location !== 'undefined' ? /[?&]look=(top|\d)(?:&|$)/.exec(location.search) : null;
+    const ladder = createLookLadder({ kind: profile.kind, memory: loadLook(), forced: pinned ? (pinned[1] === 'top' ? 99 : Number(pinned[1])) : null, save: saveLook, now: () => Date.now() });
+    const look0 = tier === 'high' ? ladder.knobs : { grass: false };
+    const q0 = { ...qualityOf(tier, profile.kind), ...look0 };
     const { scene, layers, sun, hemi, sky, fireflies } = createScene();
-    if (profile.kind !== 'desktop') applyTier(renderer, sun, tier, profile.kind);
+    if (profile.kind !== 'desktop') applyTier(renderer, sun, tier, profile.kind, look0);
     // the decorative world and the farm's outer fence share one static batch
     const sceneryMat = models.createMaterial();
     sceneryMat.shadowSide = THREE.BackSide;   // closed crowns and rocks: no self-shadow acne (visual-16)
@@ -368,14 +410,17 @@ export const view = {
     const ground = createGround(layers, { scenery, quality: q0.tufts });
     occMap.value = ground.uniforms.uGroundMap.value;
     const backdrop = buildBackdrop(scenery, { quality: q0.scenery, far: sceneryFar, mid: sceneryMid });
-    const cam = createCamera(undefined, { touch: profile.kind !== 'desktop', kind: profile.kind });
+    const cam = createCamera(undefined, { touch: profile.kind !== 'desktop', kind: profile.kind, shown: () => Boolean(R?.state) && !covered });
     const badges = createBadges(layers.badges);
     const objects = createObjectsView(layers, { badges, now });
     const life = createAmbientLife(layers, { now, overlay });
     const avatars = createAvatarsView(layers, overlay, (x, z, y) => toScreenM(x * TILE_M, z * TILE_M, y));
     call(avatars, 'setNow', now);
-    const animals = createAnimalsView(layers, overlay, toScreenM, { now });
-    const fx = createFx(layers.fx, overlay, toScreenM);
+    const animals = createAnimalsView(layers, overlay, toScreenM, { now, covered: (x, y) => underHud(x, y, R?.insets, R?.rect) });
+    const fx = createFx(layers.fx, overlay, toScreenM, { renderer, size: () => ({ w: R?.cssW || 1, h: R?.cssH || 1 }) });
+    fx.setColors((pid) => R?.state?.players?.[pid]?.color);
+    const stage = createStage();
+    objects.setHeld((id) => stage.held(id));
     // wave 4 (owner wish 10): the bird baths' water ripples and their visitors (one instanced draw for all of them)
     const baths = createBirdBaths({ layer: layers.fx, fx });
     // wave 5 (owner wish list 1 #3): frogs at the water and, after a rain, in the lawn's puddles (one instanced draw)
@@ -400,6 +445,7 @@ export const view = {
     call(life, 'setQuality', q0.life);
     call(frogs, 'setQuality', q0.life);
     call(animals, 'setSkinnedMax', q0.skinned);
+    ground.grass.setOn(q0.grass);
     call(avatars, 'setTargetLocator', (id) => {
       const p = objects.worldPosOf(id) || call(animals, 'positionOf', id);
       return p ? { x: p.x / TILE_M, z: p.z / TILE_M } : null;
@@ -422,10 +468,14 @@ export const view = {
     const land = createLandFeatures({ ...wctx, mid: sceneryMid });
     const world = [river, createBargeView({ dyn, fx, mooring: river.mooring }), createFair({ ...wctx, dyn }), createTown({ ...wctx, scenery: sceneryFar }),
       createRestoration({ ...wctx, dyn }), land, createGrandmaVisit({ layers, dyn, scenery, fx })];
+    // version 2: the machines, the merchant's wagon, the village site and Winter Lights, in a row outside the fence
+    const yard = createYard({ objects, badges, now, me: () => R?.me ?? null, changed: () => { if (R) R.cullDirty = true; dirty = true; } });
+    world.push(yard);
     for (const b of [scenery, sceneryFar]) b.onChange(() => { if (R) { R.shadowDirty = true; R.cullDirty = true; } dirty = true; });
     sceneryMid.onChange(() => { if (R) R.cullDirty = true; dirty = true; });
     let proxyCache = null;
     // QA r4 S4-01: a model swapped in for a box asks for a frame, as the scenery and twins do
+    objects.snow.onChange(() => { if (R) R.cullDirty = true; dirty = true; });          // v2: a roof's snow arrived or moved
     objects.onStaticChange(() => { proxyCache = null; dirty = true; if (R) { R.proxyBoxes = null; R.shadowDirty = true; R.cullDirty = true; } });
     // RD-13 (QA wave 2: a 27.7 ms static shadow refresh on the L25 farm): the shadow map is drawn in a pass of its own
     // (renderShadows below) from the buildings' far-band twins, which live only in this scene
@@ -437,24 +487,28 @@ export const view = {
       // a landed loot crate is a pick target too (only while one is on the farm: no allocation otherwise)
       proxies: () => { const p = proxyCache || (proxyCache = objects.proxies()); const c = crates.proxies(); const g = gifts.proxies(); return c.length || g.length ? p.concat(c, g) : p; },
       animals: () => call(animals, 'pickables') || [],
+      solid: (id, from, way) => objects.solidAt(id, from, way),
       ground,
       places: () => world.flatMap((m) => m.places()),
     });
-    const daynight = createDayNight({ scene, sun, hemi, sky, renderer, look: LOOK });
+    const daynight = createDayNight({ scene, sun, hemi, sky, renderer, look: LOOK, grade: GRADE });
     const weather = createWeather();
     const lod = createLod();
     const gpuTimer = createGpuTimer(renderer);
     const auto = gpuTimer ? createAutoTier(tier, { kind: profile.kind }) : createIntervalTier(tier, { kind: profile.kind });
     const motionPref = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
     R = {
-      renderer, scene, layers, sun, hemi, sky, fireflies, cam, ground, scenery, sceneryFar, objects, avatars, animals, fx, ghost, badges, pick, world, dyn, worldState, land, baths, crates, gifts, frogs,
-      daynight, weather, lod, auto, gpuTimer, life, canvas, now, state: null, me: null, fps: 0, frames: 0, fpsAt: 0, lastFed: 0, calm: 1,
+      renderer, scene, layers, sun, hemi, sky, fireflies, cam, ground, scenery, sceneryFar, objects, avatars, animals, fx, ghost, badges, pick, world, dyn, worldState, land, yard, baths, crates, gifts, frogs,
+      stage, late: null, round: null, hurried: false,
+      daynight, weather, lod, auto, ladder, pace: createPace(), gpuTimer, life, canvas, now, state: null, me: null, fps: 0, frames: 0, fpsAt: 0, lastFed: 0, calm: 1,
       lastCam: null, cullDirty: true, duets: new Map(), staticBatches: [scenery, sceneryMid, sceneryFar, objects.batches.trees, objects.batches.statics, objects.batches.smalls],
+      level: 0, levelAt: 0, leveled: 0, levelActs: null, waveAt: 0,
       tier, tierMode: QUALITY[quality] ? 'fixed' : 'auto', motion: motionPref, dayMode: 'cycle', clockOverride: null,
       rect: canvas.getBoundingClientRect(), shadowDirty: true, shadowRenders: 0, shadowFit: null, camMoving: false,
       skyAt: 0, sky0: null, wx: null, blocker: null, partnerOn: new Map(), seasonAt: 0, seasonOverride: null, season: null, mode: 0, backdrop,
       lastPick: null, inputAt: 0, loop: null, eco: false,
       profile, gpu, q: q0, autoGpu: Boolean(gpuTimer), cssW: 0, cssH: 0, ptrType: 'mouse', touches: new Set(), clearAt: null, lost: 0, contextLost: false, glides: 0,
+      arriving: false, shadowAt: -Infinity, first: null,
       shadowScene, shadowRT: new THREE.WebGLRenderTarget(1, 1), nullCam: (() => {
         // a camera that sees nothing (below the world, looking down): the shadow pass's own main pass culls everything
         const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2);
@@ -481,7 +535,7 @@ export const view = {
     };
     // G11a: a plot that turns ripe ON SCREEN is a moment (life-feel adds the sparkle and the sound): tiles at the facade
     objects.onRipened(({ id, x, z, crop }) => {
-      if (!ripenSubs.size) return;
+      if (!ripenSubs.size || (R.waveAt && performance.now() - R.waveAt < 3000)) return;   // a new level's light says it for all
       const sp = toScreenM(x, z, 0.4);
       if (!sp.visible) return;
       const ev = { id, crop, pos: { x: x / TILE_M, z: z / TILE_M }, screen: { x: sp.x, y: sp.y } };
@@ -502,23 +556,32 @@ export const view = {
     scenery.onSwap(() => { R.shadowDirty = true; dirty = true; });
     // R3-01: a late manifest re-syncs what was drawn without it
     R.offManifest = models.onManifest(() => this._lateManifest());
+    R.staticBatches.push(objects.snow.batch);          // v2: the roofs' snow keeps its culled list at rest too
     R.loop = startLoop({
       renderer,
       // at rest (qa2 CL-03): ambient that travels at most LOOP.restFps, slow ambient alone at LOOP.calmFps, and a frame
       // every 500 ms after LOOP.idleMs without input; the loop sleeps between far-apart frames
-      ambientFps: () => Math.min(LOOP.restFps, R.eco ? 20 : QUALITY[R.tier].ambientFps),
-      interactiveFps: () => (R.eco ? 30 : 60),
-      calmFps: () => LOOP.calmFps,
+      // (version 2, S9: from what a frame costs, look-ladder.js createPace; LOOP's rates are the floor it returns to)
+      ambientFps: () => Math.max(Math.min(LOOP.restFps, R.eco ? 20 : QUALITY[R.tier].ambientFps), R.tier === 'high' ? this._rates().ambient : 0),
+      interactiveFps: () => (R.eco ? 30 : this._rates().interactive),
+      calmFps: () => (R.tier === 'high' ? this._rates().calm : LOOP.calmFps),
       idleMs: LOOP.idleMs,
       napMs: LOOP.napMs,
-      want: (dt, t) => this._tick(dt, t),
+      want: (dt, t, idleMs) => { R.tickAt = performance.now(); return this._tick(dt, t, idleMs); },
+      onRaf: (ms) => R.ladder.raf(ms),
       isDirty: () => dirty,
       clearDirty: () => { dirty = false; },
       frame: (dt, t, mode) => {
         R.mode = mode;
+        this._applyLook(mode);
+        // a new size clears the canvas: only in the frame that draws it (QA r3: an empty blue farm for 1 to 4 frames)
+        const pr = Math.min(window.devicePixelRatio || 1, R.q.pixelRatio);
+        if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) renderer.setPixelRatio(pr);
         // mobile profiles never redraw the shadow map while the camera moves: it waits for the rest (RD-13's cost)
-        const shadow = !R.inside && R.shadowDirty && sun.castShadow && (R.q.panShadows || !R.camMoving);
+        const shadow = !R.inside && R.shadowDirty && sun.castShadow && (R.q.panShadows || !R.camMoving)
+          && !(R.arriving && t - R.shadowAt < ARRIVE_SHADOW_MS);
         if (shadow) {
+          R.shadowAt = t;
           R.shadowDirty = false;
           R.shadowRenders++;
           const ts = performance.now();
@@ -539,25 +602,97 @@ export const view = {
         // the auto tier measures the GPU, never the frame interval (performance-09); shadow refreshes are rare
         // one-offs and do not count
         const timer = R.gpuTimer;                // re-created after a context restore
-        const timed = R.tierMode === 'auto' && timer && !shadow;
+        const timed = (R.tierMode === 'auto' || R.tier === 'high') && timer && !shadow;
         if (timed) timer.begin();
         if (R.inside) renderer.render(R.interior.scene, R.interior.camera);
         else renderer.render(scene, cam.camera);
         if (timed) timer.end(t);
         R.frames++;
+        if (!covered) R.pace.feed({ gpu: timed && !R.inside ? R.gpuMs : NaN, cpu: shadow ? NaN : performance.now() - (R.tickAt || performance.now()) });
         gate.frame();                            // G12: a frame drawn (counts once the first view's models are in)
         if (t - R.fpsAt >= 1000) { R.fps = Math.round((R.frames * 1000) / (t - R.fpsAt)); R.frames = 0; R.fpsAt = t; }
         // G1: the auto tier drops only on frames really missed: the interval between two interactive rendered frames
-        if (mode === 2 && R.lastMode === 2 && R.lastFrameT) call(R.auto, 'interval', t - R.lastFrameT);
-        R.lastMode = mode; R.lastFrameT = t;
+        if (mode === 2 && R.lastMode === 2 && R.lastFrameT) {
+          call(R.auto, 'interval', t - R.lastFrameT);
+          // version 2: the look ladder reads the same frames; one with a shadow redraw or a hidden window is no verdict
+          if (R.tier === 'high' && !R.inside && !shadow && !R.lastShadow && !covered && !R.arriving && gate.ready !== false && !(typeof document.hasFocus === 'function' && !document.hasFocus())) {
+            R.ladder.frame({ ms: t - R.lastFrameT, cpu: performance.now() - (R.tickAt || performance.now()), gpu: R.gpuMs });
+            R.ladder.settled();
+          }
+        }
+        R.lastMode = mode; R.lastFrameT = t; R.lastShadow = shadow;
         for (const fn of frameFns) fn(dt, now());
-        if (R.tierMode === 'auto') this._feedAuto(t, mode);
+        if ((R.tierMode === 'auto' || R.tier === 'high') && !covered) this._feedAuto(t, mode);
+        if (covered) R.loop.pause('covered');    // one frame at a time under the painting (_coverFrame)
       },
     });
+    if (hidden) { covered = true; R.loop.pause('covered'); this._coverFrame(); }
     // Shader warm-up (performance-06): every lazily created material exists (hidden) and compiles now, in
     // parallel where the browser can (KHR_parallel_shader_compile), instead of stalling the first harvest.
     this._warmup();
   },
+
+  /** A frame under the boot's painting, when the main thread has nothing better to do. */
+  _coverFrame() {
+    cancelIdle(coverT);
+    coverT = covered ? idleSoon(() => { if (covered) R.loop.resume('covered'); }) : null;
+  },
+
+  /** The painting is about to go (or nothing covers the canvas after all): the frame loop runs, and the rest of the
+   *  models arrive one per idle slice, each growing in. */
+  uncover() {
+    if (!R || !covered) return;
+    covered = false;
+    cancelIdle(coverT);
+    dirty = true;
+    R.loop.resume('covered');
+    turnsLifted();
+    R.arriving = true;
+    const t0 = performance.now();
+    const look = () => {
+      const left = turnsWaiting() > 0 || assetsPending() > 0;
+      const slowLink = linkWait() >= ARRIVE_MAX_MS && turnsWaiting() < 2;       // more in the queue: the processor is behind
+      if (left && (performance.now() - t0 < ARRIVE_MAX_MS || !slowLink)) { setTimeout(look, 200); return; }
+      this.showBoxes();
+      if (left) { setTimeout(look, 1000); return; }
+      R.arriving = false;
+      paceTurns(false);
+      this._machines();
+      dirty = true;
+    };
+    setTimeout(look, 200);
+  },
+
+  /** Objects still without their model show their tan box now: the link is so slow that an empty spot would lie about
+   *  the farm for long (ui/index.js decides at the lift; ARRIVE_MAX_MS otherwise). */
+  showBoxes() { hidePlaceholders(false); dirty = true; },
+
+  /**
+   * v2 S5.5: the model keys of the first state. `must`: what the painting waits for: the farmhouse and the barn and the
+   * fields in view, the farmers on screen, everything close to mine (the scenery too). `rest`: what else is in view,
+   * nearest first; it arrives in the first second and grows in.
+   */
+  _firstModels() {
+    const me = call(R.avatars, 'poseOf', R.me);
+    const mx = me ? me.x * TILE_M : NaN; const mz = me ? me.z * TILE_M : NaN;
+    const far = (x, z) => (me ? Math.hypot(x - mx, z - mz) : 0);
+    const close = (x, z) => Boolean(me) && far(x, z) <= CLOSE_M;
+    const seen = (x, z) => this._nearView(x, z);
+    const farmers = Object.keys(R.state.players).flatMap((pid) => call(R.avatars, 'rigKeysOf', pid) || []);
+    const home = R.objects.keysWhere((x, z, rec) => HOME_KEY.test(rec.key) && seen(x, z));
+    const field = R.objects.keysWhere((x, z, rec) => rec.kind === 'plot' && seen(x, z));
+    const near = [...R.objects.keysWhere(close), ...R.staticBatches.flatMap((b) => b.missingWhere(close))];
+    const must = [...new Set([...home, ...(call(R.avatars, 'rigKeysOf', R.me) || []), ...farmers, ...field, ...near])].filter((k) => models.has(k));
+    const at = new Map();
+    const note = (k, d) => { if (!(at.get(k) <= d)) at.set(k, d); };
+    R.objects.keysWhere((x, z, rec) => { if (seen(x, z)) for (const k of [rec.key, rec.cropKey]) if (k) note(k, far(x, z)); return false; });
+    // what stands in the batches without a record of its own: the row outside the fence (the wagon!), the woods (QA R-2)
+    for (const b of R.staticBatches) b.missingWhere((x, z, k) => { if (seen(x, z)) note(k, far(x, z)); return false; });
+    const rest = [...at].filter(([k]) => models.has(k) && !must.includes(k)).sort((a, b) => a[1] - b[1]).map(([k]) => k);
+    return { must, rest };
+  },
+  /** main.js, after the first state: the files of _firstModels().must in their order (net/packs.js fetches them first). */
+  firstFiles() { return R && R.state ? filesOf(this._firstModels().must) : []; },
 
   async _warmup() {
     const { fx, ghost, renderer, scene, cam } = R;
@@ -580,13 +715,16 @@ export const view = {
   /** Feed finished GPU timer results (or, without the extension, interactive frame intervals) to the auto tier. */
   _feedAuto(t, mode) {
     let changed = null;
+    // version 2 (decision 6): the look inside High gives way first (pixels, shadows, grass); only then the tier
+    const auto = R.tierMode === 'auto' && (R.tier !== 'high' || R.ladder.spent);
     if (R.gpuTimer) {
       for (const [ms, at] of R.gpuTimer.poll()) {
         const dt = R.lastFed ? (at - R.lastFed) / 1000 : 0;
         R.lastFed = at;
-        changed = R.auto.feed(ms, dt) || changed;
+        R.gpuMs = ms;
+        if (auto) changed = R.auto.feed(ms, dt) || changed;
       }
-    } else if (mode === 2 && !R.autoGpu) {
+    } else if (auto && mode === 2 && !R.autoGpu) {
       const dt = R.lastFed ? (t - R.lastFed) / 1000 : 0;
       if (R.lastFed && dt < 0.1) changed = R.auto.feed(t - R.lastFed, dt);
       R.lastFed = t;
@@ -728,16 +866,32 @@ export const view = {
   },
 
   /** One loop step before a possible render: advance everything, return the frame mode wanted (0|1|2). */
-  _tick(dt, t) {
+  _tick(dt, t, idleMs = 0) {
+    if (R.sizeDue) R.resize();
+    if (R.state) this._stageStep();
     const now = R.clockOverride ?? R.now();
     const motionK = R.motion === 'full' ? 1 : R.motion === 'reduced' ? 0.45 : 0;
-    WORLD.uTime.value = t / 1000;
+    // T3-7: before the loop falls to two frames a second, rain and snow thin out and the world's clock (sway, bubbles, ripe
+    // crops, water) eases to a stop; the first touch starts both again
+    R.fall = fallShown(R.fall ?? 1, idleMs, dt);
+    WORLD.uTime.value = R.worldT = (R.worldT ?? t / 1000) + dt * R.fall;
     updateTweens(t / 1000);                     // render-life's shared tween clock (pops, springs, flights)
     // weather + sky (sky colours four times a second; they change over minutes)
     // the weather is a function of the farm seed: nothing to show (sunny, dry) until the state arrived
     const wx = R.state ? R.weather.update(now, dt, { farmSeed: R.state.meta.farmSeed }) : { kind: 'sunny', rain: 0, wet: 0, cloud: 0.15, wind: 1 };
     R.wx = wx;
-    WORLD.uWet.value = wx.wet;
+    // the season first: the sky, the wet ground and the weather's look below read it (version 2)
+    if (t - R.seasonAt > 60000 || !R.seasonAt) {
+      R.seasonAt = t;
+      const tz = R.state?.meta?.tz || 'Europe/Sofia';
+      let season = R.seasonOverride;
+      if (!season) { try { season = seasonOf(now, tz); } catch { season = 'summer'; } }
+      WORLD.uSeason.value = SEASON_INDEX[season] ?? 1;
+      if (season !== R.season) R.sky0 = null;             // the light follows the season at once
+      R.season = season;
+    }
+    const winter = R.season === 'winter';
+    WORLD.uWet.value = winter ? 0 : wx.wet;                // snow does not darken the ground (it was grey under snowfall)
     R.objects.setRaining(wx.kind === 'rain');
     // the calm, tidy board (GDD visual-ux §3.8, RD-40): once nothing is ripe, hungry or dry, the farm breathes
     // slower (0.6x sway) and the glints and bubbles are gone
@@ -755,16 +909,18 @@ export const view = {
       const localHour = new Date(now).getHours() + new Date(now).getMinutes() / 60;
       // every farm's first evening opens in morning light: the cycle runs from the farm's birth (RD-04)
       const skyNow = R.clockOverride ?? skyClock(now, R.state?.meta?.createdAt);
-      const { sunMoved } = R.daynight.update(skyNow, { mode: R.dayMode, localHour, gold, weather: { rain: wx.rain, cloud: wx.cloud } });
+      const { sunMoved } = R.daynight.update(skyNow, { mode: R.dayMode, localHour, gold, weather: { rain: wx.rain, cloud: wx.cloud }, winter: winter ? 1 : 0 });
       const s = R.daynight.current;
       R.sky0 = s;
       // without a shadow map (a phone below High, the desktop Low tier): soft blob shadows painted beside tall
       // objects, on every profile (G1, graphics#2: desktop Low floated)
       R.ground.setBlobShadows(blobShadowDir(R.sun.castShadow, s.sunDir));
       WORLD.uNight.value = s.night;
-      R.fireflies.visible = s.night > 0.02 && R.motion !== 'still';
+      R.fireflies.visible = s.night > 0.02 && R.motion !== 'still' && !winter;
       R.ground.setHaze(s.fog);
-      R.ground.setCloud(0.25 + wx.cloud * 0.55);
+      call(R.ground, 'setSun', s.sunDir);
+      // version 2 (R11): fair-weather clouds drift over the farm where you can see them; under a closed sky they blur out
+      R.ground.setCloud((0.72 - wx.cloud * 0.17) * (1 - 0.6 * wx.rain) * (1 - 0.45 * s.night));
       call(R.life, 'setSky', s, wx, gold);
       // night water is deep blue under the moon, never the brightest thing on screen (visual-after D3); the sun's strength
       // relative to noon's (3.14 since G2: noon water keeps HEAD's brightness)
@@ -775,8 +931,10 @@ export const view = {
       const el = Math.asin(Math.max(-1, Math.min(1, s.sunDir[1]))) * 180 / Math.PI;
       // R3-02: soft edges under a low sun (uniforms: no shadow redraw; from the tier's base, applyTier resets it)
       const soft = shadowSoftness(el, SHADOW_KERNEL.taps);
-      R.sun.shadow.radius = shadowRadiusFor(qualityOf(R.tier, R.profile.kind).shadowRadius, el);
-      R.sun.shadow.intensity = soft.intensity;
+      R.sun.shadow.radius = shadowRadiusFor(R.q.shadowRadius * shadowSpread(winter, s.night), el);
+      // a phone's boot look keeps its four taps (ground.js SHADOW_SOFT: the second grid is for the look the phone has proved)
+      if (R.profile.kind !== 'desktop' && R.q.shadowRadius < 3) R.sun.shadow.radius = Math.min(R.sun.shadow.radius, SHADOW_KERNEL.wideAbove);
+      R.sun.shadow.intensity = shadowIntensity(soft.intensity, winter ? 1 : 0, s.night, s.sunDir[1]) * (winter ? 1 - 0.38 * wx.rain : 1);   // snowfall softens it
       const warm = (1 - s.night) * Math.min(1, Math.max(0, (32 - el) / 12));
       const gk = Math.min(1.2, s.sunI / 3.14) * (1 - 0.75 * s.night);
       R.ground.water.setSun(s.sunDir, [s.sunColor[0] * gk, s.sunColor[1] * gk, s.sunColor[2] * gk], s.horizon, warm, R.tier !== 'low');
@@ -788,16 +946,8 @@ export const view = {
       if (sunMoved) { this._fitShadow(true); }
       dirty = true;
     }
-    if (t - R.seasonAt > 60000 || !R.seasonAt) {
-      R.seasonAt = t;
-      const tz = R.state?.meta?.tz || 'Europe/Sofia';
-      let season = R.seasonOverride;
-      if (!season) { try { season = seasonOf(now, tz); } catch { season = 'summer'; } }
-      WORLD.uSeason.value = SEASON_INDEX[season] ?? 1;
-      R.season = season;
-    }
     // In winter the rain falls as snow (GDD §5.10; cosmetic: the rules still water)
-    const snowing = R.season === 'winter';
+    const snowing = winter;
     // wave 4 (owner wish 12): a drizzle or a downpour (wx.strength), a near layer of drops between the camera and the
     // farm, the wind's slant; puddles that fill and dry, rings on them; a rainbow after some showers (by day)
     const cp = R.cam.camera.position;
@@ -805,19 +955,13 @@ export const view = {
     R.rainNear = (R.rainNear || new THREE.Vector3()).set(cp.x + (ct.tx - cp.x) * 0.35, cp.y * 0.65, cp.z + (ct.tz - cp.z) * 0.35);
     const wd = WORLD.uWindDir.value; const sl = 0.1 + 0.16 * Math.max(0, wx.wind - 1);
     const ro = R.rainOpts || (R.rainOpts = { strength: 1, near: R.rainNear, wind: { x: 0, z: 0 } });     // reused: no garbage per tick
-    ro.strength = wx.strength ?? 1; ro.wind.x = wd.x * sl; ro.wind.z = wd.y * sl;
+    ro.show = R.fall; ro.strength = wx.strength ?? 1; ro.wind.x = wd.x * sl; ro.wind.z = wd.y * sl;
     call(R.fx, 'rain', snowing ? 0 : wx.rain * (R.motion === 'still' ? 0 : 1), ro);
-    call(R.ground, 'setRain', snowing ? 0 : wx.puddle ?? 0, snowing || R.motion === 'still' ? 0 : wx.rain);
+    ro.cssH = R.cssH || 768;
+    if (snowing || R.snowing) { R.snowing = snowing && wx.rain > 0.005; call(R.fx, 'snow', R.snowing ? wx.rain : 0, ro); }
+    call(R.ground, 'setRain', snowing ? 0 : wx.puddle ?? 0, snowing || R.motion === 'still' ? 0 : wx.rain * R.fall);
     this._rainbow(wx, dt);
     call(R.animals, 'setWeather', snowing ? 1 : wx.rain);       // bees stay in their hives in rain and snow
-    if (snowing && wx.rain > 0.01 && R.motion !== 'still') {
-      R.snowAcc = (R.snowAcc || 0) + dt * 45 * wx.rain;
-      const c0 = R.cam.get();
-      for (; R.snowAcc >= 1; R.snowAcc -= 1) {
-        v3.set(c0.tx + (Math.random() - 0.5) * 70, 14 + Math.random() * 6, c0.tz + (Math.random() - 0.5) * 70);
-        call(R.fx, 'burst', 'snow', v3, { n: 1, speed: 0.35, up: -1.1, grav: 0.015, life: 9, size: 0.2, spread: 0, spin: 1, y: 0, ambient: true });
-      }
-    }
     for (const [id, until] of R.duets) if (R.now() > until) { R.duets.delete(id); R.objects.marker(id, 'duet', false); }
     const cursorMoving = cursors.update(dt);
     const camWant = R.cam.update(dt);
@@ -833,10 +977,11 @@ export const view = {
     this._lamps(c);
     // G8: the night halos, screen-stable (their size follows the camera's focal length); nothing drawn by day
     if (R.objects.halos) R.objects.halos.update(R.cam.camera, R.cssH || 768);
+    if (R.ground.grass.update(R.cam.camera, c.dist)) dirty = true;           // version 2: the short grass in view
     const band = R.lod.update(lodDistance(c.dist, { kind: R.profile.kind, lodK: R.q.lodK, cssH: R.cssH }));
     if (band) { R.objects.setBand(band); R.ground.setBand(band); }
     // per instance: buildings and crops beyond the far band's distance of the eye draw their twins (wave 3, §8.6)
-    if (call(R.objects, 'setEye', R.cam.camera.position, lodDistance(1, { kind: R.profile.kind, lodK: R.q.lodK, cssH: R.cssH }))) dirty = true;
+    if (call(R.objects, 'setEye', R.cam.camera.position, lodDistance(1, { kind: R.profile.kind, lodK: R.q.lodK, cssH: R.cssH }), c)) dirty = true;
     call(R.animals, 'setFocus', c.tx, c.tz, c.dist);
     call(R.fx, 'setFocus', c.tx, c.tz);
     const w = Math.max(
@@ -859,7 +1004,9 @@ export const view = {
       R.inside ? R.interior.update(dt, now, R.sky0, { motion: R.motion }) : 0,
       R.ghost.tick(dt) ? 2 : 0,
       isAnimating() ? 2 : 0,
+      R.machines ? R.machines.update(dt, performance.now()) : 0,
       R.pulseOn ? WANT.AMBIENT : 0,                // a guide pulse breathes at the calm rate
+      R.stage.running ? 2 : 0,                     // v2: something of the show is still to come
       R.rbWant || 0,                               // QA r1 R-04: the rainbow's cross-fade
     );
     // Farm Beauty ambience: the score and the complete decor sets (after objects.update re-checked the sets; at most
@@ -891,7 +1038,7 @@ export const view = {
     const src = R.objects.lampSources ? R.objects.lampSources() : [];
     for (const b of L.best) { b.d = Infinity; b.l = null; }
     for (const l of src) {
-      const d = Math.hypot(l.x - c.tx, l.z - c.tz);
+      const d = Math.max(0, Math.hypot(l.x - c.tx, l.z - c.tz) - (l.r || 0));    // (a house lights far: counted from its edge)
       if (d > 45) continue;
       let i = LAMP_N - 1;
       if (d >= L.best[i].d) continue;
@@ -905,7 +1052,8 @@ export const view = {
       if (!b.l) { U[i].set(0, -1e4, 0, 0); continue; }
       L.v.set(b.l.x, b.l.y, b.l.z).applyMatrix4(inv);
       // far lamps fade out rather than pop as the nearest four change
-      U[i].set(L.v.x, L.v.y, L.v.z, Math.min(1, Math.max(0, (45 - b.d) / 15)));
+      U[i].set(L.v.x, L.v.y, L.v.z, Math.min(1, Math.max(0, (45 - b.d) / 15)) * (b.l.k || 1));
+      LOOK.uLampR.value[i].set(b.l.r || LAMP_R, b.l.clear || 0);
       L.n++;
     }
   },
@@ -932,6 +1080,34 @@ export const view = {
   /** Fit the sun's shadow camera around what the camera sees (static cache: one re-render). RD-13: the box hugs the
    *  visible ground (it reaches further beyond the target than toward the camera), not a generous square round the
    *  target: 30 % less area to draw casters into, and sharper shadows. */
+  /** Version 2 (S9): the frame rates in force. */
+  _rates() {
+    const proved = R.ladder.step > 0 && R.ladder.step === R.ladder.top;
+    return R.pace.rates({ sinceInput: performance.now() - (R.inputAt || 0), display: R.ladder.display, proved, eco: R.eco });
+  },
+  /** Version 2: the knobs of the look step in force (High only; below it no grass, the tier's own numbers). */
+  _lookKnobs() { return R.tier === 'high' ? R.ladder.knobs : { grass: false }; },
+  /** Version 2: a look step that is due, applied inside the frame that shows it: at rest, together with the resting
+   *  shadow redraw, so nothing is seen to change. No program recompiles and no tufts rebuild (setQuality's work). */
+  _applyLook(mode) {
+    if (R.tier !== 'high' || R.inside) return;
+    const rest = !R.camMoving && !(R.touches && R.touches.size) && !(mode === 2 && performance.now() - R.inputAt < 180);
+    const next = R.ladder.take({ rest });
+    if (next === null) return;
+    R.q = { ...qualityOf(R.tier, R.profile.kind), ...this._lookKnobs() };
+    const sh = R.sun.shadow;
+    if (R.q.shadowMap > 0 && sh.mapSize.x !== R.q.shadowMap) {
+      sh.mapSize.set(R.q.shadowMap, R.q.shadowMap);
+      if (sh.map) { sh.map.dispose(); sh.map = null; }
+      R.shadowDirty = true;
+    }
+    sh.radius = R.q.shadowRadius;
+    R.ground.grass.setOn(R.q.grass);
+    if (R.q.grass) { R.ground.update(0); R.ground.grass.update(R.cam.camera, R.cam.get().dist); }
+    R.skyAt = 0;                                 // the shadow's softness follows its map on the next tick
+    R.lookChanges = (R.lookChanges || 0) + 1;
+    dirty = true;
+  },
   _fitShadow(force = false) {
     const { sun } = R;
     const c = R.cam.get();
@@ -977,12 +1153,14 @@ export const view = {
   setState(state, { me } = {}) {
     const first = !R.state;
     R.state = state;
+    R.level = levelFromXp(state.farm.xp);
     if (me) R.me = me;
+    R.ground.setKeepOut(yardLayout(state).keepOut);
     R.ground.setState(state);
     R.objects.setMe(R.me);
     R.objects.setState(state);
     call(R.animals, 'setState', state);
-    R.avatars.setPlayers(state.players, me);
+    R.avatars.setPlayers(state.players, me, (pid) => spawnAt(state, pid));
     call(R.avatars, 'setSeats', state.farm.coop?.bench || {}, state);
     call(R.life, 'setState', state);
     call(R.baths, 'setState', state);
@@ -995,14 +1173,68 @@ export const view = {
     R.ground.setFeatures(R.land.owners());
     if (R.interior) R.interior.setState(state, { me: R.me, now: wnow });
     R.cam.setBounds(this._camBounds());
+    if (first) { R.framed = Boolean(R.insets); this._openView(); }
     R.beautyDirty = true;
     R.seasonAt = 0;
     R.skyAt = 0;
     this._fitShadow(true);
     // G12: the first state's in-view models gate the reveal (a generous view: the boot may still ease the camera a little);
     // R3-01: a lost manifest is waited for (after the late re-sync; the curtain's timeout caps it)
-    if (first) gate.models(models.whenLoaded().then(() => models.ready(R.objects.keysWhere((x, z) => this._nearView(x, z)))));
+    if (first) {
+      // under the painting no frame has run yet: one step without a picture gives the camera its pose and lets every
+      // view ask for its models now, together (what is in view is judged next; net/packs.js decides pack or single files
+      // from what a family asks for in one go)
+      if (covered) this._tick(1 / 60, performance.now());
+      cancelIdle(coverT);
+      const near = (x, z) => this._nearView(x, z);
+      const inView = models.whenLoaded().then(() => {
+        if (!covered) return models.ready(R.objects.keysWhere(near));
+        const { must, rest } = this._firstModels();
+        R.first = must;
+        firstTurns(filesOf(must), filesOf(rest));
+        return models.ready(must);
+      }).then(() => R.objects.snow.ready(near, { drive: covered }));      // v2: in winter with the snow on their roofs
+      gate.models(inView);
+      inView.then(() => this.uncover(), () => this.uncover());
+      // a slow link: the models are seconds away, so the shaders and textures come in meanwhile
+      if (covered) coverT = { timer: setTimeout(() => this._coverFrame(), COVER_FRAME_MS) };
+    }
     dirty = true;
+  },
+
+  /** R10 (v2): a phone's first view of a farm opens on its farmhouse and the near corner of the field (camera.js). */
+  _openView() {
+    const objs = R.state ? Object.values(R.state.farm.objects) : [];
+    const h = objs.find((o) => o.def === 'farmhouse' && Number.isFinite(o.x));
+    const def = h && defOf(h.def);
+    const [w, d] = def ? footprint(def, h.rot ?? 0) : [0, 0];
+    const plots = objs.filter((o) => o.def === 'plot' && Number.isFinite(o.x) && o.gh === undefined);
+    const p = openingView(h ? { x: h.x + w / 2, z: h.z + d / 2 } : null, plots);
+    if (!p) return;
+    const off = this._insetShift();
+    if (!R.cam.openAt(p.x + off.x, p.z + off.z)) return;
+    dirty = true;
+    const r = R.rect;
+    if (!R.insets || !r || !(r.width > 0) || !(r.height > 0)) return;
+    const screen = { w: r.width, h: r.height, ins: R.insets };
+    // v2: a small farm's first view shows its whole field between the bars (Grandma's card is one)
+    const field = wholeField(plots);
+    if (field) { R.cam.openOn(field.map((c) => ({ x: c.x * TILE_M, z: c.z * TILE_M })), screen); return; }
+    if (!h) return;
+    // a grown one its farmhouse and the nearest of the row outside its fence (QA 0-5; the lantern is only a thin post)
+    const corners = ({ min, max }) => [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => ({ x, y, z }))));
+    const [hx, hz] = [(h.x + w / 2) * TILE_M, (h.z + d / 2) * TILE_M];
+    const house = corners({ min: { x: hx - HOUSE.half, y: 0, z: hz - HOUSE.half }, max: { x: hx + HOUSE.half, y: HOUSE.top, z: hz + HOUSE.half } });
+    const fits = (c) => fitMove(R.cam.boxOf(c, screen), screen, OPEN_YARD).zoom;
+    const row = R.yard.places().filter((q) => q.yard !== 'lantern').map((q) => corners(q.box))
+      .map((c) => [fits([...house, ...c]), c]).filter(([k]) => k < OPEN_YARD.far * 1.2)
+      .sort((a, b) => a[0] - b[0]).slice(0, OPEN_YARD.n).map(([, c]) => c);
+    // and the farmer by the porch, its feet at most behind the lower bar, when one of the row still fits with it (L1-19)
+    const at = R.me && spawnAt(R.state, R.me);
+    const me = at ? corners({ min: { x: at.x * TILE_M - 0.6, y: 0, z: at.z * TILE_M - 0.6 }, max: { x: at.x * TILE_M + 0.6, y: 2.6, z: at.z * TILE_M + 0.6 } }) : [];
+    const views = [[...house, ...row.flat(), ...me], ...(row.length > 1 ? [[...house, ...row[0], ...me]] : [])];
+    const all = views.find((c) => fits(c) < OPEN_YARD.far) ?? (row.length ? [...house, ...row.flat()] : []);
+    if (all.length) R.cam.openOn(all, screen, OPEN_YARD, OPEN_YARD.far);
   },
 
   /** Inside the current view, with a margin (metres in, NDC test |x|, |y| <= 1.3). */
@@ -1024,29 +1256,111 @@ export const view = {
     return () => ripenSubs.delete(fn);
   },
 
+  /** The store changed: noted now, read once with the next frame (v2, stage.js). A new farm ('*') is read at once. */
   sync(ids, topics) {
     if (!R || !R.state) return;
-    R.ground.sync(ids, topics, R.state);
-    R.objects.sync(ids, topics, R.state);
-    call(R.animals, 'sync', ids, topics, R.state);
+    dirty = true;
+    R.stage.note(ids, topics);
+    if (topics.has('xp') || topics.has('*')) {
+      const lvl = levelFromXp(R.state.farm.xp);
+      if (!topics.has('*') && lvl > R.level && !covered) { R.levelAt = performance.now(); if (R.motion === 'full' && !R.inside) R.waveAt = R.levelAt; }
+      R.level = lvl;
+    }
+    if (topics.has('*')) { R.stage.finish(); this._readChanges(); }
+  },
 
-    if (topics.has('players') || topics.has('*')) R.avatars.setPlayers(R.state.players, undefined);
-    // `duel`: the duel crown on the winner's head refreshes with farm.duel (avatars-view reads it in setSeats)
-    if (topics.has('coop') || topics.has('objects') || topics.has('duel') || topics.has('*')) call(R.avatars, 'setSeats', R.state.farm.coop?.bench || {}, R.state);
-    call(R.life, 'sync', ids, topics, R.state);
-    call(R.baths, 'sync', ids, topics, R.state);
-    call(R.frogs, 'sync', ids, topics, R.state);
-    R.crates.sync(ids, topics, R.state, R.now());
-    R.gifts.sync(ids, topics, R.state, R.now());
-    const wnow = R.clockOverride ?? R.now();
-    for (const m of R.world) m.sync(ids, topics, R.state, wnow);
-    if (topics.has('expansions') || topics.has('restore') || topics.has('*')) R.ground.setFeatures(R.land.owners());
-    if (R.interior) R.interior.sync(ids, topics, R.state, wnow);
-    if (topics.has('expansions') || topics.has('restore') || topics.has('xp') || topics.has('*')) R.cam.setBounds(this._camBounds());
-    R.beautyDirty = true;
-    if (topics.has('*') || topics.has('meta')) R.skyAt = 0;
+  /** A new level finishes everything that grows: a front of light runs out over the farm from the last deed, and every crop,
+   *  tree and animal is ready when it gets there. `ids`: what changed; `did`: what the farmer had in hand (shows at once). */
+  _levelWave(ids, did, t) {
+    const list = [];
+    for (const id of ids) {
+      if (did.has(id) || R.stage.held(id)) continue;
+      const p = R.objects.worldPosOf(id) || call(R.animals, 'positionOf', id);
+      if (p) list.push(Object.assign(p, { id }));
+    }
+    const c = R.cam.get();
+    let from = null;
+    for (const id of did) from = R.objects.worldPosOf(id) || from;
+    // the deed, when it is on the screen; else the middle of the view
+    if (!from || Math.hypot(from.x - c.tx, from.z - c.tz) > 16) from = new THREE.Vector3(c.tx, 0, c.tz);
+    const times = rollOut(list, from);
+    const lit = R.waveAt === R.levelAt;          // no light under reduced motion or in the farmhouse: only a few things a frame
+    for (const [p, ms] of times) R.stage.hold(p.id, lit ? t + ms : t);
+    if (lit) R.stage.at(t + 1, () => R.fx.levelWave(from, times, WAVE, (performance.now() - t) / 1000));   // the next frame: this one is full
     dirty = true;
   },
+  /** A stroke runs, or a new level has just come: the farm-wide reads come one a frame. */
+  _busy(t = performance.now()) { return R.hurried || (R.levelAt > 0 && t - R.levelAt < WAVE.star); },
+  /** Ms until the star of a new level may come: the light over the farm goes first (0: no light, or it has passed). */
+  levelWave() { return R && R.waveAt ? Math.max(0, R.waveAt + WAVE.star - performance.now()) : 0; },
+
+  /** Draw these objects as the farm has them now (they were held back for a moment that is here, or is not needed). */
+  _show(list) {
+    const ids = new Set(list); const tops = new Set(['objects']);
+    R.objects.sync(ids, tops, R.state);
+    call(R.animals, 'sync', ids, tops, R.state);
+    dirty = true;
+  },
+
+  /** The held things whose moment has come, as many as this frame has time for (the first ones always). */
+  _showDue(t) {
+    const late = R.stage.due(t - SHOW.late);
+    if (late) this._show(late);
+    for (let list = R.stage.due(t, SHOW.n); list; list = performance.now() - t < SHOW.ms ? R.stage.due(t, SHOW.n) : null) this._show(list);
+  },
+
+  /** Read what changed since the last frame. What a stroke changes (plots, the animals, the ground) is read at once; what
+   *  only looks over the whole farm for news of its own (the places, the visitors) waits until the finger is up, at most
+   *  LATE_MS, and then comes one a frame (v2: those scans were a sixth of a stroke's frame). */
+  _readChanges(acts = null) {
+    const c = R.stage.changes();
+    if (!c) return;
+    const { topics } = c;
+    let { ids } = c;
+    R.ground.setKeepOut(yardLayout(R.state).keepOut);
+    R.ground.sync(ids, topics, R.state);
+    if (R.levelAt && R.levelAt !== R.leveled) {
+      R.leveled = R.levelAt;
+      if (!topics.has('*')) this._levelWave(ids, new Set((acts ?? []).flatMap((a) => a.items.map(([ev]) => ev.id))), performance.now());
+    }
+    if (R.stage.holding && !topics.has('*')) ids = new Set([...ids].filter((id) => !R.stage.held(id)));   // a machine is on its way there
+    R.objects.sync(ids, topics, R.state);
+    call(R.animals, 'sync', ids, topics, R.state);
+    if (R.interior) R.interior.sync(ids, topics, R.state, R.clockOverride ?? R.now());
+    if (topics.has('expansions') || topics.has('restore') || topics.has('xp') || topics.has('*')) R.cam.setBounds(this._camBounds());
+    R.beautyDirty = true;
+    if (topics.has('machines') && !R.arriving) this._machines();   // bought just now: its first run drives too
+    if (topics.has('*') || topics.has('meta')) R.skyAt = 0;
+    if (R.late) { for (const id of ids) R.late.ids.add(id); for (const k of topics) R.late.topics.add(k); }
+    else R.late = { ids, topics, since: performance.now(), next: 0 };
+    if (!this._busy() || topics.has('*')) this._readLate(true);
+    dirty = true;
+  },
+  /** One round over the farm-wide readers with the changes gathered so far (new ones wait for the next round). */
+  _readLate(all = false) {
+    if (!R.round) { R.round = R.late; R.late = null; }
+    const L = R.round;
+    if (!L) return;
+    const wnow = R.clockOverride ?? R.now();
+    const jobs = [
+      () => { if (L.topics.has('players') || L.topics.has('*')) R.avatars.setPlayers(R.state.players, undefined, (pid) => spawnAt(R.state, pid)); },
+      // `duel`: the duel crown on the winner's head refreshes with farm.duel (avatars-view reads it in setSeats)
+      () => { if (L.topics.has('coop') || L.topics.has('objects') || L.topics.has('duel') || L.topics.has('*')) call(R.avatars, 'setSeats', R.state.farm.coop?.bench || {}, R.state); },
+      () => call(R.life, 'sync', L.ids, L.topics, R.state),
+      () => call(R.baths, 'sync', L.ids, L.topics, R.state),
+      () => call(R.frogs, 'sync', L.ids, L.topics, R.state),
+      () => R.crates.sync(L.ids, L.topics, R.state, R.now()),
+      () => R.gifts.sync(L.ids, L.topics, R.state, R.now()),
+      ...R.world.map((m) => () => m.sync(L.ids, L.topics, R.state, wnow)),
+      () => { if (L.topics.has('expansions') || L.topics.has('restore') || L.topics.has('*')) R.ground.setFeatures(R.land.owners()); },
+    ];
+    do jobs[L.next++](); while (all && L.next < jobs.length);
+    if (L.next >= jobs.length) R.round = null;
+    if (all && R.late) this._readLate(true);
+  },
+
+  /** A stroke is running (the controller says so): everything that can wait for the finger does. */
+  hurry(on) { if (R) { R.hurried = on === true; R.fx.setFew(R.hurried); dirty = true; } },
 
   pick(ndc) {
     if (!R || R.inside) return null;
@@ -1071,6 +1385,21 @@ export const view = {
     return p;
   },
 
+  /** (v2, S10) What a finger (or the mouse button) holds down gives, from the touch itself: a pick, or null = let go. */
+  press(p) {
+    if (!R || R.inside) return;
+    const id = p && p.kind === 'object' && !p.crate ? p.id : null;
+    if (id && R.stage.free(id)) this._show([id]);
+    R.objects.press(id);
+    call(R.animals, 'press', id);
+    dirty = true;
+    if (R.loop) R.loop.kick();
+  },
+
+  /** (v2, S1) The exact pick with no trace: no hover lift, no wind, no finger rings, no frame asked for. A stroke asks
+   *  it for the points between two frames; the last one goes through pick(). */
+  probe(ndc) { return R && !R.inside && ndc ? R.pick(R.state, ndc) : null; },
+
   /** The pick under a pointer (mobile wave): exact for a mouse and while a build ghost shows (placement is to the
    *  tile; the controller lifts the ghost above the finger itself); a finger elsewhere gets the tolerance rings. */
   _pickPointer(ndc) {
@@ -1090,6 +1419,7 @@ export const view = {
     const resize = () => {
       queued = false;
       if (!R) return;
+      R.sizeDue = false;
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
       if (!(w > 0) || !(h > 0)) return;
@@ -1106,7 +1436,10 @@ export const view = {
       dirty = true;
       if (R.loop && R.loop.wake) R.loop.wake();
     };
-    const later = () => { if (!queued) { queued = true; requestAnimationFrame(resize); } };
+    // a turned phone, a keyboard, the browser's bar: the loop's next frame takes the new size and draws it
+    const later = () => {
+      if (R?.loop && !R.loop.paused()) { R.sizeDue = true; dirty = true; R.loop.kick(); } else if (!queued) { queued = true; requestAnimationFrame(resize); }
+    };
     R.resize = resize;
     window.addEventListener('resize', later);
     // iOS reports the old size for a moment after a turn: look again once the rotation has settled
@@ -1138,9 +1471,12 @@ export const view = {
       call(R.life, 'hover', null);
       dirty = true;
     };
+    // T3-7: half a minute in the Market is not an empty room (the farm stood at two frames a second after it)
+    const seen = () => { if (R?.loop) R.loop.seen(); };
     // capture phase on window: runs before the controller's own canvas listeners, so its picks see the right kind
     window.addEventListener('pointerdown', (e) => {
       if (!R) return;
+      seen();
       R.ptrType = e.pointerType || 'mouse';
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
       if (R.clearAt) { clearTimeout(R.clearAt); R.clearAt = null; }
@@ -1148,10 +1484,13 @@ export const view = {
       R.touches.add(e.pointerId);
       R.cam.stop();                                   // a finger on the glass stops the glide
     }, { capture: true, passive: true });
-    window.addEventListener('pointermove', (e) => { if (R && e.pointerType) R.ptrType = e.pointerType; }, { capture: true, passive: true });
+    window.addEventListener('pointermove', (e) => { seen(); if (R && e.pointerType) R.ptrType = e.pointerType; }, { capture: true, passive: true });
+    window.addEventListener('keydown', seen, { capture: true, passive: true });
     // bubble phase: after the controller's release; the hover lift and the hand's wind settle once every finger is up
     const up = (e) => {
       if (!R || !R.touches.delete(e.pointerId) || R.touches.size) return;
+      R.cam.release();                                // nothing holds the farm any more (the controller says so too)
+      dirty = true;
       R.clearAt = setTimeout(clearHover, 140);
     };
     window.addEventListener('pointerup', up, { passive: true });
@@ -1198,7 +1537,8 @@ export const view = {
       // GPU queries of the old context are gone; every texture, buffer, target and program re-uploads on first use
       R.gpuTimer = createGpuTimer(R.renderer);
       R.lastFed = 0;
-      applyTier(R.renderer, R.sun, R.tier, R.profile.kind);
+      applyTier(R.renderer, R.sun, R.tier, R.profile.kind, this._lookKnobs());
+      R.ladder.restart();
       R.shadowDirty = true;
       R.cullDirty = true;
       R.lastCam = null;
@@ -1276,16 +1616,16 @@ export const view = {
       return ok;
     },
   },
-  /** The size and model of the object being moved when it has `defId` and is not the def's own size (a grown home). */
+  /** What the object being moved looks like, when it has `defId`: its size, the model it stands there with (a grown tree, a
+   *  barn at its level, a grown home) and its scale (an old tree). */
   _movedLook(defId) {
     const id = R && R.movedId;
     const o = id && R.state && Object.hasOwn(R.state.farm.objects, id) ? R.state.farm.objects[id] : null;
     if (!o || o.def !== defId) return null;
     const def = defOf(defId);
     const t = homeTier(o, def);
-    if (!t) return null;
     const ins = R.objects.inspect(id);
-    return { size: [def.size[0] + t, def.size[1] + t], key: ins && ins.key };
+    return { size: [def.size[0] + t, def.size[1] + t], key: ins && ins.key, scale: def.kind === 'tree' ? treeScale(o) : 1 };
   },
   /** Wave 4 (wish F): does owned tile (x, z) still show wild tufts the Hand can pull? */
   weedAt(x, z) { return Boolean(R && call(R.ground, 'weedAt', x, z)); },
@@ -1296,9 +1636,11 @@ export const view = {
     if (q === 'eco') q = 'low';
     const t = QUALITY[q] ? q : (q === 'auto' ? R.tier : 'high');
     R.tier = t;
-    R.q = qualityOf(t, R.profile.kind);
-    applyTier(R.renderer, R.sun, t, R.profile.kind);
+    R.ladder.restart();
+    R.q = { ...qualityOf(t, R.profile.kind), ...this._lookKnobs() };
+    applyTier(R.renderer, R.sun, t, R.profile.kind, this._lookKnobs(), false);
     R.ground.setQuality(R.q.tufts);
+    R.ground.grass.setOn(R.q.grass);
     call(R.fx, 'setQuality', R.q.particles);
     call(R.life, 'setQuality', R.q.life);
     call(R.frogs, 'setQuality', R.q.life);
@@ -1336,11 +1678,14 @@ export const view = {
     const w = R.canvas.clientWidth || window.innerWidth;
     const h = R.canvas.clientHeight || window.innerHeight;
     R.renderer.setSize(w, h, false);
-    if (R.inside) R.renderer.render(R.interior.scene, R.interior.camera);
-    else R.renderer.render(R.scene, R.cam.camera);
-    const blob = await new Promise((resolve) => R.canvas.toBlob((b) => resolve(b), 'image/png'));
+    const draw = () => (R.inside ? R.renderer.render(R.interior.scene, R.interior.camera) : R.renderer.render(R.scene, R.cam.camera));
+    draw();
+    // toBlob copies the picture at once and packs it for up to a second: the farm gets its own size back before the next frame
+    // (QA r3: it ran at four times the pixels until the file was ready)
+    const blob = new Promise((resolve) => R.canvas.toBlob((b) => resolve(b), 'image/png'));
     R.renderer.setPixelRatio(pr);
     R.renderer.setSize(w, h, false);
+    draw();
     dirty = true;
     return blob;
   },
@@ -1372,6 +1717,8 @@ export const view = {
   },
 
   fx: {
+    /** These items' icons are needed soon (v2): a harvest flies as its own picture from the first one on. */
+    preload(ids) { if (R) R.fx.preload(ids); },
     /** A short text floating at a tile point ({ x, z } tiles, the object's centre): a refusal's reason (ui-shell P-07,
      *  S7; life-feel's fx.float draws it). Additive. */
     float(worldPos, text, opts = {}) {
@@ -1379,13 +1726,90 @@ export const view = {
       call(R.fx, 'float', new THREE.Vector3(worldPos.x * TILE_M, 1.2, worldPos.z * TILE_M), String(text), { color: '#3E2612', ...opts });
       dirty = true;
     },
+    /** v2: what an act did is drawn with the next frame, never in the task that did it (stage.js); a place or a button given
+     *  by the caller is where it is only now, so that one plays at once. */
     play(event, worldPos, meta = {}) {
       if (!R || !event) return;
-      // wave 4b: a mass action (the Golden Watering Can, the Farmhand) emits one event per crop or animal and then its
-      // own; the events of one moment are gathered (they arrive in one task) and played as one wave, not 80 floats
-      if (!worldPos && MASS.has(event.e)) { view._massAdd(event, meta); return; }
-      view._play(event, worldPos, meta);
+      if (worldPos || meta.from) { if (R.state) view._readChanges(); view._play(event, worldPos, meta); return; }
+      R.stage.push(event, meta);
+      dirty = true;
     },
+    /** v2: a pull over the field ended: light over the plots it did, one number for all of them. */
+    fieldWave() { if (R && !R.inside) { dirty = true; R.stage.at(performance.now() + 90, () => R.fx.fieldWave()); } },
+  },
+  /** A frame of the stage: who did what (that may hold objects), then the changes, then the show. */
+  _stageStep() {
+    const S = R.stage;
+    const t = performance.now();
+    const acts = S.acts();
+    for (const a of acts) if (a.head?.e === 'machineRun') this._planRun(a, t);
+    this._showDue(t);
+    // a new level changes the whole farm: the deed's own show has this frame, what changed has the next (QA round 0-11)
+    if (acts.length && R.levelAt !== R.leveled && !R.levelActs) R.levelActs = acts;
+    else { this._readChanges([...(R.levelActs ?? []), ...acts]); R.levelActs = null; }
+    if (R.round || (R.late && t - R.late.since > (R.hurried ? LATE_MS : 0))) this._readLate(!this._busy(t));
+    for (const a of acts) this._playAct(a, t);
+    if (S.running) S.step(t);
+  },
+  /** A machine's run is drawn by the machine (machines-view.js) once that is loaded; its plots change as it reaches them. */
+  _planRun(act, t) {
+    if (!R.machines) { if (Object.hasOwn(MACHINE_KEYS, act.head.id)) this._machines(); return; }
+    if (R.motion === 'full' && !R.inside && !covered) { act.shown = R.machines.run(act, t); if (act.shown) dirty = true; }
+  },
+  /** Is a machine out, or its last words still up? (The cards wait for it: panels/shed.js.) */
+  get machineBusy() { return Boolean(R?.machines?.busy); },
+  /** The farmer sent a machine: the view goes along to `near`, its next stop of `list` (all that are left), when that stands
+   *  out of sight, under the bars or where the news lines run (QA r1 N-5: a run ended off the screen).
+   *  The last one needs room for the words over it. */
+  _seeWork(list, near) {
+    if (!R.rect) return;
+    const i = R.insets ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const s = toScreenM(near.x * TILE_M, near.z * TILE_M, 0);
+    const [side, top] = list.length > 1 ? [16, 40] : [Math.min(130, (R.rect.width - i.left - i.right) * 0.4), 90];
+    if (s.visible && s.x > i.left + side && s.x < R.rect.width - i.right - side && s.y > i.top + top && s.y < R.rect.height - i.bottom - 84) return;
+    const field = list.filter((p) => Math.hypot(p.x - near.x, p.z - near.z) < 7);
+    this.focus(field.reduce((n, p) => n + p.x, 0) / field.length, field.reduce((n, p) => n + p.z, 0) / field.length);
+  },
+  /** The machines' models and their show, loaded once the farm owns one (nothing of it is on the way to the first frame). */
+  _machines() {
+    const own = Object.keys(R?.state?.farm.machines ?? {}).filter((id) => Object.hasOwn(MACHINE_KEYS, id));
+    if (!own.length) return;
+    if (R.machines) { R.machines.preload(own); return; }
+    if (R.machinesAsked) return;
+    R.machinesAsked = true;
+    const r = R;
+    import('./machines-view.js').then((m) => {
+      if (R !== r) return;
+      R.machines = m.createMachinesView({ layer: R.layers.fx, fx: R.fx, stage: R.stage, state: () => R.state,
+        look: (list, near) => this._seeWork(list, near), spotOf: (id) => call(R.yard, 'spotOf', id) || null, park: (id, on) => call(R.yard, 'hide', id, on),
+        play: (items, act) => this._playAct({ ...act, head: null, items, shown: false, machine: true }, performance.now()) });
+      R.machines.preload(own);
+    }, () => { R.machinesAsked = false; });
+  },
+  /** One act: its harvest is one show; a wave (the Golden Can, the Farmhand) one event with places; the rest one by one. */
+  _playAct(act, t) {
+    if (act.shown) return;                       // the machine plays it as it gets there
+    if (act.head && MASS_HEADS.has(act.head.e)) { this._playMass(act); return; }
+    void t;
+    const reaped = [];
+    const at = new Map();
+    for (const [ev, meta] of act.items) {
+      if (ev.e === 'harvested' && ev.id) {
+        const pos = R.objects.worldPosOf(ev.id);
+        if (pos) { at.set(ev.id, reaped.length); reaped.push({ ev, pos }); continue; }
+      }
+      // planted again in the same act: the harvest's own show says it
+      if (ev.e === 'planted' && at.has(ev.id)) { reaped[at.get(ev.id)].planted = true; R.fx.preload(ev.crop); continue; }
+      this._play(ev, null, act.machine ? { ...meta, machine: true } : meta);
+    }
+    if (reaped.length) {
+      if (!act.machine) call(R.avatars, 'onEvent', reaped.at(-1).ev, act.meta);
+      R.fx.harvestRun(reaped, { by: act.by, local: act.local });
+      if (R.state?.farm?.relics && Object.hasOwn(R.state.farm.relics, 'lucky_clover')) {
+        for (const r of reaped) if (r.ev.ribbon) R.fx.play({ e: 'luckyClover', id: r.ev.id }, r.pos, act.meta);
+      }
+    }
+    if (act.head) this._play(act.head, null, act.meta);
   },
   /** One feedback event (see fx.play). */
   _play(event, worldPos, meta = {}) {
@@ -1399,7 +1823,9 @@ export const view = {
       if (worldPos) pos = new THREE.Vector3(worldPos.x * TILE_M, 0, worldPos.z * TILE_M);
       else if (cpos) pos = cpos;
       else if (gpos) pos = gpos;
+      else if (R.yard.onEvent(event)) pos = R.yard.onEvent(event);
       else if (event.id) pos = R.objects.worldPosOf(event.id) || call(R.animals, 'positionOf', event.id) || null;
+      if (event.e === 'bloomed' && R.waveAt && performance.now() - R.waveAt < 6000) return;   // the light already went over it
       if (!pos && (event.e === 'levelUp' || event.e === 'bloomed' || event.e === 'goldenHour' || event.e === 'relicBought')) { const c = R.cam.get(); pos = new THREE.Vector3(c.tx, 0, c.tz); }
       // the Time Turner (wave 4b): a golden swirl over every workshop it finished
       if (event.e === 'timeTurned' && Array.isArray(event.ids)) event = { ...event, positions: event.ids.map((i) => R.objects.worldPosOf(i)).filter(Boolean) };
@@ -1421,7 +1847,7 @@ export const view = {
       // a cast or a catch at the fishing dock rings the pond where the float went in (wave 3)
       if (R.land.onEvent(event)) dirty = true;
       call(R.animals, 'onEvent', event, meta);
-      call(R.avatars, 'onEvent', event, meta);
+      if (!meta.machine) call(R.avatars, 'onEvent', event, meta);
       R.fx.play(event, pos, meta);
       // the Lucky Clover (wave 4b relic): every blue ribbon while the farm owns it shows its little clover burst
       if (pos && (event.ribbon || event.blueRibbon || event.e === 'blueRibbon') && R.state?.farm?.relics && Object.hasOwn(R.state.farm.relics, 'lucky_clover')) {
@@ -1430,19 +1856,10 @@ export const view = {
       dirty = true;
     }
   },
-  /** Gather a mass action's events of this moment; flushed once the task that emitted them is done. */
-  _massAdd(event, meta) {
-    const q = R.mass || (R.mass = []);
-    q.push([event, meta]);
-    if (!R.massQueued) { R.massQueued = true; queueMicrotask(() => view._massFlush()); }
-  },
-  _massFlush() {
-    const list = R.mass || [];
-    R.mass = []; R.massQueued = false;
-    const head = list.find(([e]) => MASS_HEADS.has(e.e));
-    // a plain stroke or scoop (no mass head): each event as before
-    if (!head) { for (const [e, m] of list) view._play(e, null, m); return; }
-    const [ev, meta] = head;
+  /** A mass action (the Golden Watering Can, the Farmhand) emits one event per crop or animal and then its own (wave 4b):
+   *  played as one wave, not 80 floats. */
+  _playMass(act) {
+    const list = act.items; const ev = act.head; const { meta } = act;
     // where it starts: the farmer who did it (else the view's centre); every crop / animal by its distance from there
     const by = ev.by ?? meta.by;
     const p0 = by ? call(R.avatars, 'poseOf', by) : null;
@@ -1450,16 +1867,27 @@ export const view = {
     const ox = p0 && Number.isFinite(p0.x) ? p0.x * TILE_M : c.tx; const oz = p0 && Number.isFinite(p0.z) ? p0.z * TILE_M : c.tz;
     const positions = [];
     const items = {};
-    for (const [e] of list) {
-      if (MASS_HEADS.has(e.e) || !e.id) continue;
+    for (const [e, m] of list) {
+      if (!MASS_EACH.has(e.e)) { view._play(e, null, m); continue; }
+      if (!e.id) continue;
       const p = R.objects.worldPosOf(e.id) || call(R.animals, 'positionOf', e.id);
-      if (p && (e.e === 'watered' || e.e === 'fed' || e.e === 'collected') && !positions.some((q) => q.id === e.id)) {
+      if (p && !positions.some((q) => q.id === e.id)) {
         positions.push(Object.assign(p, { id: e.id, d: Math.hypot(p.x - ox, p.z - oz) }));
       }
       if (e.e === 'collected') { const it = e.product || e.item; if (it) items[it] = (items[it] || 0) + (e.qty ?? 1); }
     }
     positions.sort((a, b) => a.d - b.d);
     view._play({ ...ev, positions, items, n: ev.n ?? positions.length }, positions.length ? null : { x: ox / TILE_M, z: oz / TILE_M }, { ...meta, by });
+  },
+
+  /** v2: the things outside the fence, for the lanes that drive or link to them (yard-view.js FOR OTHER LANES). */
+  yard: {
+    spotOf: (id) => (R ? R.yard.spotOf(id) : null),
+    hide: (id, on) => { if (R) R.yard.hide(id, on); },
+    ids: () => (R ? R.yard.ids() : []),
+    seenWagon: (day) => { if (R) R.yard.seenWagon(day); },
+    /** Glide to a thing of the yard ("Show me"). Returns false when it stands nowhere. */
+    show: (id, { pop = false } = {}) => { const s = R ? R.yard.spotOf(id) : null; if (s) { view.focus(s.x, s.z); if (pop && R.motion === 'full') R.yard.pop(id); } return Boolean(s); },
   },
 
   /** (additive, wave 3) The seats on an owned pond's dock, in tiles with the facing yaw, for the client's fishing walk
@@ -1475,12 +1903,20 @@ export const view = {
     R.cam.focus(x + off.x, z + off.z);
     dirty = true;
   },
+  /** The HUD's insets in force ({ top, right, bottom, left } CSS px) or null: known, never measured here (v2). */
+  get insets() { return R ? R.insets ?? null : null; },
 
   /** How much of each screen edge the HUD covers (CSS px; ui.layout.insets()): view.focus centres in the rest. */
   setInsets(ins) {
     if (!R) return;
     const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
     R.insets = ins ? { top: n(ins.top), right: n(ins.right), bottom: n(ins.bottom), left: n(ins.left) } : null;
+    const bars = R.insets && Array.isArray(ins.side) ? { right: R.insets.right, side: ins.side } : null;
+    R.avatars?.setBars?.(bars);
+    R.animals?.nameTags?.()?.setBars?.(bars);
+    // the first ones: centre it in the free part. v2: and again while the painting covers the farm, as Grandma's card
+    // comes to its size (openAt says no as soon as a farmer moved the view)
+    if (R.insets && R.state && (!R.framed || covered || gate.ready === false)) { R.framed = true; this._openView(); }
   },
 
   /** The ground offset (tiles) from the screen centre to the centre of the free rectangle, for the current camera. */
@@ -1498,7 +1934,42 @@ export const view = {
 
   camera: {
     rotate(dir) { if (R.inside) R.interior.rotate(dir); else R.cam.rotate(dir); dirty = true; },
-    pan(right, forward) { if (R.inside) return; R.cam.pan(right * TILE_M, forward * TILE_M); dirty = true; },
+    /** `soft` (v2, S4): a finger holds the farm; past its edge the farm gives like rubber until release(). */
+    pan(right, forward, soft = false) { if (R.inside) return; R.cam.pan(right * TILE_M, forward * TILE_M, soft === true); dirty = true; },
+    /** (v2, S4) A finger touched the glass: a glide, a focus, a flight or the zoom's easing ends where it is. */
+    stop() { if (R) { R.cam.stop(); dirty = true; } },
+    /** (v2, S4) Two fingers spread or closed: 1:1 about the screen point `ndc`, no easing; release() ends the pinch. */
+    pinch(factor, ndc = null) {
+      if (!R) return;
+      if (R.inside) { R.interior.zoom(factor); dirty = true; return; }
+      const p = ndc && Number.isFinite(ndc.x) && Number.isFinite(ndc.y) ? R.pick(null, ndc) : null;
+      R.cam.pinch(factor, p ? { x: p.px * TILE_M, z: p.pz * TILE_M } : null);
+      R.inputAt = performance.now();
+      dirty = true;
+    },
+    /** (v2, S4) The last finger left the glass: the farm springs back inside its edge, a moving pinch runs out. */
+    release() { if (R) { R.cam.release(); dirty = true; if (R.loop) R.loop.kick(); } },
+    /** (v2, S4) Fly through points { x, z, dist? } in tiles (dist: metres), `ms` for the whole way (none: by its length);
+     *  every point lands in the middle of the part of the screen the HUD leaves free. A finger takes the view back. */
+    flyTo(points, { ms = null } = {}) {
+      if (!R || R.inside) return false;
+      const off = view._insetShift();
+      const d0 = R.cam.get().dist || 1;
+      const list = (Array.isArray(points) ? points : [points]).filter(Boolean).map((p) => {
+        const k = Number.isFinite(p.dist) ? p.dist / d0 : 1;
+        return { ...p, x: p.x + off.x * k, z: p.z + off.z * k };
+      });
+      const ok = R.cam.flyTo(list, { ms });
+      dirty = true;
+      if (R.loop) R.loop.kick();
+      return ok;
+    },
+    /** (v2, moments) One frame of a flight on the caller's clock: look at tile (x, z) from `dist` metres. False: no flight now. */
+    ride(x, z, dist) {
+      if (!R || R.inside) return false;
+      dirty = true;
+      return R.cam.ride(x, z, dist);
+    },
     zoom(factor, ndc) {
       if (R.inside) { R.interior.zoom(factor); dirty = true; return; }
       let anchor = null;
@@ -1540,7 +2011,7 @@ export const view = {
         if (R.state) R.interior.setState(R.state, { me: R.me, now: R.now() });
         try { await warmupCompile(R.renderer, R.interior.scene, R.interior.camera); } catch { /* compiles on first draw */ }
       }
-      R.inside = true;
+      R.inside = true; R.fx.setDrawn(!R.inside);
       R.interior.focus();
       R.interior.greet();
       view._overlayInside(true);
@@ -1549,7 +2020,7 @@ export const view = {
     },
     exit() {
       if (!R || !R.inside) return;
-      R.inside = false;
+      R.inside = false; R.fx.setDrawn(!R.inside);
       R.interior.ghost(null);
       view._overlayInside(false);
       R.shadowDirty = true;
@@ -1611,7 +2082,7 @@ export const view = {
       fps: R.fps, calls: i.calls, triangles: i.triangles, tier: R.tier, tierMode: R.tierMode, mode: R.mode,
       band: R.lod.band, shadowRenders: R.shadowRenders, weather: R.wx ? R.wx.kind : null,
       phase: R.sky0 ? R.sky0.phase : null, season: R.season || null, ...R.objects.stats(), badges: R.badges.count, scenery: R.scenery.count,
-      world: { river: R.world[0].stats(), barge: R.world[1].stats(), fair: R.world[2].stats(), town: R.world[3].stats(), restoration: R.world[4].stats(), land: R.land.stats(), grandma: R.world[6].stats() },
+      world: { river: R.world[0].stats(), barge: R.world[1].stats(), fair: R.world[2].stats(), town: R.world[3].stats(), restoration: R.world[4].stats(), land: R.land.stats(), yard: R.yard.stats(), grandma: R.world[6].stats() },
       groundBootMs: GROUND_BOOT.detailMs, shadowRefreshMs: R.shadowMs || 0, shadowPassTris: R.shadowTris || 0,
       profile: R.profile.kind, gpu: R.profile.gpu, pixelRatio: R.renderer.getPixelRatio(), buffer: [R.canvas.width, R.canvas.height],
       contextLost: R.lost, glides: R.glides,
@@ -1622,7 +2093,9 @@ export const view = {
       // release 1.0 (render-look): the first reveal (G12), the night halos (G8)
       ready: gate.ready, placeholders: R.state ? R.objects.placeholdersWhere((x, z) => this._nearView(x, z)) : null,
       halos: R.objects.halos && R.objects.halos.mesh.visible ? R.objects.halos.count : 0,
+      pace: { ...R.pace.stats(), ...this._rates() }, look: { ...R.ladder.stats(), changes: R.lookChanges || 0, shadowMap: R.sun.castShadow ? R.sun.shadow.mapSize.x : 0 }, grass: R.ground.grass.stats(), flakes: call(R.fx, 'stats')?.flakes || 0,   // version 2
       home: R.state ? this._homeTan() : null,
+      waiting: R.first ? R.first.filter((k) => !models.isReady(k)).length : null,      // v2 S5.5: the painting waits for these
     };
   },
 

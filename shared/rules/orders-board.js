@@ -223,6 +223,20 @@ export function fillable(state, order) {
 }
 
 /**
+ * The goods of the orders that can be delivered now and that nobody pinned or flagged (those are claims of their own,
+ * auto-sale.js): { item: units }. "Tidy up" leaves them alone (QA v2 r1 O-2).
+ */
+export function readyGoods(state) {
+  const out = {};
+  for (const i of sortedKeys(state.farm.orders?.slots ?? {})) {
+    const { order, pin, flag } = state.farm.orders.slots[i];
+    if (!order || pin || flag || !fillable(state, order)) continue;
+    for (const item of sortedKeys(order.items)) out[item] = (out[item] ?? 0) + order.items[item];
+  }
+  return out;
+}
+
+/**
  * The safety net test (GDD §5.2): can some open order be done soon: from stock, from crops <= 60 min (or crops
  * already growing in enough plots), from one <= 60-min building run with inputs in stock, or (animal goods) from
  * one <= 60-min cycle of the adults the farm has?

@@ -224,6 +224,10 @@ test('DOM: the Barn\'s "Animal feed" switch says its state in words, is a switch
   const { ctx, sent, toasts } = panelCtx(s);
   const inst = barnPanel.mount(body, ctx);
   assert.ok(barnPanel.topics.includes('noFeed'), 'a noFeed change re-renders the Barn');
+  // version 2: one line a stack; its settings open under it, and the line says the exception while they are shut
+  assert.match(textOf(body.querySelector('[data-item="wheat"]')), /Not for animal feed/);
+  body.querySelector('[data-key="keep-wheat"]').click();
+  body.querySelector('[data-key="keep-egg"]').click();
   const sw = () => body.querySelector('[data-key="nofeed-wheat"]');
   assert.equal(sw().getAttribute('role'), 'switch');
   assert.equal(sw().getAttribute('aria-checked'), 'false');

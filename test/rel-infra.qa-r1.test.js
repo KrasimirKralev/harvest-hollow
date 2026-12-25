@@ -158,11 +158,11 @@ test('I-02: the landing\'s "farms on this device" list keeps no bidi control (ne
   const m = new Map();
   const st = { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)),
     removeItem: (k) => m.delete(k), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
-  F.rememberFarm(st, { id: 'aaaaaaaaaaaa', name: '\u202eHoneybee Acres farm', at: 1 });
+  F.rememberFarm(st, { id: 'aaaaaaaaaaaa', name: '\u202eWillow Meadow farm', at: 1 });
   m.set('hh.farms', JSON.stringify([...JSON.parse(m.get('hh.farms')),
     { id: 'bbbbbbbbbbbb', name: '\u2067Sunny\u2069 Acres', lastOpen: 2 },
     { id: 'cccccccccccc', name: '\u202e', lastOpen: 0 }]));
-  assert.deepEqual(F.farmsOnDevice(st).map((f) => f.name), ['Sunny Acres', 'Honeybee Acres farm', null]);
+  assert.deepEqual(F.farmsOnDevice(st).map((f) => f.name), ['Sunny Acres', 'Willow Meadow farm', null]);
   F.rememberFarm(st, { id: 'dddddddddddd', at: 3 });
   assert.ok(!hasBidi(m.get('hh.farms')), 'the next write keeps no control either');
 });
@@ -274,7 +274,11 @@ test('S-12: the inline preload of the picker painting asks the URL the styleshee
     const cssUrl = (html, sheet) => {
       const m = new RegExp(`<link rel="stylesheet" href="([^"]*/css/${sheet}[^"]*)"`).exec(html);
       assert.ok(m, sheet);
-      return new URL('../assets/art/welcome.webp', new URL(m[1], 'http://farmbox.local/')).href;
+      // v2: this server serves the sheet with its pictures' versions; the host's copy is the plain file
+      const abs = new URL(`../public/css/${sheet}`, import.meta.url).pathname;
+      const css = m[1].startsWith('/') ? String(sf.sheet(abs, sf.info(abs)).body) : fs.readFileSync(abs, 'utf8');
+      const url = /url\('(\.\.\/assets\/art\/welcome\.webp[^']*)'\)/.exec(css)[1];
+      return new URL(url, new URL(m[1], 'http://farmbox.local/')).href;
     };
     const self = String(sf.indexHtml().body);
     assert.equal(new URL(preloadOf(self), 'http://farmbox.local/').href, cssUrl(self, 'shell.css'), 'self page');

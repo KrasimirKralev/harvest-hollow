@@ -78,3 +78,11 @@ test('L3-02: an animal and a tree are still counted by their readyAt, never as t
   const r = ripenedNow(s, NOW);
   assert.deepEqual([r.trays, r.trees, r.animals], [1, 1, 1]);
 });
+
+test('version 2: a Pine that can be chopped is not "a tree full of fruit" (the card said 75, its button 73)', () => {
+  const s = awayFarm({
+    't.apple': { def: 'apple_tree', x: 60, z: 40, rot: 0, placedAt: AWAY - 3600_000, by: 'p1', cycle: 1, readyAt: AWAY + 60_000 },
+    't.pine': { def: 'pine', x: 64, z: 40, rot: 0, placedAt: AWAY - 3600_000, by: 'p1', cycle: 1, readyAt: AWAY + 60_000 },
+  });
+  assert.equal(ripenedNow(s, NOW).trees, 1);
+});

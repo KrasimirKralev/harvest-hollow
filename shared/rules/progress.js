@@ -32,13 +32,14 @@ import { fairAdd, prizedCropPoints10, prizedFruitPoints10, fairOnLevel } from '.
 import { bargeOnLevel } from './actions/barge.js';
 import { albumRoll, albumAnyRoll, perkOf } from './actions/album.js';
 import { befriend, folkOnLevel } from './actions/folk.js';
-import { addPage } from './actions/memory.js';
+import { addPage, pageSince } from './actions/memory.js';
 import { restedAccrue, restedSpend } from './actions/rested.js';
 import { perkXpBp } from './actions/perks.js';
 import { trackAdd } from './actions/track.js';
 import { legacyRewardAt, legacyRecord } from './actions/legacy.js';
 import { duelScore } from './actions/duel.js';
 import { grandmaMeet } from './actions/grandma.js';
+import { flakesEarned } from './actions/event.js';
 
 const MAX_PASSES = 16;
 const DUEL_KINDS = () => DUEL?.kinds ?? [];      // a quest completion can open a card that is already done (state verbs): a few passes
@@ -63,12 +64,14 @@ const DUEL_KINDS = () => DUEL?.kinds ?? [];      // a quest completion can open 
  *                                                              rule 2026-10-04; emitted by actions/boosts.js through
  *                                                              setBloom): the sparkle wave and the "ready" card
  *   trackTier    { tier, s, by }                               a Seasonal Ribbon Track tier reached (M2, track.js)
+ *   eventStep    { id, step, by }                              a festival prize is ready to take (version 2, event.js)
  *   duelEnded    { kind, s, win, tie, scored, crown, decor, by }  a Friendly Duel's result (M2, duel.js)
  * M2 additions to existing ones: fairCeremony gains `league { tier, rank, move, to, acorns }` (a league week) and
  * `banner` (Platinum); levelUp { scope: 'farm' } gains `legacy` = the Legacy reward paid (resolved: coins, decor ...).
  */
 export const CELEBRATIONS = Object.freeze(new Set(['levelUp', 'achievement', 'questDone', 'duet', 'together',
-  'mastery', 'fairCeremony', 'bargeRow', 'albumFind', 'albumSet', 'friendship', 'bloomed', 'trackTier', 'duelEnded']));
+  'mastery', 'fairCeremony', 'bargeRow', 'albumFind', 'albumSet', 'friendship', 'bloomed', 'trackTier', 'duelEnded',
+  'eventStep']));
 
 /** The goals actions' own fx-class events (predicted for the actor; world and UI feedback). */
 export const GOALS_EVENTS = Object.freeze({
@@ -275,7 +278,11 @@ export function creditXp(tx, ctx, run, xp, { by = ctx.pid, planter = null, produ
   let n = xp;
   if (productive && run && run.comboXp) n = withBp(xp, COOP.combo.xpBonusBp);
   addFarmXp(tx, ctx, n, run);
-  if (hasPlayer(tx.state, by)) splitPersonalXp(tx, ctx, n, planter ?? by, by, run);
+  if (!hasPlayer(tx.state, by)) return;
+  splitPersonalXp(tx, ctx, n, planter ?? by, by, run);
+  // the festival's snowflakes (version 2): the farm XP this farmer earned, summed over the action (afterPass)
+  if (run?.flakeXp) run.flakeXp[by] = (run.flakeXp[by] ?? 0) + n;
+  else flakesEarned(tx, ctx, by, n);
 }
 
 /**
@@ -539,6 +546,11 @@ function handle(tx, ctx, run, ev) {
         deed(tx, ctx, run, { verb: 'harvest', ref: 'prized', n: 1, by });
         const p10 = fairAdd(tx, ctx, by, prizedCropPoints10(tx.state, ev.crop));
         if (p10 > 0) tx.emit({ e: 'fairPoints', p10, total: tx.state.farm.fair.cur.p, why: 'crop', by });
+        // version 2: one farmer planted it, the other harvested it prized: a page for both, at most one a week
+        if (actor && hasPlayer(tx.state, ev.planter) && ev.planter !== actor
+          && !pageSince(tx.state, 'prizedCrop', ctx.now - 7 * 86_400_000)) {
+          addPage(tx, ctx, 'prizedCrop', { by: actor, ref: ev.crop, counts: false });
+        }
       }
       madeAdd(tx, ctx, ev.crop);
       const src = [];
@@ -663,6 +675,9 @@ function handle(tx, ctx, run, ev) {
       bumpStat(tx, run, null, 'composted');
       if (ev.kind === 'crop') deed(tx, ctx, run, { verb: 'fertilize', ref: 'plot', n: 1, by });
       break;
+    case 'enriched':
+      feedAdd(tx, { ...ctx, pid: by }, { k: 'soil', q: 1, c: ev.coins });
+      break;
     case 'fertilized':
       // wave 4: Fertilizer is the richer Compost: it counts for the same "fertilize" tasks
       bumpStat(tx, run, null, 'fertilized');
@@ -775,7 +790,8 @@ function handle(tx, ctx, run, ev) {
       if (ev.demand > 0) deed(tx, ctx, run, { verb: 'sell', ref: 'demand', n: ev.demand, by });
       // Old Coins (M2): one roll per OLD_COIN_ROLL_COINS coins sold, at least one per sale (GDD §5.5 v2 C8); a
       // surplus sale can be bought back for 10 minutes, so it rolls nothing
-      if (!ev.surplus && ev.coins > 0) roll(tx, ctx, run, ['sell'], by, Math.max(1, Math.floor(ev.coins / 100)));
+      // (nor does a "keep N, sell the rest" sale: version 2, the size of the harvest strokes must not matter)
+      if (!ev.surplus && !ev.auto && ev.coins > 0) roll(tx, ctx, run, ['sell'], by, Math.max(1, Math.floor(ev.coins / 100)));
       break;
     }
     case 'purchased':
@@ -783,6 +799,14 @@ function handle(tx, ctx, run, ev) {
       break;
     case 'keepSet':
       feedAdd(tx, { ...ctx, pid: by }, { k: 'keep', item: ev.item, q: ev.n });
+      break;
+    // ---- version 2 (rules lane): the "keep N, sell the rest" rules and the Machine Shed ----------------------------
+    case 'autoSet':
+      // the partner reads it: a rule sells shared goods from now on
+      feedAdd(tx, { ...ctx, pid: by }, { k: 'auto', item: ev.item, ...(ev.n === null ? { off: 1 } : { q: ev.n }) });
+      break;
+    case 'machineBought':
+      feedAdd(tx, { ...ctx, pid: by }, { k: 'machine', def: ev.id, q: ev.tier, c: ev.coins });
       break;
     case 'wishBought':
       bumpStat(tx, run, null, 'wishesBought');
@@ -1163,22 +1187,33 @@ function afterPass(tx, ctx, run) {
   questsAfter(tx, ctx, run);
   touchStatWrites(tx, run);
   ribbonsAfter(tx, ctx, run);
+  const xp = run.flakeXp;
+  run.flakeXp = {};
+  for (const pid of sortedKeys(xp)) flakesEarned(tx, ctx, pid, xp[pid]);
 }
+
+/** tx -> { events, ops }: how far an earlier processEvents() of the same action got (version 2, machines). */
+const SETTLED = new WeakMap();
 
 /**
  * Run every event recorded so far (and those it causes) through the reducer. Bounded: an event chain longer than
  * MAX_PASSES passes throws, which rolls the whole action back as INTERNAL.
+ *
+ * Version 2: an action made of several strokes (a machine's run: harvest, then plant) calls it after each stroke, so the
+ * next one sees the XP, stars and level-ups of the one before, exactly as it would by hand; runAction's own call then
+ * settles what is left. What belongs to the action as a whole (rested XP, play time, presence) is done once.
  */
 export function processEvents(tx, ctx) {
-  const run = { touched: new Set(), comboDone: false, comboXp: false, opsSeen: 0 };
-  if (ctx.pid !== 'sys' && hasPlayer(tx.state, ctx.pid)) {
+  const done = SETTLED.get(tx);
+  const run = { touched: new Set(), comboDone: false, comboXp: false, opsSeen: done?.ops ?? 0, flakeXp: {} };
+  if (!done && ctx.pid !== 'sys' && hasPlayer(tx.state, ctx.pid)) {
     // a returning player's rested XP first, so this very action's XP is doubled by it (M2)
     restedAccrue(tx, ctx);
     playTick(tx, ctx, run);
     grandmaMeet(tx, ctx);
   }
-  presence(tx, ctx, run);
-  let i = 0;
+  if (!done) presence(tx, ctx, run);
+  let i = done?.events ?? 0;
   for (let pass = 0; ; pass++) {
     if (pass >= MAX_PASSES) throw new Error('processEvents did not converge');
     for (; i < tx.events.length; i++) handle(tx, ctx, run, tx.events[i]);
@@ -1186,5 +1221,6 @@ export function processEvents(tx, ctx) {
     afterPass(tx, ctx, run);
     if (tx.events.length === before && i === tx.events.length) break;
   }
+  SETTLED.set(tx, { events: i, ops: tx.ops.length });
 }
 

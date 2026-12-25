@@ -54,10 +54,10 @@ export default {
   'front.back.lead': 'Open it on this device with your personal farm link: paste it, or scan its QR code.',
 
   // the screenshots (the picture viewer)
-  'front.shot.farm': 'A farm in full swing: fields, sheep, the orchard and the farmhouse',
-  'front.shot.together': 'Two farmers in one field, live: a wave from one, a heart from the other',
-  'front.shot.animals': 'Chickens and cows, each with something ready to collect',
-  'front.shot.bakery': 'The bakery turns your harvest into bread, muffins and pancakes',
+  'front.shot.farm': 'A whole farm in winter: the field, the workshops, the animals and the orchard',
+  'front.shot.together': 'Two farmers on one farm, live: a wave from one, a heart from the other',
+  'front.shot.night': 'Winter Lights: windows, lamps and bulbs after sunset',
+  'front.shot.machines': 'The Machine Shed: a tractor and its friends make the rounds for you',
   'front.shot.phone': 'The same farm on a phone, made for thumbs',
   'front.box.label': 'Screenshots from the game',
   'front.box.close': 'Close',

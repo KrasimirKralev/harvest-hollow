@@ -86,7 +86,7 @@ export const upgradesPanel = {
       const acorns = ctx.store.state.farm.wallet.acorns;
       const missing = t.items.filter((x) => x.have < x.n).map((x) => ({ item: x.item, n: x.n - x.have }));
       const btn = t.next ? kit.button({
-        label: tr('farm.upg.btn', { n: t.coins }), glyph: 'hammer', cls: 'btn--sun up-buy', key: `up:buy:${c.id}:${t.n}`,
+        label: tr('farm.upg.btn', { n: t.coins }), glyph: 'hammer', cls: 'up-buy', key: `up:buy:${c.id}:${t.n}`,
         type: actFor('upgrade'), args: { id: c.id },
         hint: { coins: Math.max(0, t.coins - coins), acorns: Math.max(0, t.acorns - acorns), missing, unlock: t.unlock,
           texts: { ALREADY_DONE: tr('farm.upg.allDoneShort'), NOT_FOUND: tr('farm.upg.gone') } },

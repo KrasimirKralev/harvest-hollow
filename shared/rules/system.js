@@ -12,6 +12,7 @@
 // actions live in actions/track.js, duel.js, grandma.js), `_crate` (wave 4b: the balloon's loot crates, crates.js),
 // `_pen` (wave 5: a pairing's baby arrives in its home, pen.js; `_land`, the one-time land migration, runs FIRST),
 // `_gift` (release 1.0: a surprise nobody opened for two days goes to the recipient's shelf, actions/coop.js),
+// `_event` (version 2: the festival of the season opens and closes, actions/event.js),
 // then the economy's (econDue: `_regrow`
 // debris, `_wishRelease`; rules-economy registers those actions through its own families). Each clears its own
 // condition when it
@@ -37,10 +38,11 @@ import { folkDue } from './actions/folk.js';
 import { trackDue, trackNextAt } from './actions/track.js';
 import { duelDue, duelNextAt } from './actions/duel.js';
 import { grandmaDue, grandmaNextAt } from './actions/grandma.js';
-import { crateDue, crateNextAt } from './actions/crates.js';
+import { crateWork, crateNextAt } from './actions/crates.js';
 import { pensDue, penNextAt } from './actions/pen.js';
 import { giftDue, giftNextAt } from './actions/coop.js';
 import { landDue } from './land.js';
+import { eventDue, eventNextAt } from './event-view.js';
 
 /** True when a joined player already wears this colour (case-insensitive). */
 const colourTaken = (state, color) => Object.values(state.players)
@@ -277,9 +279,11 @@ export const SYSTEM_ACTIONS = { _join, _seen, _key, _rollover, _orders, _golden,
 /**
  * Time-driven system actions that are due at `now`, in a fixed order (deterministic). Each one's check() passes
  * exactly when it is listed here, and its apply clears the condition (test/system.goals.test.js fuzzes both).
+ * `env` = what the server knows beyond the state ({ online: [pid] }, engine.dueEnv): the balloon drops crates only while
+ * a farmer is around (version 2). A decision made with it travels in the action's args, so the journal replays exactly.
  * @returns {Array<{type: string, args: object}>}
  */
-export function dueSystemActions(state, now) {
+export function dueSystemActions(state, now, env) {
   const due = [];
   // wave 5: the one-time land migration first, so everything after it already sees the big parcels
   if (landDue(state)) due.push({ type: '_land', args: {} });
@@ -294,11 +298,14 @@ export function dueSystemActions(state, now) {
   if (duelDue(state, now)) due.push({ type: '_duel', args: {} });
   if (grandmaDue(state, now)) due.push({ type: '_grandma', args: {} });
   // wave 4b: the balloon's loot crates (actions/crates.js `_crate`): a new pass, or a crate going to the Barn
-  if (crateDue(state, now)) due.push({ type: '_crate', args: {} });
+  const crate = crateWork(state, now, env);
+  if (crate) due.push({ type: '_crate', args: crate });
   // wave 5: babies in the pen (actions/pen.js `_pen`): a pairing's baby is due and its home has room
   if (pensDue(state, now).length) due.push({ type: '_pen', args: {} });
   // release 1.0 (D1): a surprise nobody opened for two days goes to its recipient's shelf (actions/coop.js `_gift`)
   if (giftDue(state, now)) due.push({ type: '_gift', args: {} });
+  // version 2: the festival of the season opens or closes (actions/event.js `_event`)
+  if (eventDue(state, now)) due.push({ type: '_event', args: {} });
   // the economy's own (debris regrowth, Wishlist auto-release): shared/rules/actions/expansions.js
   for (const d of econDue(state, now)) due.push(d);
   return due;
@@ -325,10 +332,10 @@ export function nextDayStart(now, tz) {
 
 /** `now` when dueSystemActions() has work, else the earliest future moment it grows, or Infinity. The server caps
  * its timer delay. */
-export function nextSystemDueAt(state, now) {
+export function nextSystemDueAt(state, now, env) {
   // Something already due (an instant order refill, debris regrowth after downtime): say so, so the server's
   // scheduler runs it at once instead of waiting for the next future due time or the next player action.
-  if (dueSystemActions(state, now).length) return now;
+  if (dueSystemActions(state, now, env).length) return now;
   let t = state.farm.daily ? nextDayStart(now, state.meta.tz) : Infinity;
   const ob = state.farm.orders;
   if (ob) {
@@ -340,7 +347,9 @@ export function nextSystemDueAt(state, now) {
   const g = goldenDueAt(state);
   if (g > now && g < t) t = g;
   for (const w of [fairNextAt(state, now), bargeNextAt(state, now), trackNextAt(state, now), duelNextAt(state),
-    grandmaNextAt(state), crateNextAt(state, now), penNextAt(state, now), giftNextAt(state)]) if (w > now && w < t) t = w;
+    grandmaNextAt(state), crateNextAt(state, now, env), penNextAt(state, now), giftNextAt(state)]) if (w > now && w < t) t = w;
+  const ev = eventNextAt(state, now);
+  if (ev > now && ev < t) t = ev;
   const e = econNextDueAt(state, now);
   if (e > now && e < t) t = e;
   return t;

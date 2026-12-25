@@ -59,6 +59,11 @@ export const VERBS = Object.freeze({
     batch: [['plant', (ts, o) => ({ ids: ts.map((t) => t.id), crop: o.crop, golden: true })]],
   },
   harvest: stroke('harvest'),
+  // v2: a Hand drag that starts on a ripe plot harvests and plants again (rules `sweep`; `seed`: a crop id or 'same')
+  sweep: {
+    one: [['sweep', (t, o) => ({ ids: [t.id], crop: o.seed })]],
+    batch: [['sweep', (ts, o) => ({ ids: ts.map((t) => t.id), crop: o.seed })]],
+  },
   water: stroke('water'),
   compost: stroke('compost', 'fertilize'),
   fertilize: stroke('fertilize'),                     // wave 4 (wish 2): the scoop set to Fertilizer
@@ -99,7 +104,7 @@ export const VERBS = Object.freeze({
 
 /** The event names one verb's action emits per target (to count what a batch really did). */
 export const VERB_EVENTS = Object.freeze({
-  plant: ['planted'], goldenPlant: ['planted'], harvest: ['harvested'], water: ['watered'], compost: ['composted', 'fertilized'], fertilize: ['fertilized'],
+  plant: ['planted'], goldenPlant: ['planted'], harvest: ['harvested'], sweep: ['harvested', 'planted'], water: ['watered'], compost: ['composted', 'fertilized'], fertilize: ['fertilized'],
   uproot: ['uprooted'], pick: ['picked'], chop: ['chopped', 'cleared'], clear: ['cleared', 'chopped'],
   tend: ['collected', 'fed'], feed: ['fed'], collect: ['collected'], pet: ['petted'], collectTray: ['crafted'],
   fell: ['chopHit', 'giantFelled'], nurse: ['nursed'], openCrate: ['crateOpened'], openGift: ['giftOpened'],

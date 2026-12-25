@@ -14,6 +14,7 @@
 // Dock minis (mini: true; shown only while the system is open): Farmhouse (Restoration 4 on, L25), Nursery (L19-27;
 // from L28 the Breeding Barn's button, whose panel switches to the Nursery), Fishing (a fishing spot on the farm).
 import { INTERIOR, CONTENT, FISHING, isLive } from '../../../../shared/content/index.js';
+import { OBJ_VERSION } from '../../../../shared/rules/grid-cache.js';
 import { ensureStylesheet } from '../dom.js';
 import { levelOf } from './core.js';
 import { landmapPanel } from './expansions-map.js';
@@ -23,6 +24,7 @@ import { farmhousePanel, farmhouseBadge } from './farmhouse.js';
 import { nurseryPanel, nurseryBadge, nurseryIsOpen, babyNoun } from './nursery.js';
 import { breedingPanel, breedingBadge, breedingIsOpen, coatName } from './breeding.js';
 import { fishingPanel, fishingBadge, fishingView } from './fishing.js';
+import { beat } from '../beat.js';
 import { t, has, lang, ctext } from '../../i18n/index.js';
 
 const CSS_HREF = '/css/panels-home.css';
@@ -59,6 +61,18 @@ const DOCKS = {
   fishing: dock('fishing', 'pond_dock', 12),
 };
 
+// one dock render asks each docked panel several times, and four panels ask the same question (v2 S2): one answer per
+// farm state, a second at most (a level and a build open them, the clock hardly ever)
+let docksMemo = { state: null, v: -1, at: -Infinity, d: null };
+function docksOf(state, now) {
+  const v = state[OBJ_VERSION] ?? 0;
+  const m = docksMemo;
+  if (m.state !== state || m.v !== v || m.xp !== state.farm.xp || !(now - m.at < 1000 && now >= m.at)) {
+    docksMemo = { state, v, xp: state.farm.xp, at: now, d: homeDocks(state, now) };
+  }
+  return docksMemo.d;
+}
+
 /** A panel spec whose dock button exists only while `homeDocks()[name]` says so (read on every dock render). */
 function docked(spec, name, store) {
   return Object.defineProperty({ ...spec }, 'dock', {
@@ -66,7 +80,7 @@ function docked(spec, name, store) {
     get: () => {
       const st = store?.state;
       if (!st) return null;
-      try { return homeDocks(st, store.now ? store.now() : Date.now())[name] ? DOCKS[name] : null; } catch { return null; }
+      try { return docksOf(st, store.now ? store.now() : Date.now())[name] ? DOCKS[name] : null; } catch { return null; }
     },
   });
 }
@@ -107,9 +121,7 @@ export function homeBadges(state, pid, now) {
 }
 
 function startHomeBadges(ui, store) {
-  let timer = 0;
   const run = () => {
-    timer = 0;
     try {
       const b = homeBadges(store.state, store.pid, store.now());
       for (const [name, { v, tone }] of Object.entries(b)) if (ui.panels.has(name)) ui.panels.badge(name, v, tone);
@@ -117,10 +129,10 @@ function startHomeBadges(ui, store) {
       console.error('ui-home badges failed', err);
     }
   };
-  const off = store.on('change', () => { if (!timer) timer = setTimeout(run, 600); });
+  const off = beat.on({ store, topics: ['*'], draw: run, priority: 4, every: 600 });
   const tick = setInterval(run, 30_000);       // cooldowns and care steps end with time alone
   run();
-  return () => { off?.(); clearInterval(tick); clearTimeout(timer); };
+  return () => { off(); clearInterval(tick); };
 }
 
 // ---- banners: the moments of the home systems the other farmer should not miss -------------------------------------

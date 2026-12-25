@@ -102,7 +102,7 @@ export const QUEST_STORY = {
   },
   a4: {
     letter: { greeting: 'Hello you two,', art: 'order', signoff: 'Grandma Hazel', body: [
-      'Mabel has put up her Order Board. Orders pay more than the market, in coins and XP, and they never, ever expire.',
+      'Mabel has put up her Order Board. Orders pay more than the market, in coins and XP together, and they never, ever expire.',
       'Fill one together. She notices who her good customers are.',
     ] },
     done: 'Mabel says you are "very promising". From her, that is a medal.',

@@ -64,7 +64,7 @@ export function mountStatsHud({ search = typeof location !== 'undefined' ? locat
   const tick = () => {
     let s = {};
     try { s = stats() || {}; } catch { /* the view is not up yet */ }
-    el.textContent = `${s.fps ?? '-'} fps · ${s.tier ?? '-'}${s.tierMode === 'auto' ? '*' : ''} · ${s.calls ?? '-'} calls`; // i18n-ok: a developer readout
+    el.textContent = `${s.fps ?? '-'} fps · ${s.tier ?? '-'}${s.tierMode === 'auto' ? '*' : ''} · ${s.calls ?? '-'} calls${s.look ? ` · look ${s.look.step}/${s.look.top}` : ''}`; // i18n-ok: a developer readout
     try { place(); } catch { /* a page without layout (tests) */ }
   };
   if (doc.body && typeof doc.body.append === 'function') doc.body.append(el);

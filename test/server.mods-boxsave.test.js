@@ -40,7 +40,8 @@ test('the owners\' save: mod applied, played, undone, restarted (on a copy)', { 
     const plot = Object.keys(a.w.state.farm.objects).sort().find((k) => a.w.state.farm.objects[k].def === 'plot' && !a.w.state.farm.objects[k].crop);
     if (plot) {
       a.c.send({ t: MSG.ACT, seq: a.w.lastSeq + 1, type: 'plant', args: { id: plot, crop: 'x_moon_melon' } });
-      assert.equal((await a.c.next((m) => m.t === MSG.DELTA || m.t === MSG.REJ)).t, MSG.DELTA);
+      // our own answer: since version 2 the balloon comes when a farmer does, so a delta of the farm's can be first
+      assert.equal((await a.c.next((m) => (m.t === MSG.DELTA && m.cid === 'boxcid') || m.t === MSG.REJ)).t, MSG.DELTA);
     }
     a.c.close();
     await s.close();

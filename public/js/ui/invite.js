@@ -7,7 +7,7 @@
 //     two farmers says so instead. The link made is kept for this farm (kv 'hh.invite') until it expires.
 //     settingsRows(ctx): Settings > Farm in multi mode: Invite a friend, the personal link (shown on request; Copy,
 //     Share; "keep it private, it is your key") and the retention line.
-//     The nudge: once per farm, a few seconds after this farmer's first guide step is done (Grandma's first evening),
+//     The nudge: once per farm, a few seconds after this farmer's first sale or filled order (the first harvest is over),
 //     a gentle card "Farming is better with two" with "Invite a friend" (never on a farm that has two farmers).
 //   copyText(text, { input }) -> Promise<boolean>   the clipboard, else the old select + execCommand('copy')
 //   linkBox(url, { label, masked, shareText })       a link field with Copy (and Share on a phone; shareText may be the
@@ -38,6 +38,9 @@ export const INVITE_TEXT = getters({
     NET: () => t('multi.invite.err.NET'),
   },
 });
+
+/** A sale or an order `pid` made with their own hands: the end of a first harvest, the cards may talk now. Pure. */
+export const mySale = (ev, pid) => Boolean(ev) && ev.by === pid && (ev.e === 'orderFilled' || (ev.e === 'sold' && !ev.auto));
 
 /** Copy to the clipboard; on an http page (no clipboard API) select the field and use the old command. */
 export async function copyText(text, { input = null, nav = globalThis.navigator, doc = globalThis.document } = {}) {
@@ -161,10 +164,11 @@ export function createInviteUi(S) {
 
   const open = () => ui.panels.open('invite');
 
-  // the gentle nudge after the first guide step this farmer finishes (once per farm, never on a full farm)
+  // the gentle nudge after this farmer's first sale (once per farm, never on a full farm): after the first guide step it
+  // lay over the first harvest
   let nudgeT = 0;
   store.on('fx', ({ ev }) => {
-    if (!ev || ev.e !== 'tutorialStep' || !ev.done || ev.pid !== store.pid || full() || kv.get('hh.inviteNudge')) return;
+    if (!mySale(ev, store.pid) || full() || kv.get('hh.inviteNudge')) return;
     kv.set('hh.inviteNudge', true);
     clearTimeout(nudgeT);
     nudgeT = setTimeout(() => {
@@ -181,7 +185,7 @@ export function createInviteUi(S) {
       h('div.set-row', h('span.lbl', t('multi.invite.title')), h('div',
         full() ? h('span.help', t('multi.set.full'))
           : h('button.btn.btn--sky.btn--small', { type: 'button', dataset: { invite: 'open' }, on: { click: () => { ctx.close(); open(); } } }, t('multi.invite.title'))),
-      h('span.help', t('multi.set.inviteHelp'))),
+      full() ? null : h('span.help', t('multi.set.inviteHelp'))),
       mine ? h('div.set-row.set-personal', h('span.lbl', t('multi.personal.label')),
         linkBox(mine, { label: t('multi.personal.label'), masked: true }),
         h('span.help', INVITE_TEXT.personal)) : null,

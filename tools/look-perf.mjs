@@ -33,6 +33,7 @@
 //   --head      a second tree (e.g. `git archive fdafb9c` extracted) served on --port + 3; every frame is measured on
 //               both in one run (deltas within one run, scope §7.8); a tree without node_modules is hard-linked into
 //               the scratch dir with a node_modules link
+//   --look 1..3 | top   pins the step of the look (version 2: without it the two trees may stand on different steps)
 //   --scene auto  the auto-tier trace instead (G1): desktop, ?quality=auto, a 30 s noon pan and a 30 s night pan, two
 //               sessions each (a reload in the same browser profile keeps the remembered tier)
 //   --cpu 4     phone: a 6 s pan at CDP CPU throttling x4 (the >= 21 fps line)
@@ -52,6 +53,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -406,9 +408,11 @@ function installHelpers() {
       L.gq = { on: false, p: [], res: [] };
       r.render = (s, c) => { const G = L.gq; if (!G.on || s !== R.scene) return orig(s, c); const q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); orig(s, c); gl.endQuery(ext.TIME_ELAPSED_EXT); G.p.push(q); return undefined; };
     }
+    // (version 2: the game times its own frames, and one query at a time is all WebGL allows: its timer rests meanwhile)
+    const own = R.gpuTimer; R.gpuTimer = null;
     const G = L.gq; G.res = []; G.p = []; G.on = true; let k = 0;
     const poll = () => { while (G.p.length && gl.getQueryParameter(G.p[0], gl.QUERY_RESULT_AVAILABLE)) { const q = G.p.shift(); if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) G.res.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(q); } };
-    const step = () => { v.interact(); poll(); if (++k < n) requestAnimationFrame(step); else setTimeout(() => { poll(); G.on = false; const s = [...G.res].sort((a, b) => a - b); resolve(s.length ? { p50: +s[Math.floor(s.length * 0.5)].toFixed(2), p90: +s[Math.floor(s.length * 0.9)].toFixed(2), n: s.length } : null); }, 400); };
+    const step = () => { v.interact(); poll(); if (++k < n) requestAnimationFrame(step); else setTimeout(() => { poll(); G.on = false; R.gpuTimer = own; const s = [...G.res].sort((a, b) => a - b); resolve(s.length ? { p50: +s[Math.floor(s.length * 0.5)].toFixed(2), p90: +s[Math.floor(s.length * 0.9)].toFixed(2), n: s.length } : null); }, 400); };
     requestAnimationFrame(step);
   });
   /** Look-dev switches for --ab: an item off and on again in the same page (GPU cost = on - off). */
@@ -1080,7 +1084,7 @@ async function openFarm(browser, ctx, base, tokens, { phone, quality, device = n
   }, tokens, lang);
   const cdp = await page.createCDPSession();
   if (before) await before(page, cdp);
-  const qs = [quality ? `quality=${quality}` : '', query].filter(Boolean).join('&');
+  const qs = [quality ? `quality=${quality}` : '', args.look ? `look=${args.look}` : '', query].filter(Boolean).join('&');
   await page.goto(`${base}/${qs ? `?${qs}` : ''}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__hh && window.__hh.state && window.__hh.view?._internals, { timeout: 180_000 });
   await sleep(settle);
@@ -1126,7 +1130,7 @@ try {
     await s.ready();
   }
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--enable-precise-memory-info',
       '--js-flags=--expose-gc', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'],
   });

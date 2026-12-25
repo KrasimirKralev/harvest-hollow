@@ -36,6 +36,9 @@ function ctxFor(store, seq = 1) {
   return makeCtx(state, { now: store.now(), pid: store.pid, cid: PROBE_CID, seq, grace: 0 });
 }
 
+/** The rules' ctx for their pure views (machineView, feedEverybody, spreadView ...), read by this farmer now. */
+export const viewCtx = (store) => ctxFor(store);
+
 /**
  * The code the action's own check returns for these args right now (null = it would apply).
  * @param {{ state: object, pid: string, now(): number }} store
@@ -125,7 +128,7 @@ export function reason(code, hint = {}) {
         const line = m.label != null || !it
           ? t('market.why.moreLabel', { n: m.n, label: m.label ?? m.item })
           : t('market.why.moreItem', { n: m.n, item: N(m.item), q: Q(m.item, m.n) });
-        return more > 0 ? t('market.why.andMore', { line, more }) : line;
+        return more > 0 ? t('market.why.andMore', { line, more, n: more }) : line;
       }
       if (hint.acorns > 0) return t('market.why.moreAcorns', { n: hint.acorns });
       return t('market.why.noItems');

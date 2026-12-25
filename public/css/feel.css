@@ -24,6 +24,9 @@
 @media (max-width: 600px), (max-height: 500px) {
   #over-panels { --edge-lane: calc(var(--safe, 16px) + 56px + var(--sar, 0px)); }
   #over-panels .over-toasts { top: calc(60px + var(--sat, 0px)); left: calc(8px + var(--sal, 0px)); right: var(--edge-lane); transform: none; }
+  /* a line with a button at the top keeps out of that lane too: it lay on Harvey and the turn button (QA r2 R-5) */
+  .snacks.top:not(.beside-sheet) { left: calc(8px + var(--sal, 0px)); right: calc(var(--safe, 16px) + 56px + var(--sar, 0px)); width: auto; max-width: none; transform: none; }
+  .snacks.top .toast { max-width: 100%; }
   #over-panels .over-banners { top: calc(60px + var(--sat, 0px)); right: var(--edge-lane); left: calc(12px + var(--sal, 0px)); align-items: center; }
   /* ux-phone#12: a notice wraps its sentence over its buttons, and the buttons are 44 px targets */
   .notice { flex-wrap: wrap; row-gap: 8px; }
@@ -46,6 +49,8 @@ body.motion-reduced .reward-pip { animation: none; }
 .unlock-banner, .bloom-banner { animation: card-in 260ms var(--ease-out) both; transform-origin: 100% 0; }
 .unlock-banner.leaving { animation: card-out 220ms var(--ease-in) both; }
 .rosette { animation: card-in 300ms var(--ease-out) both, swing 2s var(--ease-out) 300ms; }
+/* on a phone it is a line as wide as the chips above and below it: swinging, it lay on both (QA r2 S-12) */
+@media (max-width: 600px), (max-height: 500px) { .rosette { animation: card-in 300ms var(--ease-out) both; } }
 @keyframes card-in { from { opacity: 0; transform: scale(.96); } }
 @keyframes card-out { to { opacity: 0; transform: scale(.96); } }
 
@@ -54,6 +59,8 @@ body.motion-reduced .reward-pip { animation: none; }
 .recap .recap-foot { position: sticky; bottom: 0; z-index: 2; margin: 0 -16px -16px; padding: 10px 16px 12px;
   background: linear-gradient(180deg, rgba(255, 248, 230, .92), var(--paper-100, #FFF3D6) 40%);
   box-shadow: 0 -6px 12px -8px rgba(62, 38, 18, .35); border-radius: 0 0 var(--r-m, 14px) var(--r-m, 14px); }
+/* a phone's sheet ends at the edge of the screen: its last buttons stay over the home bar (QA r1 O-12) */
+.hh-panel.is-sheet .recap .recap-foot { margin-bottom: calc(-16px - var(--sab, 0px)); padding-bottom: calc(12px + var(--sab, 0px)); }
 .recap .recap-more { font: 700 .875rem/1.2 var(--font-ui); color: var(--ink-500, #7A5A3A); }
 .recap .grid .recap-more { align-self: center; width: auto; padding: 0 6px; }
 .recap .recap-surprise li { gap: 10px; }
@@ -61,7 +68,7 @@ body.motion-reduced .reward-pip { animation: none; }
 .recap .recap-thanks { margin-top: 8px; }
 /* the sheet's "more below" fade lay over the sticky footer and washed "Let's farm!" out (360 BG): the footer's own top
    shadow says there is more above it */
-#panel-recap .scroll-fade { display: none; }
+#panel-recap .scroll-fade, #panel-news .scroll-fade, #panel-v2 .scroll-fade { display: none; }
 
 /* ---- S6 (ux-first#10, #20, feel#13): the level-up ------------------------------------------------------------------
    the rewards are icon chips under the level that fly into their pills (ui/levelup.js, fx `levelLoot`); for the 2.5 s of
@@ -69,16 +76,17 @@ body.motion-reduced .reward-pip { animation: none; }
 .lvl .sub { display: flex; align-items: center; gap: 12px; }
 .lvl-chip { display: inline-flex; align-items: center; gap: 4px; font: 800 1.125rem/1 var(--font-display); color: var(--ink-900); }
 .lvl-chip .ic { width: 26px; height: 26px; }
+.lvl-bloom { position: absolute; left: 50%; top: 232px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; width: max-content; max-width: min(88vw, 420px);
+  padding: 6px 14px; border-radius: var(--r-pill); font: 600 .9375rem/1.25 var(--font-ui); color: var(--ink-900); background: var(--v2-card); box-shadow: var(--v2-edge), var(--drop);
+  animation: word-drop 300ms var(--ease-back) 600ms both; }
+.lvl-bloom svg { flex: none; }
 .lvl-chip.flown { opacity: .3; transition: opacity 300ms; }
 body.celebrating #coach-slot .coach, body.celebrating .stroke-chip { opacity: 0; visibility: hidden; transition: opacity 200ms, visibility 0s 200ms; }
 /* a phone on its side: the show sits higher, clear of the coach card at the bottom */
 @media (max-height: 500px) { .lvl { top: 24%; } }
 
-/* ---- F5 (feel#11): every tappable card answers the press at once (a tap on a shop card or a sell stack showed
-   nothing until the result arrived; mobile.css takes the tap highlight away), and a hover lift never sticks after a
-   tap on a touch screen (mobile.css covers the HUD's own buttons; these are the panels' and the shell's others) ---- */
-:is(.pn-card, .pn-stack, .pn-order, .pn-order-row, .goal, .chip, .seed, .farmer, .hh-tab, .gate-farm, .pn-slot-x, .pn-wishbtn,
-  .pn-chipbtn):active { transform: translateY(2px) scale(.985); filter: brightness(.97); transition-duration: 60ms; }
+/* ---- F5 (feel#11): a hover lift never sticks after a tap on a touch screen (mobile.css covers the HUD's own buttons;
+   these are the panels' and the shell's others). The pressed look of buttons and cards is v2's "press" below ---- */
 @media (hover: none) {
   :is(.pn-card, .pn-stack, .pn-order, .pn-order-row, .pn-wishbtn, .chip, .players .look-btn, .emote-wheel button, .dock .m-menu-btn,
     .lg-hub-tab, .lg-kind, .pc-meter, .pc-breed, .av-opt):hover { transform: none; filter: none; }
@@ -162,3 +170,164 @@ body.card-over-coach #coach-slot .coach { opacity: 0; visibility: hidden; transi
 .beside-sheet .toast.has-act .toast-act { margin-left: auto; }
 /* (seen with L4-05) the recap's "New on the farm" cells were 74 px: "Върбовата" ran into "Подобрение" beside it */
 .recap .grid .cell { width: auto; min-width: 74px; max-width: 112px; overflow-wrap: anywhere; }
+
+/* ==== v2, life lane ==================================================================================================
+   glitch 4: what the farm unlocked while you were away waits in the Farm book (ui/levelup.js news): a strip at its top,
+   and the page it opens (a .recap card whose things are buttons to their places) */
+.farm-book .m-news { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; margin: 0 0 14px; padding: 8px 14px; border: 0;
+  border-radius: var(--v2-r-card, 16px); background: var(--v2-honey, #FFE9A8); box-shadow: inset 0 0 0 1.5px var(--v2-honey-line, #D9962A);
+  color: var(--v2-ink, #3B2A1C); text-align: left; cursor: pointer; }
+.farm-book .m-news-ics { display: flex; flex: none; }
+.farm-book .m-news-ics > * { width: 34px; height: 34px; }
+.farm-book .m-news-ics > * + * { margin-left: -8px; }
+.farm-book .m-news-txt { display: grid; gap: 2px; min-width: 0; }
+.farm-book .m-news-txt b { font: 800 1.0625rem/1.15 var(--font-display); color: var(--v2-ink, #3B2A1C); }
+.farm-book .m-news-txt span { font: 600 .875rem/1.2 var(--font-ui); color: var(--v2-ink-2, #6A5138); }
+.recap.news .grid .cell { font: 700 .875rem/1.1 var(--font-ui); padding: 8px 6px; }
+.recap.news .grid button.cell { appearance: none; border: 0; border-radius: var(--v2-r-card, 16px); background: var(--v2-card, #fff); box-shadow: var(--v2-edge), var(--v2-shadow-card);
+  color: inherit; min-height: 44px; cursor: pointer; }
+/* a card over the field is never taller than the room above the tool bar: its words scroll, its buttons stay (a phone on
+   its side had "Show me" below the screen's edge; a small phone had it there too, and the card over the bar) */
+.banners > .unlock-banner:not(.compact:not(.open)) > .sheet { max-height: calc(100vh - 170px - var(--bar-h, 84px)); max-height: calc(100dvh - 170px - var(--bar-h, 84px) - var(--sat, 0px) - var(--sab, 0px)); overflow: hidden auto; overscroll-behavior: contain; }
+.banners > .unlock-banner > .sheet > .acts { position: sticky; bottom: -10px; z-index: 2; margin: 10px -12px -10px; padding: 8px 12px 10px;
+  background: linear-gradient(180deg, rgba(255, 249, 238, 0), var(--v2-paper, #FFF9EE) 30%); border-radius: 0 0 var(--r-m, 14px) var(--r-m, 14px); }
+.banners > .unlock-banner.tight > .sheet > .acts { bottom: -8px; margin: 6px -10px -8px; padding: 6px 10px 8px; }
+@media (max-height: 500px) {
+  /* on its side the card keeps a strip of the farm under it: its things stand in rows of one line (QA r1 O-11) */
+  .banners > .unlock-banner:not(.compact:not(.open)) > .sheet { max-height: calc(100vh - 176px); max-height: calc(100dvh - 176px - var(--sat, 0px) - var(--sab, 0px)); }
+  .banners > .unlock-banner .things { gap: 2px 12px; }
+  .banners > .unlock-banner .things:has(> .thing:nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 4px; }
+  .banners > .unlock-banner .thing { flex-direction: row; gap: 6px; max-width: none; text-align: left; }
+  .banners > .unlock-banner .thing .ic { width: 28px; height: 28px; }
+}
+/* and at 640 px: "Слънчогледово" is one word */
+@media (max-height: 500px) and (max-width: 700px) {
+  .banners > .unlock-banner .thing { gap: 4px; font-size: .8125rem; }
+  .banners > .unlock-banner .thing .ic { width: 24px; height: 24px; }
+}
+/* the quest chip and a news chip do not fit in one row on a phone's side: the news stands under it (at 844 px it lay on the
+   chip's arrow, and a long goal reaches further: QA r2, the closer) */
+@media (max-height: 500px) {
+  .banners > :is(.unlock-banner.compact:not(.open), .rosette):first-child { margin-top: 48px; }
+}
+/* ==== v2 (uicore): how panels move ===================================================================================
+   A phone's sheet is moved by ui/sheet.js (Web Animations, and a spring under the finger): the keyframes of mobile.css and
+   shell.css would hold its transform. Its scroller never drags the page along. */
+.hh-panel.is-sheet.is-opening, .hh-panel.is-sheet.is-closing { animation: none !important; }
+/* no pull-to-refresh, no sideways swipe out of the game: a drag that runs over the edge stays in the farm */
+html, body { overscroll-behavior: none; }
+.hh-panel-scroll { overscroll-behavior: contain; }
+#panels > .scrim.is-leaving { pointer-events: none; }
+/* what shows under a sheet pulled up past its place */
+.hh-panel.is-sheet > .hh-sheet-grip::after { content: ''; position: fixed; left: 0; right: 0; top: 100%; height: 40vh; background: var(--v2-paper, #FFF9EE); pointer-events: none; }
+@media (max-height: 500px) { .hh-panel.is-sheet > .hh-sheet-grip::after { left: 100%; top: 0; bottom: 0; right: auto; width: 40vw; height: auto; } }
+/* the first frame of a panel: six quiet cards where its content comes a moment later */
+.sheet-ghost { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-auto-rows: 104px; gap: 10px; align-content: start; min-height: 46vh; }
+.sheet-ghost > i { border-radius: var(--r-m, 14px); background: rgba(138, 100, 64, .13); }
+
+/* ==== v2 (uicore): press (ui/press.js) ===============================================================================
+   What a finger presses gives at once and springs back. `scale` is a property of its own: it sits on top of whatever
+   transform a button has. The id lifts the rule over every button's own `transition` for those few frames. A wide row
+   gives by less: 4 % of a sheet's width would swim. */
+:is([data-down], #v2-press) { scale: var(--v2-press, .96); filter: brightness(.97); transition: scale 60ms ease-out, filter 60ms ease-out; }
+:is([data-up], #v2-press) { transition: scale 300ms cubic-bezier(.3, 1.9, .5, 1), filter 160ms ease-out; }
+.pn-order, .pn-order-row, .goal, .goal-rest-sum, .pn-orow, .farmer, .gate-farm, label { --v2-press: .98; }
+.hh-panel-close, .edge-btn, .tool, .dock-btn, .m-tile, .dock-mini { --v2-press: .93; }
+@media (prefers-reduced-motion: reduce) { body:not(.motion-set) [data-down] { scale: none !important; } }
+body.motion-reduced [data-down] { scale: none !important; }
+
+/* version 2, moments lane ------------------------------------------------------------------------------------------
+   the end of a long pull: the stroke's chip turns gold and says what came in */
+.stroke-chip.tally { gap: 0; background: var(--v2-honey); color: var(--v2-honey-ink); animation: tally-in 340ms cubic-bezier(.34,1.56,.64,1); white-space: nowrap; }
+.stroke-chip.tally > img, .stroke-chip.tally > .icon { margin-right: 8px; }
+.stroke-chip.tally > span:not(:last-child)::after { content: '·'; margin: 0 7px; opacity: .6; }
+.stroke-chip.tally > span > svg { display: inline-block; margin-left: 3px; vertical-align: -4px; }
+/* four parts are 460 px in Bulgarian: on a phone they take a second line, and the price is whole (QA r2 S-5) */
+@media (max-width: 600px) { .stroke-chip.tally { flex-wrap: wrap; justify-content: center; row-gap: 5px; border-radius: var(--v2-r-card); } }
+@keyframes tally-in { from { transform: scale(.86); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { body:not(.motion-set) .stroke-chip.tally { animation: none; } }
+body.motion-reduced .stroke-chip.tally { animation: none; }
+
+/* "Bring it all in" (ui/bring-in.js): the honey button of the welcome-back card, the flight, the tally card */
+.recap .recap-foot.has-bring { flex-direction: row; gap: 10px; }
+.recap .recap-bring { flex: 1 1 100%; min-height: 58px; }
+.recap .recap-bring > span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.recap .recap-bring b { font: 800 1.1875rem/1.1 var(--font-display); }
+.recap .recap-bring span span { font: 600 .9375rem/1.15 var(--font-ui); max-width: 100%; white-space: normal; text-wrap: balance; }   /* 348 px of Bulgarian on a 332 px button (QA r3 R3-3) */
+.recap .recap-foot.has-bring > .btn:not(.recap-bring) { flex: 1 1 auto; padding-inline: 14px; }
+.recap .recap-full { margin: 0; padding: 10px 14px; border-radius: var(--v2-r-card); background: var(--v2-honey); color: var(--v2-honey-ink); font: 700 .9375rem/1.3 var(--font-ui); }
+.bring-veil { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px;
+  padding-bottom: calc(26px + var(--sab, 0px)); cursor: pointer; outline: none; animation: bring-in 240ms ease-out both;
+  background: linear-gradient(180deg, rgba(40, 24, 8, 0) 70%, rgba(40, 24, 8, .28)); touch-action: none; }
+.bring-veil.out { opacity: 0; transition: opacity 200ms; }
+.bring-pill { display: flex; align-items: center; gap: 10px; padding: 8px 20px 9px 12px; border-radius: var(--r-pill); background: var(--v2-surface);
+  box-shadow: var(--v2-edge), var(--v2-shadow); color: var(--v2-ink); font: 700 1rem/1.1 var(--font-ui); white-space: nowrap; }
+.bring-pill .bring-count { font: 800 1.5rem/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.bring-pill .bring-n { color: var(--go-700); display: inline-block; min-width: 1.2ch; text-align: right; }
+.bring-pill .bring-of { font: 700 1rem/1 var(--font-ui); color: var(--v2-ink-2); }
+.bring-skip { font: 700 .9375rem/1 var(--font-ui); color: #fff; text-shadow: 0 1px 3px rgba(40, 24, 8, .7); }
+.bring-veil.hurry .bring-skip { visibility: hidden; }
+.bring-veil.waits .bring-pill { background: var(--v2-honey); }
+@keyframes bring-in { from { opacity: 0; } to { opacity: 1; } }
+/* the farm has the stage: the tools step aside, the counters the goods fly to stay */
+body.bringing #dock, body.bringing .tracker, body.bringing .tracker-chip-wrap, body.bringing .hud-right, body.bringing .hud-bl, body.bringing .tray-wrap, body.bringing .coach,
+body.bringing #hud .notice { opacity: 0 !important; pointer-events: none; transition: opacity 200ms; }
+.bring-card { display: flex; flex-direction: column; gap: 12px; }
+.bring-rows { display: grid; grid-template-columns: repeat(2, minmax(max-content, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bring-rows li { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 10px; border-radius: var(--v2-r-card); background: var(--v2-card);
+  box-shadow: var(--v2-edge); font: 600 .9375rem/1.1 var(--font-ui); color: var(--v2-ink-2);
+  animation: bring-pop 320ms cubic-bezier(.34, 1.56, .64, 1) both; animation-delay: calc(var(--i) * 70ms + 120ms); }
+.bring-rows li b { font: 800 1.5rem/1.05 var(--font-display); color: var(--v2-ink); }
+.bring-rows li:last-child:nth-child(odd) { grid-column: 1 / -1; justify-content: center; }
+/* 360 px and Bulgarian: "1 работилница" asks for more than half of the row */
+@media (max-width: 380px) { .bring-rows { gap: 6px; } .bring-rows li { gap: 4px; padding: 7px 8px; } .bring-rows li img { width: 32px; height: 32px; } }
+@keyframes bring-pop { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: none; } }
+.bring-facts { margin: 0; text-align: center; font: 700 1.0625rem/1.35 var(--font-ui); color: var(--v2-honey-ink); }
+.bring-facts > span + span::before { content: '·'; margin: 0 7px; opacity: .6; }
+.bring-note { margin: 0; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--v2-r-card); background: var(--v2-sink); font: 600 .9375rem/1.3 var(--font-ui); }
+.bring-note > span { flex: 1 1 auto; }
+.bring-note .btn { flex: none; }
+.bring-picks { display: flex; flex-direction: column; gap: 8px; }
+.bring-pick { appearance: none; display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 8px 12px; border: 0; border-radius: var(--v2-r-card);
+  background: var(--v2-card); box-shadow: var(--v2-edge); color: var(--v2-ink); text-align: left; cursor: pointer; }
+.bring-pick-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; font: 500 .9375rem/1.2 var(--font-ui); color: var(--v2-ink-2); }
+.bring-pick-t b { font: 700 1.0625rem/1.15 var(--font-ui); color: var(--v2-ink); }
+.bring-box { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--v2-sink); box-shadow: inset 0 0 0 1.5px var(--v2-line-2); }
+.bring-pick:not([aria-checked="true"]) .bring-box svg { visibility: hidden; }   /* the tick is drawn in its own colours: a see-through one stayed white (QA r3 T3-6) */
+.bring-pick[aria-checked="true"] .bring-box { background: var(--v2-leaf); box-shadow: none; color: #fff; }
+.bring-pick:disabled { opacity: .7; cursor: default; }
+.bring-pick:focus-visible { outline: 3px solid var(--sky-900); outline-offset: 2px; }
+.bring-small { margin: -4px 4px 0; font: 500 .875rem/1.3 var(--font-ui); color: var(--v2-ink-2); }
+.bring-acts { display: flex; gap: 10px; }
+.bring-acts > .btn { flex: 1 1 0; }
+.bring-acts > .bring-go { flex: 2 1 0; flex-direction: column; gap: 1px; min-height: 58px; }
+.bring-price { display: inline-flex; align-items: center; gap: 4px; font: 700 1rem/1 var(--font-ui); }
+.bring-price[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { body:not(.motion-set) .bring-rows li, body:not(.motion-set) .bring-veil { animation: none; } }
+body.motion-reduced .bring-rows li, body.motion-reduced .bring-veil { animation: none; }
+/* "New in version 2" (ui/v2-news.js): four pictures, two by two on a phone; each one card with its way there */
+.v2n-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.v2n-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 10px 10px; border-radius: var(--v2-r-card, 16px);
+  background: var(--v2-card, #fff); box-shadow: var(--v2-edge), var(--v2-shadow-card); }
+.v2n-pic { display: flex; align-items: center; justify-content: center; align-self: stretch; height: 84px; margin-bottom: 4px;
+  border-radius: 12px; background: linear-gradient(#DDF0FA, #F6FBEF); }
+.v2n-pic .ic { width: 72px; height: 72px; }
+.v2n-tile[data-v2="swipe"] .v2n-pic { background: linear-gradient(#FFF2C9, #FBE3A2); }
+.v2n-tile[data-v2="swipe"] .v2n-pic .ic + .ic { width: 54px; height: 54px; margin: 22px 0 0 -26px; }
+.v2n-tile[data-v2="shed"] .v2n-pic { background: linear-gradient(#FBE7DA, #F6D3BE); }
+.v2n-tile[data-v2="soil"] .v2n-pic { background: linear-gradient(#EFE6D2, #E2D0AC); }
+.v2n-tile h3 { margin: 0; font: 800 1rem/1.15 var(--font-display); color: var(--v2-ink, #3B2A1C); }
+.v2n-tile p { flex: 1; margin: 0 0 6px; font: 500 .875rem/1.25 var(--font-ui); color: var(--v2-ink-2, #6A5138); }
+.v2n-tile .btn { align-self: stretch; min-height: 44px; }
+/* (all four buttons in one view at 360 x 640, in Bulgarian too: QA r2 S-14) */
+@media (max-width: 600px) and (max-height: 760px) { .v2n-pic { height: 44px; margin-bottom: 0; } .v2n-pic .ic { width: 42px; height: 42px; } .v2n-tile[data-v2="swipe"] .v2n-pic .ic + .ic { width: 34px; height: 34px; margin: 12px 0 0 -16px; } }
+
+/* the calm "Plant all 14" on a field left bare (ui/bare-field.js): a paper tag that points at the soil under it */
+.field-hint { position: absolute; left: 0; top: 0; z-index: 2; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 16px 4px 10px;
+  border: 0; border-radius: var(--r-pill); background: var(--v2-card, #fff); color: var(--v2-ink, #3B2A1C); font: 700 1rem/1.1 var(--font-ui); white-space: nowrap;
+  box-shadow: var(--v2-edge), var(--v2-shadow); pointer-events: auto; cursor: pointer; }
+.field-hint[hidden] { display: none; }
+.field-hint::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 14px; height: 14px; margin-left: -7px; background: inherit; transform: rotate(45deg); border-radius: 0 0 4px 0; }
+.field-hint > * { position: relative; z-index: 1; }
+body.motion-set:not(.motion-reduced) .field-hint { animation: field-hint-in 360ms var(--ease-out) both; }
+@keyframes field-hint-in { from { opacity: 0; } }

@@ -9,7 +9,10 @@
 import { itemOf, classMembers, buildingOf, BOOSTS, COOP } from '../../../../shared/content/index.js';
 import { h, icon, svgIcon, fmt, fmtDuration, createKit, hintable, stars, ribbonTag, pill, empty, bar, fill, playerMark, placeTitle, listRole } from './kit.js';
 import { buildingView, hurryAcorns, hurryQuote, levelOf, durationText, skipText, quietText, noFeedText, unkeepText } from './model.js';
-import { has, probe } from './core.js';
+import { has, probe, viewCtx } from './core.js';
+import { refillView, machineView } from '../../../../shared/rules/actions/machines.js';
+import { spreadView } from '../../../../shared/rules/actions/farming.js';
+import { refillText } from '../machine-words.js';
 import { I, actUndoable } from './intents.js';
 import { waitingOf, keyed, moveKey, reorderIntent, finishIntent, finishQuote, finishRule, useIntent, usedToday } from './w4b-rules.js';
 import { touchPlayer } from '../dom.js';
@@ -83,10 +86,11 @@ export const buildingPanel = {
     const toast = (text, o) => ctx.ui?.toast?.(text, o);     // the Undo line of a feed / keep change
     const head = h('div.pn-bhead');
     const slots = h('div.pn-slots', { role: 'list', 'aria-label': t('farm.bld.queue') });
+    const again = h('div.pn-again');
     const duet = h('div.pn-duetbox', { 'aria-live': 'polite' });
     const recipes = h('div.pn-recipes', { role: 'list' });
     const later = h('div.pn-later-row');
-    body.append(head, slots, duet, recipes, later);
+    body.append(head, slots, again, duet, recipes, later);
     const view = () => buildingView(ctx.store.state, id, ctx.now());
     const hurryLabels = [];
     let duetT = 0;
@@ -95,12 +99,15 @@ export const buildingPanel = {
     let picked = null;           // the waiting item's key whose ◀ ▶ show on a touch screen (tap to pick)
     let held = false;
     let dragging = false;
+    // decided as the panel opens and kept: coming with the second waiting item it pushed the recipes from under the finger
+    // that was making more, 40 to 56 px (QA r2 R-7)
+    let tipOn = null;
     const qtip = h('p.pn-queue-tip', { hidden: true });
     slots.after(qtip);
     // the drag code loads with the first workshop panel (the boot never carries it)
     let qdrag = null;
     let gone = false;
-    lazyImport('queue-drag', () => import('./queue-drag.js')).then((m) => {
+    lazyImport('queue-drag', () => import('./queue-drag.js'), true).then((m) => {
       if (gone) return;
       qdrag = m.attachQueueDrag(slots, {
         selector: '.pn-slot.queued[data-k]',
@@ -115,8 +122,37 @@ export const buildingPanel = {
       if (!v) return null;
       return [v.queue.map((q) => [q.r, q.s, q.e, q.status, q.by, q.duet, q.slow]), v.slots, v.nextCost,
         v.recipes.map((r) => [r.id, r.locked, r.inputs.map((x) => [x.have, x.need, x.skipped]), r.stars, r.tryIt, r.ms, r.skips]),
-        v.collector, v.duet && [v.duet.by, v.duet.at, v.duet.recipe], levelOf(ctx.store.state)];
+        v.collector, v.duet && [v.duet.by, v.duet.at, v.duet.recipe], levelOf(ctx.store.state), againSig(v)];
     };
+
+    // ---- the Foreman's one tap (version 2, M4): "Same again" here and "All workshops"; the Compost Bin's Fertilizer on
+    // everything. The row is there whenever the farm has them, off or on: the first Make never moves under a second tap.
+    const againOf = () => {
+      const c = viewCtx(ctx.store);
+      const r = refillView(ctx.store.state, id, c);
+      return r && r.code !== 'LOCKED' && r.recipe ? r : null;
+    };
+    const againSig = (v) => {
+      const r = v.collector ? null : againOf();
+      const all = r && machineView(ctx.store.state, 'foreman', viewCtx(ctx.store)).run;
+      return [r && [r.recipe, r.queue, r.code], all && [all.n, all.code], v.collector && spreadView(ctx.store.state, viewCtx(ctx.store)).ids.length];
+    };
+    function renderAgain(v) {
+      if (v.collector) {
+        const s = () => spreadView(ctx.store.state, viewCtx(ctx.store));
+        const now = s();
+        fill(again, now.code === 'LOCKED' ? null : kit.button({ label: tParts('v2-playui.bld.spread', { n: now.ids.length }), icon: 'fertilizer', cls: 'pn-again-go', ...lazy(() => I.spreadFertilizer()), data: { spread: 'all' },
+          hint: { texts: { NOT_NEEDED: t('v2-playui.bld.spreadNone'), NO_ITEMS: t('v2-playui.bld.spreadEmpty') } } }));
+        return;
+      }
+      const r = againOf();
+      if (!r) { again.replaceChildren(); return; }
+      const run = machineView(ctx.store.state, 'foreman', viewCtx(ctx.store)).run;
+      fill(again,
+        kit.button({ label: r.queue > 0 ? t('v2-playui.bld.again', { n: r.queue }) : refillText(), icon: r.recipe, cls: 'pn-again-go', ...lazy(() => I.refill([id])), data: { refill: id },
+          title: t('v2-playui.bld.againTip', { what: cname(r.recipe) }), quiet: ['NO_ITEMS', 'QUEUE_FULL', 'EMPTY', 'STORAGE_FULL'] }),
+        run && run.n > 1 ? kit.button({ label: t('v2-playui.bld.all', { n: run.n }), cls: 'btn--paper pn-again-all', title: t('v2-playui.bld.allTip'), ...lazy(() => I.refill()), data: { refill: 'all' }, quiet: ['NO_ITEMS', 'QUEUE_FULL', 'EMPTY'] }) : null);
+    }
     const update = kit.memo(body, sig, render);
 
     function render() {
@@ -125,12 +161,13 @@ export const buildingPanel = {
       if (!v) {
         head.replaceChildren();
         slots.replaceChildren(empty(t('farm.bld.gone'), 'hammer'));
-        duet.replaceChildren(); recipes.replaceChildren(); later.replaceChildren();
+        again.replaceChildren(); duet.replaceChildren(); recipes.replaceChildren(); later.replaceChildren();
         return;
       }
       ctx.setTitle(placeTitle(v.def.id, v.name));
       renderHead(v);
       renderSlots(v);
+      renderAgain(v);
       renderDuet(v);
       renderRecipes(v);
       kit.refresh();
@@ -151,6 +188,8 @@ export const buildingPanel = {
       // a phone on its side with two kinds or more waiting: one line of icons and counts, each named for a screen reader
       // and in its tooltip (QA r2 P2-01: four "Тарт с круши · готови: 1" lines took 146 of a 390 px screen)
       const mini = h2.ready.length >= 2 && sideways();
+      // a sentence with a time in it goes on counting, as the slots under it do (QA r1 N-8)
+      const clock = (of) => (h2.end ? kit.timer(h('span'), { end: h2.end, say: () => of(headLines(v, ctx.now())) ?? '' }) : of(h2));
       fill(head, h('div.pn-bhead-art', icon(v.def.id, { size: 72 })),
         h('div.pn-bhead-text',
           h('p.pn-bhead-status', h2.ready.length
@@ -158,8 +197,8 @@ export const buildingPanel = {
               const say = t('farm.bld.ready', { name: r.name, n: r.n });
               return h('span.pn-ready.pn-ready-mini', { title: say, role: 'img', 'aria-label': say }, icon(r.item, { size: 28, alt: '' }), `×${fmt(r.n)}`);
             })] : h2.ready.map((r) => h('span.pn-ready', icon(r.item, { size: 28 }), t('farm.bld.ready', { name: r.name, n: r.n }))))
-            : h2.status, info),
-          h2.sub && (!rule || showRule) ? h('p.pn-bhead-sub', h2.sub) : null),
+            : clock((l) => l.status), info),
+          h2.sub && (!rule || showRule) ? h('p.pn-bhead-sub', clock((l) => l.sub)) : null),
         collect, turnerButton(v));
       lockHead();
     }
@@ -190,7 +229,7 @@ export const buildingPanel = {
       // an empty queue is one strip, "Queue 0/6", not six boxes that say "empty" (ux-phone#9, astra#6)
       if (!v.queue.length) {
         slots.classList.remove('pn-orderable');
-        qtip.hidden = true;
+        qtip.hidden = !(tipOn ??= false);
         // the strip is as wide as the slot cards it stands for (--n), so the buy card shares its row exactly when it will
         // share the busy row: the first Make stays put under the second press (QA r2 P2-C1, carried P-10: with fewer
         // than 6 slots the buy card wrapped under a full-width strip and the recipes rose a row after the first Make)
@@ -205,7 +244,7 @@ export const buildingPanel = {
       if (picked !== null && !(order && order.includes(picked))) picked = null;
       for (const q of v.queue) slots.append(slotCard(v, q, canOrder ? order : null));
       slots.classList.toggle('pn-orderable', canOrder);
-      qtip.hidden = !canOrder;
+      qtip.hidden = !(tipOn ??= canOrder);
       qtip.textContent = touchUi(ctx.controller) ? t('farm.bld.qtipTouch') : t('farm.bld.qtip');
       for (let i = v.queue.length; i < v.slots; i++) {
         slots.append(h('div.pn-slot.empty', { role: 'listitem' }, h('span.pn-slot-plus', '+'), h('small', t('farm.bld.emptySlot'))));
@@ -372,7 +411,8 @@ export const buildingPanel = {
       });
       // a feed's soft RESERVED is "worth too much", never Keep N: its own words on the button (dialogs.js feedAsk)
       const hint = () => ({ missing: view()?.recipes.find((y) => y.id === r.id)?.missing ?? r.missing, texts: r.isFeed ? FEED_ASKS : undefined });
-      const quiet = ['QUEUE_FULL'];
+      // the chip of what is short says it already ("1 Flour need 1 more"): once is enough
+      const quiet = r.isFeed ? ['QUEUE_FULL'] : ['QUEUE_FULL', 'NO_ITEMS'];
       const acts = h('div.pn-recipe-acts');
       const whyRow = h('div.pn-recipe-why');
       if (r.duet) {
@@ -396,11 +436,11 @@ export const buildingPanel = {
           h('h3.pn-recipe-name', r.name),
           // QA r3 P3-02: "New recipe" takes the place of a never-made recipe's empty stars; on the 64-72 px art it wrapped
           // to two lines over the recipe's icon (desktop too)
-          h('div.pn-recipe-top', r.tryIt ? ribbonTag(t('farm.bld.tryIt'), 'pn-try')
+          h('div.pn-recipe-top', r.tryIt ? [ribbonTag(t('farm.bld.tryIt'), 'pn-try'), h('span.pn-newtag', { 'aria-hidden': 'true' }, t('v2-playui.bld.new'))]
             : h('span.pn-recipe-stars', { title: masteryTitle }, stars(r.stars)), r.duet ? pill(t('farm.bld.duet'), 'pn-warn') : null),
           h('div.pn-recipe-facts',
-            h('span', { title: r.ms < r.baseMs ? t('farm.bld.base', { d: durationText(r.baseMs) }) : t('farm.bld.craftTime') }, svgIcon('sprout', 14), durationText(r.ms), r.ms < r.baseMs ? h('em', t('farm.bld.faster')) : null),
-            r.isFeed ? h('span', t('farm.bld.upkeep')) : h('span', svgIcon('coin', 14), fmt(r.sell)),
+            h('span', { title: r.ms < r.baseMs ? t('farm.bld.base', { d: durationText(r.baseMs) }) : t('farm.bld.craftTime') }, svgIcon('clock', 14), durationText(r.ms), r.ms < r.baseMs ? h('em', t('farm.bld.faster')) : null),
+            r.isFeed ? h('span.pn-upkeep', t('farm.bld.upkeep')) : h('span', svgIcon('coin', 14), fmt(r.sell)),
             h('span.pn-xp', t('common.xp', { n: r.duet && r.duetXp ? r.duetXp : r.xp }))),
           ins),
         acts, whyRow, skipRow);
@@ -591,15 +631,16 @@ export function headLines(v, now) {
   const busy = v.queue.length;
   const working = v.queue.filter((q) => q.status !== 'done');
   if (ready.length) {
-    return { ready, status: null,
+    const last = Math.max(0, ...working.map((q) => q.e));
+    return { ready, status: null, end: v.free <= 0 ? 0 : last,
       sub: v.free <= 0 ? t('farm.bld.readyFree')
-        : working.length ? t('farm.bld.readyMore', { n: working.length, d: fmtDuration(Math.max(...working.map((q) => q.e)) - now) })
+        : working.length ? t('farm.bld.readyMore', { n: working.length, d: fmtDuration(last - now) })
           : t('farm.bld.readyAny') };
   }
   if (busy === 0) return { ready, status: t('farm.bld.idle'), sub: t('farm.bld.idleSub'), rule: true };
-  if (v.free > 0) return { ready, status: t('farm.bld.busySome', { busy, slots: v.slots, d: fmtDuration(v.endsAt - now) }), sub: t('farm.bld.waitTray') };
+  if (v.free > 0) return { ready, end: v.endsAt, status: t('farm.bld.busySome', { busy, slots: v.slots, d: fmtDuration(v.endsAt - now) }), sub: t('farm.bld.waitTray') };
   const next = working[0] || v.queue[0];
-  return { ready, status: t('farm.bld.busyAll', { d: fmtDuration(next.e - now) }),
+  return { ready, end: next.e, status: t('farm.bld.busyAll', { d: fmtDuration(next.e - now) }),
     sub: v.nextCost !== null ? t('farm.bld.anotherSlot', { n: v.nextCost }) : t('farm.bld.waitTray') };
 }
 

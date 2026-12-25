@@ -565,13 +565,14 @@ test('P7 / M12b: a phone on its side reads the short panel title too (640x360: t
   } finally { globalThis.matchMedia = saved; }
 });
 
-test('P9 / M16: a Ribbon Track milestone number is dark ink on its amber tab (cream on sun-700 is 2.2:1)', async () => {
+test('P9 / M16: a Ribbon Track milestone number is dark ink on its honey tab (cream on sun-700 is 2.2:1)', async () => {
   const fs = await import('node:fs');
+  const { contrast } = await import('./helpers/v2-skin.js');
   const css = fs.readFileSync(new URL('../public/css/panels-league.css', import.meta.url), 'utf8');
   const rule = /\.lg-tier\.ms \.lg-tier-n \{([^}]*)\}/.exec(css);
   assert.ok(rule, 'the milestone tab rule');
-  assert.match(rule[1], /background: var\(--sun-700\)/);
-  assert.match(rule[1], /color: var\(--ink-900\)/);
+  const of = (prop) => new RegExp(`(?:^|[ ;])${prop}: ([^;]+);`).exec(rule[1])?.[1];
+  assert.ok(contrast(of('color'), of('background')) >= 4.5, `${of('color')} on ${of('background')}`);
 });
 
 void HOUR; void ruleAct;

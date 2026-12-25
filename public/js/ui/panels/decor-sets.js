@@ -246,7 +246,7 @@ function mwCopy(ctx, kit, r, k, focus, single = false) {
       ? h('button.pn-chipbtn.pc-mw-where',
         { type: 'button', title: t('collect.sets.showOnFarm'),
           on: { click: () => { ctx.ui.panels.closeAll(); view.focus(r.x + 0.5, r.z + 0.5); } } }, t('collect.sets.where')) : null,
-    r.next ? kit.button({ label: t('market.barn.upgradeBtn'), glyph: 'hammer', cls: 'pn-xs btn--sun', type: 'masterwork',
+    r.next ? kit.button({ label: t('market.barn.upgradeBtn'), glyph: 'hammer', cls: 'pn-xs', type: 'masterwork',
       args: { id: r.id, max: r.next.coins }, data: { masterwork: r.id },
       hint: () => ({ coins: Math.max(0, r.next.coins - ctx.store.state.farm.wallet.coins),
         unlock: MASTERWORK.unlock }) }) : null);

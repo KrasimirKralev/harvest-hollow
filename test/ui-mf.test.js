@@ -329,7 +329,7 @@ test('Settings > Farm: invite, the personal link (hidden until Show), the 7-day 
   assert.ok(box.querySelectorAll('a').some((a) => a.getAttribute('href') === '/?home=1'));
 });
 
-test('the nudge: once per farm, after my first finished guide step, never for the partner\'s step or on a full farm', async () => {
+test('the nudge: once per farm, after my first sale (never over the first harvest), never for the partner\'s or on a full farm', async () => {
   localStorage.clear();
   const { S, fx, banners, store } = shell();
   I.createInviteUi(S);
@@ -337,12 +337,13 @@ test('the nudge: once per farm, after my first finished guide step, never for th
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
   try {
-    emit({ e: 'tutorialStep', done: true, pid: 'p2' });
-    emit({ e: 'tutorialStep', done: false, pid: 'p1' });
+    emit({ e: 'sold', by: 'p2', item: 'wheat', qty: 1, coins: 2 });
+    emit({ e: 'tutorialStep', done: true, pid: 'p1', step: 'plant_wheat' });
+    emit({ e: 'sold', by: 'p1', auto: true, item: 'wheat', qty: 1, coins: 2 });
     await tick();
     assert.equal(banners.length, 0);
-    emit({ e: 'tutorialStep', done: true, pid: 'p1' });
-    emit({ e: 'tutorialStep', done: true, pid: 'p1' });
+    emit({ e: 'sold', by: 'p1', item: 'wheat', qty: 1, coins: 2 });
+    emit({ e: 'orderFilled', by: 'p1', slot: 0 });
     await tick(); await tick();
     assert.equal(banners.length, 1);
     assert.equal(banners[0].ribbon, 'Invite a friend');
@@ -352,7 +353,7 @@ test('the nudge: once per farm, after my first finished guide step, never for th
     localStorage.clear();
     const two = shell({ p1: {}, p2: {} });
     I.createInviteUi(two.S);
-    two.fx.forEach((fn) => fn({ ev: { e: 'tutorialStep', done: true, pid: 'p1' } }));
+    two.fx.forEach((fn) => fn({ ev: { e: 'sold', by: 'p1', item: 'wheat', qty: 1, coins: 2 } }));
     await tick();
     assert.equal(two.banners.length, 0);
   } finally {

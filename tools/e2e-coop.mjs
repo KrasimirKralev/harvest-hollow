@@ -53,6 +53,8 @@ import { createFarm, validateState } from '../shared/rules/state.js';
 import { runAction, makeCtx, ACTIONS } from '../shared/rules/index.js';
 import { cropOf, defOf, xpForLevel, SAFETY, COOP, CONTENT, MILESTONE, isLive, itemOf, COLLECTION_RULES, DUEL, BREEDING, INTERIOR,
   FISHING, FAIR, featureOf, furnitureOf } from '../shared/content/index.js';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -64,7 +66,7 @@ const ONLY_M2 = args.only === 'm2';       // --only m2: step 1 (the claims), the
 if (port === 3000 || port === 3300) throw new Error('ports 3000 and 3300 are reserved for the real services');
 const screens = path.resolve(args.screens || path.join(ROOT, 'docs', 'screens'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-e2e-'));
+const dataDir = scratchDir('hh-e2e-');
 const lanIp = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address;
 const TZ = 'Europe/Sofia';
 const WHEAT = cropOf('wheat');
@@ -92,7 +94,7 @@ const dropRestartWarnings = (from) => { const w = warnings.splice(from); warning
 // Chrome's "<a Latin font> was preloaded ... but not used within a few seconds" on a starved CPU (life-feel's QA r3
 // Cross-lane 4; the rule e2e-multi.mjs already has): tolerated only when the page did draw with that face in the end;
 // a page that never uses the font it preloads still fails the run
-const FONT_LATE = /The resource \S+\/assets\/fonts\/(fredoka|baloo2)-latin\.woff2 was preloaded using link preload but not used/;
+const FONT_LATE = /The resource \S+\/assets\/fonts\/(fredoka|baloo2)-latin\.woff2(\?v=\w+)? was preloaded using link preload but not used/;
 const fontChecks = [];
 const lateFonts = [];
 function fontUsed(page, tag, text) {
@@ -153,6 +155,7 @@ function startServer() {
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: TZ }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(server);
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
   return (async () => {
@@ -212,7 +215,8 @@ async function syncClock(page, target) {
 }
 /** Warp the server by `ms` (from A) and let both clocks catch up. */
 async function warp(A, B, ms) {
-  const target = await A.evaluate((x) => window.__hh.dev.warp(x), ms);
+  // the first wheat takes ten seconds (v2): on a slow machine it is ripe before the jump, and the server takes no jump <= 0
+  const target = await A.evaluate((x) => window.__hh.dev.warp(x), Math.max(1, Math.ceil(ms)));
   await syncClock(B, target - 100);
   return target;
 }
@@ -301,6 +305,8 @@ const toasts = (page) => page.evaluate(() => window.__e2eToasts.slice());
 async function clickObject(page, id, y = 0.6) {
   await page.evaluate(() => { window.__hh.ui.panels?.closeAll?.(); }).catch(() => {});
   await sleep(150);
+  // a sheet that waited for a free hand (the Fair's results, ui/idle.js) may just have come up: until it has left it takes the click
+  await waitFor(page, () => ![...document.querySelectorAll('.hh-panel')].some((el) => el.getClientRects().length > 0), null, 1500).catch(() => {});
   // the pointer must really be over the object before the click: on a loaded machine the camera can still be easing
   // between finding the point and pressing (the click then landed on the land for sale next to the farm)
   for (let tries = 0; tries < 5; tries++) {
@@ -945,7 +951,7 @@ try {
   const { order } = await writeFixture(dataDir);
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,800', '--mute-audio',
       '--autoplay-policy=no-user-gesture-required'],
   });
@@ -1558,5 +1564,4 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   await stopServer();
-  fs.rmSync(dataDir, { recursive: true, force: true });
 }

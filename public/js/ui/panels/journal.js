@@ -15,7 +15,7 @@ import { iconUrl } from '../../render/icons.js';
 import { assetUrl } from '../../net/asset-base.js';
 import { I } from './intents.js';
 import { CHAIN_FOCUS, chainArt } from '../chains.js';
-import { m1bFeedText, thankable, farmLine } from '../feed.js';
+import { m1bFeedText, thankable, farmLine, feedText as feedRow } from '../feed.js';
 import { noteText } from '../goal-text.js';
 import { albumTab } from './collections.js';
 import { albumUnlocked, liveSets } from '../../../../shared/rules/actions/album.js';
@@ -96,8 +96,8 @@ export function journalTabLive(state, id) {
 }
 
 /** A feed row whose line is a whole sentence of its own (no actor chip before it): farm-level lines and the crate the
- *  balloon left unopened (feed.js gives these no actor on the HUD either). */
-const selfSpoken = (row) => Boolean(m1bFeedText(row)?.sys) || (row?.k === 'crate' && (row.auto || row.by === 'sys'))
+ *  balloon left unopened (feed.js gives these no actor on the HUD either); a festival's start and end, the merged land. */
+const selfSpoken = (row, st) => (['event', 'land'].includes(row?.k) && feedRow(row, st).actor === null) || Boolean(m1bFeedText(row)?.sys) || (row?.k === 'crate' && (row.auto || row.by === 'sys'))
   // a surprise that went to a shelf names giver and recipient itself ("Ana's surprise went to your shelf", QA r1 P-01)
   || (row?.k === 'surprise' && row.what === 'shelved');
 
@@ -536,7 +536,7 @@ function activityTab(body, ctx, kit) {
       return h('li.pn-feedrow', { style: { '--who': st.players[row.by]?.color ?? '#B9A27A' } },
         // a farm-level line ("Големият панаир: …", a balloon crate nobody opened) is its own subject: no "The farm" in
         // front of it (copy#5: "The farm A balloon crate…"; the HUD feed says these lines alone too)
-        h('span.pn-feed-bar'), h('div', h('span', ...(selfSpoken(row) ? [] : [who(st, row.by, { me: ctx.store.pid }), ' ']), feedText(row, st, ctx.store.pid)), h('small', ago(ctx.now() - row.at))),
+        h('span.pn-feed-bar'), h('div', h('span', ...(selfSpoken(row, st) ? [] : [who(st, row.by, { me: ctx.store.pid }), ' ']), feedText(row, st, ctx.store.pid)), h('small', ago(ctx.now() - row.at))),
         // a farm-level line names nobody: no thanks for it (the HUD feed agrees: feed.js thankable)
         mine || row.by === 'sys' || !st.players[row.by] || farmLine(row) ? null
           : h('button.pn-thanks', { type: 'button', disabled: thanked, 'aria-pressed': String(thanked),

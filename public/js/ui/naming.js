@@ -104,7 +104,7 @@ export function createNaming(S) {
         if (r && r.ok) { kv.set(laterKey(), false); ctx.close(); }
       };
       go.addEventListener('click', submit);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
       const partner = Object.keys(store.state?.players ?? {}).find((p) => p !== store.pid);
       body.append(h('div.dlg',
         h('div', { style: 'display:flex;gap:12px;align-items:center;text-align:left' }, grandmaPortrait(64),
@@ -124,9 +124,13 @@ export function createNaming(S) {
     if (!st || !st.farm.coop || !namingDue(st) || openedAuto || kv.get(laterKey(), false)) return;
     const cur = currentFarmStep(st);
     if (!cur || cur.step.id !== 'name_farm') return;
-    if (ui.panels.top()) return;                       // never on top of something the player opened
-    openedAuto = true;
-    ui.panels.open('naming');
+    // never on top of something the player opened, nor over what they hold: it comes when they are free (QA r3 D3-2)
+    (ui.whenIdle ?? ((k, fn) => { if (!ui.panels.top()) fn(); }))('naming', () => {
+      const now = store.state && currentFarmStep(store.state);
+      if (openedAuto || !now || now.step.id !== 'name_farm' || !namingDue(store.state)) return;
+      openedAuto = true;
+      ui.panels.open('naming');
+    });
   }
 
   /** F3: my own carve: the glide to the sign, the chips and the name in gold there, the plate's pop, the card. */

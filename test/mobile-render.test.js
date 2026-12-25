@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { ROOT } from './helpers.js';
 import { TILE_M } from '../shared/content/config.js';
 import { setManifest } from '../public/js/render/assets.js';
-import { QUALITY, PROFILES, qualityOf, deviceProfile, bootTier, startLoop, WANT } from '../public/js/render/renderer.js';
+import { QUALITY, PROFILES, PHONE_LOD_K, qualityOf, deviceProfile, bootTier, startLoop, WANT } from '../public/js/render/renderer.js';
 import { CAM, TOUCH, framingFor, pitchFor, clampTarget, centredInset, createCamera } from '../public/js/render/camera.js';
 import { pickNear, probeRing, TOUCH_PICK } from '../public/js/render/picking.js';
 import { lodDistance } from '../public/js/render/index.js';
@@ -53,7 +53,8 @@ test('quality knobs: a desktop keeps QUALITY exactly; phones cap the pixel ratio
     // release 1.0 (G4): phone High draws a 1024 map (refreshed only at rest); Medium and Low keep blob shadows
     assert.equal(p.shadowMap, t === 'high' ? 1024 : 0, `phone ${t}: ${t === 'high' ? 'a 1024 shadow map' : 'blob shadows'}`);
     assert.equal(p.panShadows, false, 'never a shadow refresh while panning');
-    assert.ok(p.lodK < 1, 'zoom bands pulled in');
+    // v2 (glitch 1): only Low pulls the bands in; High and Medium draw the real models at a phone's own default zoom
+    if (t === 'low') assert.ok(p.lodK < 1, 'zoom bands pulled in'); else assert.equal(p.lodK, PHONE_LOD_K[t]);
     assert.ok(p.skinned < 8);
     const tb = qualityOf(t, 'tablet');
     assert.ok(tb.pixelRatio <= 2);
@@ -73,14 +74,15 @@ test('boot tier: touch devices never boot above their GPU rank; an explicit tier
   assert.equal(bootTier('medium', { kind: 'desktop', gpu: 'high' }), 'medium');
 });
 
-test('touch framing: a finger-sized ground scale, a steeper portrait look, a desktop untouched', () => {
+test('touch framing: a finger-sized ground scale, the desktop\'s pitch curve (v2 R10), a desktop untouched', () => {
   const desk = framingFor({ w: 1366, h: 768, touch: false });
   assert.deepEqual(desk, { defDist: CAM.defDist, minDist: CAM.minDist, maxDist: CAM.maxDist, pitchAdd: 0, touch: false });
   const scale = (f, h) => (h / 2) / (f.defDist * Math.tan((CAM.fov / 2) * DEG));
   const portrait = framingFor({ w: 412, h: 915, touch: true, kind: 'phone' });
   assert.ok(Math.abs(scale(portrait, 915) - TOUCH.scale) < 0.01, 'TOUCH.scale CSS px per metre');
   assert.ok(TOUCH.scale * 2 * Math.SQRT2 >= 44, 'a plot (2 m) is a >= 44 px diamond: a finger target');
-  assert.equal(portrait.pitchAdd, TOUCH.portraitPitch, 'portrait looks down steeper');
+  assert.equal(portrait.pitchAdd, TOUCH.portraitPitch, 'portrait adds TOUCH.portraitPitch');
+  assert.ok(portrait.defDist > 55 && portrait.defDist < 70 && pitchFor(portrait.defDist, portrait.pitchAdd) < 49 * DEG, 'close and low enough to see faces (R10)');
   assert.ok(portrait.maxDist > CAM.maxDist && portrait.maxDist <= TOUCH.maxDist, 'and may zoom out further');
   const land = framingFor({ w: 915, h: 412, touch: true, kind: 'phone' });
   assert.equal(land.pitchAdd, 0, 'landscape keeps the desktop pitch curve');
@@ -181,6 +183,16 @@ test('zoom bands on a touch screen: the same ground scale as a desktop, pulled i
   assert.ok(Math.abs(portrait - 30 * (768 / 915) / 0.8) < 1e-9);
   assert.equal(bandFor(lodDistance(85, { kind: 'phone', lodK: 0.8, cssH: 915 })), 'far', 'the phone overview uses the light crops');
   assert.equal(bandFor(lodDistance(25, { kind: 'phone', lodK: 0.8, cssH: 915 })), 'near', 'a close look keeps every detail');
+});
+
+test('v2 glitch 1: phones draw the real crops and buildings at their default zoom, the light ones only far out', () => {
+  for (const t of ['high', 'medium']) for (const [w, h] of [[390, 844], [360, 640], [412, 915], [375, 667]]) {
+    const { defDist, maxDist } = framingFor({ w, h, touch: true, kind: 'phone' });
+    const band = (d, prev) => bandFor(lodDistance(d, { kind: 'phone', lodK: qualityOf(t, 'phone').lodK, cssH: h }), prev);
+    for (const prev of [null, 'far', 'mid', 'near']) assert.equal(band(defDist, prev), 'mid', `${t}, ${w}x${h}: the default view (${defDist.toFixed(1)} m) after ${prev}`);
+    assert.notEqual(band(defDist * 0.74), 'far', `${t}, ${w}x${h}: a pinch closer never brings the stand-ins back`);
+    assert.equal(band(maxDist, 'mid'), 'far', `${t}, ${w}x${h}: the overview keeps the light stand-ins`);
+  }
 });
 
 test('blob shadows: cast away from the sun, longer for taller things, none for flat objects or a sun below the horizon', () => {

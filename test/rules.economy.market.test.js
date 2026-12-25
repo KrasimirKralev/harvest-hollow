@@ -117,7 +117,7 @@ test('Barn: capacity, overflow up to 2 x; upgrades need level, coins, Planks and
   assert.deepEqual(validateState(s), []);
 });
 
-test('store: emergency feed at its store price; refused in overflow and when it would not fit (§9 #6)', () => {
+test('store: emergency feed at its store price; a full Barn never refuses it (version 2: feed is a supply)', () => {
   const s = makeFarm();
   const feed = itemOf('chicken_feed');
   const c = s.farm.wallet.coins;
@@ -125,11 +125,11 @@ test('store: emergency feed at its store price; refused in overflow and when it 
   assert.equal(s.farm.wallet.coins, c - 2 * feed.storePrice);
   assert.equal(run(s, 'storeBuy', { item: 'wheat', qty: 1 }).code, ERR.LOCKED, 'never sells what the Market buys (R5)');
   assert.equal(run(s, 'storeBuy', { item: 'livestock_feed', qty: 1 }).code, ERR.LOCKED, 'L7');
-  give(s, 'wheat', MARKET.barn.start - 2);
-  assert.equal(run(s, 'storeBuy', { item: 'chicken_feed', qty: 1 }).code, ERR.STORAGE_FULL);
-  s.farm.overflow.wheat = 1;
-  s.farm.inventory.wheat -= 1;
-  assert.equal(run(s, 'storeBuy', { item: 'chicken_feed', qty: 1 }).code, ERR.STORAGE_FULL);
+  give(s, 'wheat', MARKET.barn.start);
+  s.farm.overflow.wheat = MARKET.barn.start;
+  must(s, 'storeBuy', { item: 'chicken_feed', qty: 1 });
+  assert.equal(s.farm.inventory.chicken_feed, 3, 'on the shelf, not in the overflow');
+  assert.equal(s.farm.overflow.chicken_feed, undefined);
 });
 
 test('sell surplus: the 20 lowest-value stacks down to max(10, Keep N), at the plain price', () => {
@@ -140,10 +140,10 @@ test('sell surplus: the 20 lowest-value stacks down to max(10, Keep N), at the p
   must(s, 'keep', { item: 'egg', n: 12 });
   const rows = surplusOf(s, T0);
   assert.deepEqual(rows.map((r) => [r.item, r.qty]), [['wheat', 20], ['egg', 3]]);
-  const r = must(s, 'sellSurplus', {});
+  const r = must(s, 'sellSurplus', { goods: true });
   assert.deepEqual(evs(r, 'sold').map((e) => [e.item, e.qty, e.demand]), [['wheat', 20, 0], ['egg', 3, 0]]);
   assert.equal(available(s, 'wheat'), 10);
-  assert.equal(run(s, 'sellSurplus', {}).code, ERR.NO_ITEMS);
+  assert.equal(run(s, 'sellSurplus', { goods: true }).code, ERR.NO_ITEMS);
 });
 
 test('Wishlist: deposits leave the spendable treasury; funded wishes buy themselves into the tray', () => {
@@ -215,7 +215,7 @@ test('Sell surplus: remembered for 10 minutes; Undo buys it back exactly, and th
     const coins = s.farm.wallet.coins;
     const earned = s.farm.stats['coins.earned'] ?? 0;
     const preview = surplusOf(s, T0);
-    const r = must(s, 'sellSurplus', {}, { pid: 'p1', now: T0 });
+    const r = must(s, 'sellSurplus', { goods: true }, { pid: 'p1', now: T0 });
     const got = s.farm.wallet.coins - coins;
     assert.equal(got, preview.reduce((n, x) => n + x.coins, 0), 'the preview is what is paid');
     assert.deepEqual(s.farm.surplus.rows, preview);
@@ -234,6 +234,6 @@ test('a surplus sale is no "sell" deed: a sell-and-undo loop never finishes "Sel
   const s = farmAt(1, { coins: 1000 });
   s.farm.quests.active = { a2: { at: T0, n: {} } };
   give(s, 'wheat', 40);
-  must(s, 'sellSurplus', {}, { now: T0 });
+  must(s, 'sellSurplus', { goods: true }, { now: T0 });
   assert.equal(s.farm.quests.active.a2?.n?.['0'] ?? 0, 0);
 });

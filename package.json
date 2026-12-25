@@ -1,6 +1,6 @@
 {
   "name": "harvest-hollow",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Harvest Hollow: a cozy 3D co-op farming game for two, in the browser. Play free online or self-host (Node + Three.js). Phones too.",
   "license": "MIT",
@@ -11,7 +11,8 @@
   },
   "scripts": {
     "start": "node server/index.js",
-    "dev": "HH_DEV=1 HH_DATA_DIR=./data-dev node --watch server/index.js",
+    "build:client": "node tools/build-client.mjs",
+    "dev": "node tools/dev.mjs",
     "test": "node --test --test-concurrency=4 \"test/**/*.test.js\"",
     "test:e2e": "node tools/e2e-coop.mjs",
     "shot": "node tools/shot.mjs"
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "axe-core": "4.11.1",
+    "esbuild": "0.28.2",
     "puppeteer-core": "^25.12.0"
   }
 }

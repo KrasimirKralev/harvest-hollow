@@ -9,19 +9,22 @@
 //   node tools/make-icons.mjs --only <regex>       a subset of icon ids
 //   node tools/make-icons.mjs --sheet <out.png> [--keys <regex>] [--cols 8] [--cell 220] [--items]
 //                                                  contact sheet of model keys (or of icon ids with --items)
+//   (every icon run ends with tools/pack-icons.mjs: the WebP packs the page loads)
 //   node tools/make-icons.mjs --icon-sheet <out.png>   contact sheet of the finished icon PNGs
-// Chrome: /opt/google/chrome/chrome (or CHROME=...). The private static server listens on the render-life
+// Chrome: tools/chrome-path.mjs finds it (or CHROME=...). The private static server listens on the render-life
 // port 3507 (wave 3) (HH_ICON_PORT overrides) on loopback only and stops when the run ends.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { packIcons } from './pack-icons.mjs';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS = path.join(ROOT, 'public', 'assets', 'models');
 const ICONS = path.join(ROOT, 'public', 'assets', 'icons');
-const CACHE = path.join(ROOT, 'node_modules', '.cache', 'hh-assets');
+const CACHE = process.env.HH_ASSET_CACHE ? path.resolve(process.env.HH_ASSET_CACHE) : path.join(ROOT, 'node_modules', '.cache', 'hh-assets');
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : dflt; };
 const flag = (name) => argv.includes(`--${name}`);
@@ -79,7 +82,7 @@ async function objectFor(job) {
 window.renderJob = async (job) => {
   const obj = new THREE.Group();
   obj.add(await objectFor(job));
-  for (const w of job.with || []) obj.add(await objectFor(w));
+  for (const w of job.with || []) { const o = await objectFor(w); if (w.at) o.position.set(...w.at); obj.add(o); }
   scene.add(obj);
   obj.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(obj, true);
@@ -219,7 +222,7 @@ export async function withPage(fn) {
     let browser = null; let page = null; let errors = null;
     for (let attempt = 1; ; attempt++) {
       browser = await puppeteer.launch({
-        executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+        executablePath: chromePath(), headless: 'new',
         args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio'],
       });
       try {
@@ -275,12 +278,15 @@ async function sheet(page, jobs, out, { cols = 8, cell = 220 } = {}) {
   return out;
 }
 
+/** The moving parts of a model (wheels, cogs), each standing at its pivot. */
+const partJobs = (m, key) => (m.keys[key]?.parts || []).map((k) => ({ url: `/models/${m.keys[k].file}`, key: k, at: m.keys[k].pivot }));
+
 function modelJobs(re) {
   const m = JSON.parse(fs.readFileSync(path.join(MODELS, 'manifest.json'), 'utf8'));
   return Object.entries(m.keys).filter(([k]) => re.test(k)).map(([k, e]) => ({
     url: `/models/${e.file}`, key: e.kind === 'skinned' && !flag('skinned') && e.rigidNode ? `${k}#rigid` : k,
     label: k, note: `${e.tris}t ${e.size.map((v) => v.toFixed(1)).join('x')}m`,
-    with: k.startsWith('crop:') && m.keys.plot ? [{ url: `/models/${m.keys.plot.file}`, key: 'plot' }] : undefined,
+    with: k.startsWith('crop:') && m.keys.plot ? [{ url: `/models/${m.keys.plot.file}`, key: 'plot' }] : partJobs(m, k),
     yaw: opt('yaw') ? Number(opt('yaw')) : undefined, pitch: opt('pitch') ? Number(opt('pitch')) : undefined,
   }));
 }
@@ -295,13 +301,14 @@ function itemJobs(re) {
 // Icons: every entry of the icon list written by build-assets (items + defs + tools + currencies).
 async function icons(page, re) {
   const list = JSON.parse(fs.readFileSync(path.join(CACHE, 'items', 'icons.json'), 'utf8'));
+  const models = JSON.parse(fs.readFileSync(path.join(MODELS, 'manifest.json'), 'utf8'));
   fs.mkdirSync(path.join(ICONS, '64'), { recursive: true });
   const man = fs.existsSync(path.join(ICONS, 'manifest.json')) ? JSON.parse(fs.readFileSync(path.join(ICONS, 'manifest.json'), 'utf8')) : { ids: {} };
   const ids = { ...man.ids };
   let n = 0;
   for (const it of list) {
     if (!re.test(it.id)) continue;
-    const job = it.model ? { url: `/models/${it.model.file}`, key: it.model.key } : { url: `/cache/items/${it.file}`, key: it.key };
+    const job = it.model ? { url: `/models/${it.model.file}`, key: it.model.key, with: partJobs(models, it.model.key) } : { url: `/cache/items/${it.file}`, key: it.key };
     const r = await page.evaluate((j) => window.renderJob(j), { ...job, yaw: it.yaw, pitch: it.pitch, margin: it.margin, sizes: [128, 64] });
     fs.writeFileSync(path.join(ICONS, `${it.id}.png`), dataUrlToBuffer(r[128]));
     fs.writeFileSync(path.join(ICONS, '64', `${it.id}.png`), dataUrlToBuffer(r[64]));
@@ -315,6 +322,7 @@ async function icons(page, re) {
   }
   const sorted = Object.fromEntries(Object.keys(ids).sort().map((k) => [k, ids[k]]));
   fs.writeFileSync(path.join(ICONS, 'manifest.json'), `${JSON.stringify({ version: 1, hash: hash.digest('hex').slice(0, 10), size: [128, 64], ids: sorted }, null, 1)}\n`);
+  await packIcons();                    // the WebP packs are always made of the icons that ship
   return n;
 }
 

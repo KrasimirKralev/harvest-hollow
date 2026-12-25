@@ -100,15 +100,35 @@ uniform float uAutumnK;
 uniform float uWinterK;
 varying vec3 hhWorldN;
 varying vec3 hhRootW;
+varying vec3 hhPosW;
+float hhVn( vec2 p ) {
+  vec2 i = floor( p ); vec2 f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+  vec4 h = fract( sin( vec4( dot( i, vec2( 127.1, 311.7 ) ), dot( i + vec2( 1.0, 0.0 ), vec2( 127.1, 311.7 ) ), dot( i + vec2( 0.0, 1.0 ), vec2( 127.1, 311.7 ) ), dot( i + 1.0, vec2( 127.1, 311.7 ) ) ) ) * 43758.5453 );
+  return mix( mix( h.x, h.y, f.x ), mix( h.z, h.w, f.x ), f.y );
+}
 `;
+
+/** Version 2 (R1): the snow on things, the lawn's snow (ground.js SNOW.lit), in soft-edged pads instead of a white wash.
+ *  `at`: how steep a face may be and still carry snow (the normal's y where the cover begins), `rough`: how much the noise
+ *  moves that edge, `fruit`: 1 = red fruit and berries stay out of the snow. By the kind of material. */
+const SNOW_LIT = 'vec3( 0.93, 0.955, 1.0 )';
+const COVER = Object.freeze({
+  plant: { at: 0.4, rough: 0.85, fruit: 1 }, object: { at: 0.8, rough: 0.06, fruit: 0 },
+  grass: { at: 1.4, rough: 0, fruit: 0 },
+});
 
 /**
  * Season and rain on foliage-ish materials: autumn turns greens toward gold, orange and red (per plant, by
  * where it stands: a grove is never one flat colour), winter frosts up-facing surfaces, rain darkens and
  * deepens. `autumn` scales the autumn colouring (trees 1, tufts 0.5, crops 0: crops keep their own colours);
- * `winter` the frost (crops 0.25: a ripe winter cabbage must still read as ripe).
+ * `winter` the snow (crops 0.25: small caps, a ripe winter cabbage must still read as ripe). `kind` (version 2): 'plant'
+ * (crowns, bushes, crops), 'object' (buildings, fences, decor: level faces only; a pitched roof gets its real blanket from
+ * the buildings' own snow geometry, noise on a slope looked like a cow's hide) or 'grass' (tufts:
+ * dry straw poking out of the snow). `night`: how far moonlight greys its colours (crops little: ripe must read as ripe).
  */
-export function addFoliageTint(material, { autumn = 1, winter = 1 } = {}) {
+export function addFoliageTint(material, { autumn = 1, winter = 1, kind = 'plant', night = 0.55 } = {}) {
+  const cover = COVER[kind] || COVER.plant;
+  const grass = kind === 'grass';
   const uAutumnK = { value: autumn };
   const uWinterK = { value: winter };
   addShaderPatch(material, 'hh-tint', (shader) => {
@@ -119,7 +139,16 @@ export function addFoliageTint(material, { autumn = 1, winter = 1 } = {}) {
     shader.uniforms.uAutumnK = uAutumnK;
     shader.uniforms.uWinterK = uWinterK;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 hhWorldN;\nvarying vec3 hhRootW;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 hhWorldN;\nvarying vec3 hhRootW;\nvarying vec3 hhPosW;${grass ? '\nuniform float uSeason;' : ''}`)
+      // winter grass is shorter: the snow stands round it
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${grass ? '\n        if ( uSeason > 2.75 ) transformed *= vec3( 0.8, 0.62, 0.8 );' : ''}
+        #ifdef USE_BATCHING
+          hhPosW = ( modelMatrix * batchingMatrix * vec4( transformed, 1.0 ) ).xyz;
+        #elif defined( USE_INSTANCING )
+          hhPosW = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
+        #else
+          hhPosW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        #endif`)
       .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
         #ifdef USE_BATCHING
           hhWorldN = normalize( mat3( modelMatrix ) * mat3( batchingMatrix ) * objectNormal );
@@ -140,7 +169,7 @@ export function addFoliageTint(material, { autumn = 1, winter = 1 } = {}) {
           green *= smoothstep( 0.1, 0.19, dot( c, vec3( 0.3, 0.59, 0.11 ) ) );  // dark evergreens (pines) stay green
           // spring: new leaves, lighter and a touch yellow-green (visual-after: spring looked like summer)
           float spring = ( 1.0 - smoothstep( 0.4, 0.9, uSeason ) ) * step( 0.01, uAutumnK );
-          c = mix( c, c * vec3( 1.1, 1.14, 0.85 ), spring * green * 0.8 );
+          c = mix( c, c * vec3( 1.5, 1.24, 0.72 ), spring * green * 0.85 );             // (v2: once more; at the default zoom it still did)
           float autumn = smoothstep( 1.5, 2.0, uSeason ) * ( 1.0 - smoothstep( 2.6, 3.0, uSeason ) ) * uAutumnK;
           // the plant's root, interpolated, wobbles by float noise: objects stand on whole or half metres, so floor()
           // must never sit on those (it flipped per pixel: the orange "weave" on autumn crowns, visual-16)
@@ -158,8 +187,35 @@ export function addFoliageTint(material, { autumn = 1, winter = 1 } = {}) {
           float turned = pick < 0.7 ? 1.0 : 0.5;
           c = mix( c, pick < 0.7 ? fall : mix( c, ochre * lv, 0.6 ), autumn * green * turned );
           float winter = smoothstep( 2.5, 3.0, uSeason ) * ( 1.0 - smoothstep( 3.6, 4.0, uSeason ) );
-          float up = smoothstep( 0.55, 0.9, hhWorldN.y );
-          c = mix( c, vec3( 0.93, 0.96, 1.0 ), winter * up * 0.8 * uWinterK );
+          if ( winter > 0.0 ) {
+            // version 2 (R1): snow lies in pads with an edge (a slope test alone washed the upper half of every cone and
+            // left pines green on top, white below), more of it high up, none on ripe red fruit; plants at the water's
+            // edge (reeds) are winter straw${grass ? '; the tufts are dry straw' : ''}
+            float lvW = clamp( dot( c, vec3( 0.3, 0.59, 0.11 ) ) / 0.2, 0.5, 1.5 );
+            ${grass ? 'c = mix( c, vec3( 0.52, 0.375, 0.2 ) * lvW, winter * 0.9 );'
+    : 'if ( hhRootW.y < -0.08 && hhRootW.y > -0.8 ) c = mix( c, vec3( 0.5, 0.36, 0.19 ) * lvW, winter * clamp( ( c.g - max( c.r, c.b ) ) * 12.0, 0.0, 1.0 ) );'}
+            float hn = hhVn( hhPosW.xz * 1.9 + hhPosW.y * 0.9 ) * 0.62 + hhVn( hhPosW.xz * 5.3 - hhPosW.y * 1.7 ) * 0.38;
+            float red = ${cover.fruit ? 'clamp( ( c.r - 1.35 * c.g ) * 7.0, 0.0, 1.0 )' : '0.0'};
+            ${kind === 'object' ? `// a bush or a hedge that belongs to a building or a fence takes the plants' pads
+            float leaf = green * smoothstep( 2.2, 1.6, hhPosW.y );
+            float at = mix( ${cover.at.toFixed(2)}, ${(COVER.plant.at + 0.08).toFixed(2)}, leaf ) + ( 1.0 - uWinterK ) * 0.42;
+            float rough = mix( ${cover.rough.toFixed(2)}, ${COVER.plant.rough.toFixed(2)}, leaf );`
+    : `float at = ${cover.at.toFixed(2)} + ( 1.0 - uWinterK ) * 0.42;
+            float rough = ${cover.rough.toFixed(2)};`}
+            float cov = smoothstep( at, at + 0.13, hhWorldN.y * 0.86 + ( hn - 0.5 ) * rough + 0.06 ) * smoothstep( 0.0, 0.12, hhWorldN.y ) * ( 1.0 - red );
+            ${kind === 'object' ? `// the instance's alpha: 0 = no snow on it (a weed: a job to be seen, objects-view.js); 2 .. 1 = a roof whose
+            // blanket (snowcap.js) is still being made, white already
+            cov = max( cov * min( vColor.a, 1.0 ), clamp( vColor.a - 1.0, 0.0, 1.0 ) * smoothstep( 0.34, 0.46, hhWorldN.y ) * step( 0.75, hhPosW.y ) );` : ''}
+            ${kind === 'object' ? `// open water at ground level (a duck pond, a koi pond, a bowl) is no floor for snow: a little ice on it
+            float water = smoothstep( 1.6, 2.2, min( c.g, c.b ) / max( c.r, 0.03 ) ) * step( hhPosW.y, 0.3 ) * smoothstep( 0.6, 0.9, hhWorldN.y );
+            cov *= 1.0 - water;
+            c = mix( c, vec3( 0.55, 0.76, 0.9 ), winter * water * smoothstep( 0.42, 0.7, hn ) * 0.6 );` : ''}
+            // the pad's thin lower side falls in its own shade
+            vec3 snowW = ${SNOW_LIT} * mix( vec3( 0.72, 0.82, 0.97 ), vec3( 1.0 ), smoothstep( 0.25, 0.8, cov ) );
+            ${kind === 'object' ? `// the floor of a pen is a slab at ground level: trodden snow with the blue of the lawn in it, not a beige board
+            if ( hhPosW.y < 0.3 ) snowW = mix( vec3( 0.83, 0.905, 1.03 ), vec3( 0.66, 0.76, 0.97 ), smoothstep( 0.35, 0.75, hn ) * 0.7 );` : ''}
+            c = mix( c, snowW, winter * cov * 0.97 );
+          }
           c *= 1.0 - 0.1 * uWet;
           // moonlight grade: colours cool and quieten at night (the light alone keeps greens too green); release 1.0 (G3,
           // astra#2): red paint (a red roof, a brick wall) keeps its hue: it quietens far less and the tint is blue-grey,
@@ -167,11 +223,11 @@ export function addFoliageTint(material, { autumn = 1, winter = 1 } = {}) {
           float lum = dot( c, vec3( 0.3, 0.59, 0.11 ) );
           // red paint only (orange and brown wood quieten like the rest: Astra's night critique, verified)
           float hhWarm = clamp( ( c.r - 2.2 * c.g - c.b ) * 6.0, 0.0, 1.0 );
-          c = mix( c, vec3( lum ) * vec3( 0.93, 0.94, 1.08 ), uNight * mix( 0.55, 0.08, hhWarm ) );
+          c = mix( c, vec3( lum ) * vec3( 0.93, 0.94, 1.08 ), uNight * mix( ${night.toFixed(2)}, 0.08, hhWarm ) );
           // Golden Hour: greens stay green (RD-05: the warm key light does the work, no yellow paint)
           diffuseColor.rgb = c;
         }`);
-  }, 'v11');
+  }, `v24-${kind}-${night}`);
   material.userData.autumn = uAutumnK;
   return material;
 }

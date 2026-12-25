@@ -418,9 +418,9 @@ function startLeagueCard(ui, store) {
       if (shown.has(w)) return;
       shown.add(w);
       // after the ceremony's close animation, and before a second missed ceremony (the Fair opens it 400 ms later)
-      setTimeout(() => {
+      setTimeout(() => (ui.whenIdle ?? ((k, fn) => fn()))('league', () => {
         if (store.state && leagueOpen(store.state) && leagueResult(store.state, w)) ui.panels.open('leagueResult', { w, catchUp }, { stack: true });
-      }, 200);
+      }, { over: 'fair' }), 200);
     }),
   ].filter((f) => typeof f === 'function');
   return () => { for (const f of offs) f(); };

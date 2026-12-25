@@ -11,7 +11,7 @@ import { lookOf, accessoryGeometry, HAIR_STYLES, HATS } from '../public/js/rende
 
 const HEADS = JSON.parse(fs.readFileSync(new URL('./fixtures/farmer-heads.json', import.meta.url), 'utf8'));
 const HAIR = '#6A3FA0';
-const COVERING = ['straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat'];
+const COVERING = ['straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat', 'hat_knitted'];
 const BODIES = ['farmer_a', 'farmer_b'];
 
 const rigOf = (body) => {

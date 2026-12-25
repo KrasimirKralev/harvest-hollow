@@ -24,7 +24,7 @@
 //     unit?: ['сноп', 'снопа'] (a mass noun: the unit word after 1 and after any other number), desc?: '...' }
 import { lang, data, registerData, setRefRenderer, touchTwin } from './core.js';
 import { fmtNum } from './core.js';
-import { CONTENT, PLACEABLES, itemOf, pluralOf, lookup } from '../../../shared/content/index.js';
+import { CONTENT, PLACEABLES, itemOf, machineOf, pluralOf, lookup } from '../../../shared/content/index.js';
 
 registerData('names', () => import('./bg/names.js'));
 registerData('text', () => import('./bg/text.js'));
@@ -32,6 +32,7 @@ registerData('text', () => import('./bg/text.js'));
 /** The English def for an id: placeables first, then items, then any family that has it. */
 const enIndex = new Map();
 function enDef(id, family) {
+  if (family === 'machines') return machineOf(id) ?? null;           // a rule table, not a Map family (version 2)
   if (family) {
     try { const d = lookup(family, id); if (d) return d; } catch { /* not a family */ }
   }

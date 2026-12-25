@@ -1,20 +1,23 @@
 // The Market (GDD §7.3, §4.10): Mabel's stand to SELL, and the general store to BUY seeds, trees, animals,
 // buildings, decor, land, tools and Acorn goods. Opened by the coins pill and M (args { tab }).
 // Every price comes from content through model.js; every click goes through the rules (prediction).
-import { itemOf, defOf, pluralOf, MARKET, SAFETY, ORDERS } from '../../../../shared/content/index.js';
+import { itemOf, defOf, cropOf, pluralOf, live, isLive, MACHINES, MARKET, SAFETY, ORDERS } from '../../../../shared/content/index.js';
 import { h, icon, svgIcon, fmt, createKit, price, stars, empty, ribbonTag, pill, chip, hintable, tParts, listRole, scrollBehavior } from './kit.js';
+import { createShelf } from './shelf.js';
 import {
-  STORE_TABS, storeCards, sellList, demandOf, levelOf, keepOf, placedOf, capOf, priceOf, saleQuote,
+  STORE_TABS, storeCards, sellList, demandOf, levelOf, keepOf, plotsOwned, capOf, priceOf, saleQuote, unitPriceOf,
 } from './model.js';
 import { I } from './intents.js';
 import { probe, passes } from './core.js';
 import { startPlacement } from './placement.js';
 import { landMap } from './art.js';
 import { shopTags, shopSetsLink } from './decor-sets.js';
-import { touchPlayer, touchText } from '../dom.js';
+import { touchPlayer, touchText, fmtDuration } from '../dom.js';
+import { barePlots } from '../seed-picks.js';
 import { LAYOUT_Q } from '../layout.js';
 import { grandStrip } from './grand-decor.js';
 import { relicSig } from './w4b.js';
+import { iconUrl } from '../../render/icons.js';
 import { t, N, Q, lang, list, qty as qtyOf, name as cname, fmtDec, fmtPct } from '../../i18n/index.js';
 import { lazyImport, importFailed } from '../../net/lazy.js';
 
@@ -36,6 +39,19 @@ function cardsOf(ctx, tab) {
 }
 const nextGen = (ctx) => { if (ctx.cards) ctx.cards.gen++; };
 
+/** Which shelves the Market sorts: a species stands by its home, a seed by its level. */
+const SORTED = new Set(['trees', 'buildings', 'decor', 'tools', 'acorn']);
+/** Waiting to be placed, then what the wallet buys now, then what it will, then what the farm has enough of. */
+const shopClass = (c) => (c.owned && c.kind === 'tool' ? 3 : c.tray > 0 ? 0 : !c.code ? 1 : c.code === 'NO_COINS' || c.code === 'NO_ACORNS' ? 2 : 3);
+/**
+ * A shelf in the order it had when the Market opened (version 2): what can be bought first. `at` keeps that order
+ * { id: class } for the visit: a card bought never jumps away from under the finger. Pure but for `at`.
+ */
+export function shopOrder(cards, at) {
+  for (const c of cards) at[c.id] ??= shopClass(c);
+  return cards.map((c, i) => [c, i]).sort((a, b) => at[a[0].id] - at[b[0].id] || a[1] - b[1]).map(([c]) => c);
+}
+
 /** A card whose level is still ahead: it waits in the tab's "Next:" strip, not in the grid (ux-first#17). */
 export const levelLocked = (c, level) => Number.isFinite(c.unlock) && c.unlock > level && (c.code === 'LOCKED' || c.code === null || c.code === undefined);
 
@@ -47,9 +63,23 @@ export function tabLive(state, tab) {
   if (tab === 'sell' || tab === 'seeds') return true;
   try {
     const level = levelOf(state);
-    return storeCards(state, tab, {}).some((c) => !levelLocked(c, level));
+    // what a tab of placeable things shows follows the content and the level alone; its cards were priced twice on every
+    // open to learn that (v2, glitch 12). live() hands out a new list when a mod comes or goes
+    const list = TAB_FAMILY[tab] ? live(TAB_FAMILY[tab]) : null;
+    const m = list ? tabMemo.get(tab) : null;
+    if (m && m.list === list && m.level === level) return m.on;
+    // one thing of its shelf open at this level says yes without a price: pricing the trees and animals of a big farm took
+    // a third of the first open (QA round 0, 0-4)
+    const on = Boolean(list?.some((d) => d.unlock <= level && d.shop !== false && !d.retired && (tab !== 'decor' || d.tier === 'coin')))
+      || storeCards(state, tab, {}).some((c) => !levelLocked(c, level));
+    if (list) tabMemo.set(tab, { list, level, on });
+    return on;
   } catch { return true; }
 }
+/** The stacks a stand draws in its first frame; the shelf brings the others after it. */
+const FIRST = 24;
+const TAB_FAMILY = { trees: 'trees', animals: 'homes', buildings: 'buildings', decor: 'decor' };
+const tabMemo = new Map();
 
 export const marketPanel = {
   get title() { return t('market.title'); },
@@ -59,13 +89,19 @@ export const marketPanel = {
   dock: { get label() { return t('market.dock.label'); }, icon: 'market', order: 2, get hint() { return t('market.dock.hint'); } },
   tabs: (args, state) => [{ id: 'sell', label: t('market.tab.sell'), icon: 'coins' },
     ...STORE_TABS.filter((tb) => !state || tb.id === args?.tab || tabLive(state, tb.id))],
-  topics: ['wallet', 'relics', 'inventory', 'objects', 'xp', 'expansions', 'keep', 'demand', 'tools', 'storage', 'golden',
+  topics: ['wallet', 'machines', 'relics', 'inventory', 'objects', 'xp', 'expansions', 'keep', 'demand', 'tools', 'storage', 'golden',
     'proofs', 'barn', 'mastery', 'wishlist'],
+  /** What the first open would work out (ui/index.js runs one of these at a time while nothing happens). */
+  * warm(state, now) {
+    for (const tb of STORE_TABS) { yield () => tabLive(state, tb.id); yield () => iconUrl(tb.icon); }
+    for (const s of sellList(state, now).slice(0, FIRST)) yield () => iconUrl(s.id);
+  },
   mount(body, ctx) {
     const kit = createKit(ctx);
     let tab = ctx.tab || 'sell';
     let view = null;
     const render = () => {
+      view?.destroy?.();              // a shelf that still brings its cards stops
       body.replaceChildren();
       view = tab === 'sell' ? sellTab(body, ctx, kit) : tab === 'land' ? landTab(body, ctx, kit) : storeTab(body, ctx, kit, tab);
     };
@@ -75,6 +111,7 @@ export const marketPanel = {
     let live = liveSig();
     return {
       tab(id) { tab = id; nextGen(ctx); render(); },
+      destroy() { view?.destroy?.(); },
       update(ch) {
         nextGen(ctx);
         if (view && view.update) view.update(ch); else render();
@@ -94,16 +131,53 @@ const lazy = (f) => ({ type: () => f().type, args: () => f().args });
 
 // ---- Sell ------------------------------------------------------------------------------------------------------
 
+/** The Market's first tile: what stands in the shed, or what will. No view is worked out for it. */
+export function shedLine(state) {
+  const have = MACHINES.filter((d) => isLive(d) && state.farm.machines?.[d.id]);
+  if (have.length) return t('v2-playui.shed.tile.have', { n: have.length, of: MACHINES.filter(isLive).length });
+  const first = MACHINES.filter(isLive).sort((a, b) => a.tiers[0].lvl - b.tiers[0].lvl)[0];
+  return levelOf(state) < first.tiers[0].lvl ? t('v2-playui.shed.tile.later', { machine: N(first.id, 'machines'), n: first.tiers[0].lvl })
+    : t('v2-playui.shed.tile.buy', { machine: N(first.id, 'machines'), coins: first.tiers[0].coins });
+}
+
+/**
+ * The Machine Shed's tile, the first thing of the Market (version 2): the machines are bought and started there, and a new
+ * farm sees what coins are for before it has anything to sell.
+ */
+export function shedTile(ctx) {
+  if (!ctx.ui?.panels?.has?.('shed')) return null;
+  return h('button.pn-tile.pn-shedtile', { type: 'button', 'data-sfx': 'own', dataset: { open: 'shed', key: 'shed-tile' }, on: { click: () => ctx.open('shed') } },
+    icon('machine_tractor', { size: 52, alt: '' }),
+    h('span.pn-tile-t', h('b', t('v2-playui.shed.title')), h('span', shedLine(ctx.store.state))), h('span.pn-tile-go', { 'aria-hidden': 'true' }, '›'));
+}
+
+/** The crops in the ground, one row a kind: { crop, units, coins, readyAt } (the first of it), the soonest first. Pure. */
+export function growing(state, now) {
+  const by = new Map();
+  for (const o of Object.values(state.farm.objects)) {
+    if (o.def !== 'plot' || !o.crop || o.crop.giant !== undefined) continue;
+    const def = cropOf(o.crop.def);
+    if (!def) continue;
+    const r = by.get(def.id) ?? { crop: def.id, units: 0, coins: 0, readyAt: Infinity };
+    r.units += def.yield;
+    r.coins += def.yield * unitPriceOf(state, def.id, now);
+    r.readyAt = Math.min(r.readyAt, o.crop.readyAt);
+    by.set(def.id, r);
+  }
+  return [...by.values()].sort((a, b) => a.readyAt - b.readyAt || (a.crop < b.crop ? -1 : 1));
+}
+
 function sellTab(body, ctx, kit) {
   const store = ctx.store;
   let selected = ctx.args.item || null;
   let qty = 0;
+  const tile = h('div.pn-tile-wrap');
   const board = h('div.pn-chalk-wrap');
   const grid = h('div.pn-stacks', { role: 'listbox', 'aria-label': t('market.sell.goods') });
   const tip = h('p.pn-tip');
   // a section, not an <aside>: the slip is the Market's own content, not a side note (perf-a11y#13)
   const slip = h('section.pn-slip', { 'aria-label': t('market.sell.slip') });
-  body.append(h('div.pn-sell', h('div.pn-sell-main', board, grid, tip), slip));
+  body.append(h('div.pn-sell', h('div.pn-sell-main', tile, board, grid, tip), slip));
   // QA r4 L4-01 (life-feel's patch): upright on a phone the slip is the sheet's sticky foot, so a line raised over the
   // open Market (an Undo) is lifted above it, never laid on "Продай 10" (ui/toasts.js liftSnacks). On its side or on a
   // desktop the slip is a tall column, not a floor: counting it would lift the line to the top. Follows a rotation
@@ -111,6 +185,11 @@ function sellTab(body, ctx, kit) {
   const foot = () => { if (upright?.matches) slip.dataset.stickyFoot = '1'; else delete slip.dataset.stickyFoot; };
   foot();
   if (upright?.addEventListener) ctx.on(upright, 'change', foot);
+
+  // one draw reads the list four times: it is made once for all of them
+  let made = null;
+  const goods = () => made ?? sellList(store.state, ctx.now());
+  const draw = (...parts) => { made = sellList(store.state, ctx.now()); try { for (const part of parts) part(); } finally { made = null; } };
 
   const defaultQty = (s) => Math.max(1, s.free > 0 ? s.free : s.n);
   // a stack the Market picks by itself (none named, none tapped) offers at most 10: the sheet's first button is never a
@@ -135,33 +214,35 @@ function sellTab(body, ctx, kit) {
         : h('div.pn-chalk-body', t('market.chalk.none'))));
   }
 
+  const shelf = createShelf(grid);
+  function stack(s, on) {
+    // "37 more each than the base price" lives in the tile's tooltip, not on the slip (astra#4)
+    const tip = t('market.sell.stackTip', { item: s.name, n: s.n, unit: s.unit });
+    return h(`button.pn-stack${on ? '.on' : ''}`, {
+      type: 'button', role: 'option', 'aria-selected': String(on),
+      title: s.unit > s.sell ? `${tip}. ${t('market.sell.moreEach', { n: s.unit - s.sell })}` : tip,
+      dataset: { item: s.id, key: `stack-${s.id}` },
+      // a tap on the stack the Market picked by itself offers all of it (the slip redraws: its stack did not change)
+      on: { click: () => { selected = s.id; auto = false; qty = defaultQty(s); draw(gridM, () => slipM(true)); } },
+    }, icon(s.id, { size: 56, alt: '' }),
+    h('span.pn-stack-n', `×${fmt(s.n)}`),
+    // a long name takes its short form ("Смлян пипер"; the tooltip and the slip keep the whole one, QA r1 P-16)
+    h('span.pn-stack-name', s.name.length > 14 ? cname(s.id, { form: 'short' }) : s.name),
+    h('span.pn-stack-price', svgIcon('coin', 16), fmt(s.unit)),
+    s.demand ? ribbonTag(`+${fmtPct(MARKET.demand.bonusBp / 100)}`, 'pn-demand') : null,
+    s.keep > 0 ? h('span.pn-keep-tag', { title: t('market.sell.keeping', { n: s.keep }) }, svgIcon('lock', 14), fmt(s.keep)) : null);
+  }
+
   function renderGrid() {
-    const list = sellList(store.state, ctx.now());
-    grid.replaceChildren();
+    const list = goods();
     if (!list.length) {
-      grid.append(empty(t('market.sell.empty'), 'market'));
+      shelf.fill([{ key: 'empty', sig: '', make: () => empty(t('market.sell.empty'), 'market') }, ...coming()]);
       selected = null;
     } else {
       if (!selected || !list.some((s) => s.id === selected)) { selected = list[0].id; qty = 0; auto = true; }
       if (!qty) { const one = list.find((s) => s.id === selected); qty = auto ? Math.min(AUTO_MAX, defaultQty(one)) : defaultQty(one); }
-      for (const s of list) {
-        const on = s.id === selected;
-        // "37 more each than the base price" lives in the tile's tooltip, not on the slip (astra#4)
-        const tip = t('market.sell.stackTip', { item: s.name, n: s.n, unit: s.unit });
-        grid.append(h(`button.pn-stack${on ? '.on' : ''}`, {
-          type: 'button', role: 'option', 'aria-selected': String(on),
-          title: s.unit > s.sell ? `${tip}. ${t('market.sell.moreEach', { n: s.unit - s.sell })}` : tip,
-          dataset: { item: s.id, key: `stack-${s.id}` },
-          // a tap on the stack the Market picked by itself offers all of it (the slip redraws: its stack did not change)
-          on: { click: () => { selected = s.id; auto = false; qty = defaultQty(s); gridM(); slipM(true); } },
-        }, icon(s.id, { size: 56, alt: '' }),
-        h('span.pn-stack-n', `×${fmt(s.n)}`),
-        // a long name takes its short form ("Смлян пипер"; the tooltip and the slip keep the whole one, QA r1 P-16)
-        h('span.pn-stack-name', s.name.length > 14 ? cname(s.id, { form: 'short' }) : s.name),
-        h('span.pn-stack-price', svgIcon('coin', 16), fmt(s.unit)),
-        s.demand ? ribbonTag(`+${fmtPct(MARKET.demand.bonusBp / 100)}`, 'pn-demand') : null,
-        s.keep > 0 ? h('span.pn-keep-tag', { title: t('market.sell.keeping', { n: s.keep }) }, svgIcon('lock', 14), fmt(s.keep)) : null));
-      }
+      // a tap on a stack changes two of them: the rest keep their elements (v2, glitch 12)
+      shelf.fill(list.map((s) => ({ key: s.id, sig: JSON.stringify([s, s.id === selected]), make: () => stack(s, s.id === selected) })), { first: FIRST, whole: Boolean(ctx.args.item) });
     }
     // the orders tip only once the board has orders (QA r1 P-08: at level 1 "Press O" did nothing and the touch line
     // named a Menu 1.0 does not have); before that, when they come
@@ -172,9 +253,27 @@ function sellTab(body, ctx, kit) {
     listRole(grid, 'listbox');
   }
 
+  /**
+   * A stand with nothing to sell says what is on its way (version 2: a new farm's Market was an empty page): every crop
+   * that grows, when the first of it is ripe and what one brings, and the seeds for the plots that wait.
+   */
+  function coming() {
+    const state = store.state;
+    const rows = growing(state, ctx.now());
+    const bare = barePlots(state).length;
+    if (!rows.length && !bare) return [];
+    return [{ key: 'coming', sig: JSON.stringify([rows, bare]), make: () => h('section.pn-onway', { 'aria-label': t('v2-playui.coming.title') },
+      rows.length ? h('h3.pn-h', t('v2-playui.coming.title')) : null,
+      ...rows.slice(0, 4).map((r) => h('div.pn-onway-row', { dataset: { crop: r.crop } }, icon(r.crop, { size: 44, alt: '' }),
+        h('span.pn-onway-t', h('b', qtyOf(r.crop, r.units)), h('small', r.readyAt <= ctx.now() ? t('v2-playui.coming.ripe') : t('v2-playui.coming.in', { d: fmtDuration(r.readyAt - ctx.now(), { short: true }) }))),
+        h('span.pn-cost', svgIcon('coin', 18), fmt(r.coins)))),
+      bare ? h('button.btn.pn-onway-plant', { type: 'button', dataset: { plant: 'all', key: 'plant-all' }, on: { click: () => { ctx.close(); ctx.ui.openPlant?.({ all: true }); } } },
+        t('v2-playui.coming.plant', { n: bare })) : null) }];
+  }
+
   function renderSlip() {
     slip.replaceChildren();
-    const all = sellList(store.state, ctx.now());
+    const all = goods();
     const s = all.find((x) => x.id === selected);
     if (!s) {
       // nothing on the left to pick: say where goods come from, never "pick something on the left" (feel#15)
@@ -190,10 +289,12 @@ function sellTab(body, ctx, kit) {
     const wanted = h('p.pn-slip-wanted');
     const note = h('p.pn-slip-note');
     const range = h('input.pn-range', { type: 'range', min: '1', max: String(s.n), value: String(qty),
-      'aria-label': t('market.sell.howMany', { item: N(s.id) }), on: { input: (e) => { qty = Number(e.target.value); quote(); } } });
+      'aria-label': t('market.sell.howMany', { item: N(s.id) }), on: { input: (e) => { qty = Math.max(1, Math.min(Number(e.target.value), goods().find((x) => x.id === s.id)?.n ?? 1)); quote(); } } });   // never more than the partner left
     // QA r3 S3-16 (ui-shell's patch): the field names its button, so keepInView keeps "Sell 10" above a phone's keyboard
-    const num = h('input.pn-num', { type: 'number', min: '1', max: String(s.n), value: String(qty), inputmode: 'numeric', dataset: { keepInView: 'sell' },
-      'aria-label': t('market.sell.qty'), on: { change: (e) => { qty = Math.max(1, Math.min(s.n, Math.trunc(Number(e.target.value)) || 1)); quote(); } } });
+    const num = h('input.pn-num', { type: 'number', min: '1', max: String(s.n), value: String(qty), inputmode: 'numeric', dataset: { keepInView: 'sell', key: 'sell-qty' },
+      // what is typed counts at once: the partner's sale redraws the slip, and the number went back to the old one (QA r2 D-4)
+      'aria-label': t('market.sell.qty'), on: { input: (e) => { const n = Math.trunc(Number(e.target.value)); if (n >= 1) { qty = Math.min(s.n, n); quote(true); } },
+        change: (e) => { qty = Math.max(1, Math.min(s.n, Math.trunc(Number(e.target.value)) || 1)); quote(); } } });
     const quick = h('div.pn-quick');
     const q = (label, n, cls = null) => h('button.pn-chipbtn', { type: 'button', class: cls, on: { click: () => { qty = n; quote(); } } }, label);
     quick.append(q('1', 1));
@@ -211,9 +312,9 @@ function sellTab(body, ctx, kit) {
       h('div.pn-slip-qty', range, num), quick,
       h('div.pn-slip-sum', each, total), wanted, note, sellBtn);
 
-    function quote() {
+    function quote(typing = false) {
       range.value = String(qty);
-      num.value = String(qty);
+      if (!typing) num.value = String(qty);
       sellBtn.button.querySelector('.pn-btn-label').textContent = t('market.sell.btn', { n: qty });
       const r = saleQuote(store.state, s.id, qty, ctx.now(), store.pid);
       total.replaceChildren(svgIcon('coin', 26), fmt(r.coins));
@@ -229,14 +330,18 @@ function sellTab(body, ctx, kit) {
   }
 
   const st = () => ctx.store.state;
+  // the way to the first sale is redrawn as crops ripen, only while the stand is bare
+  const minute = () => (goods().length ? null : [Math.floor(ctx.now() / 30_000), growing(st(), ctx.now()), barePlots(st()).length]);
   const boardM = kit.memo(board, () => [levelOf(st()), demandOf(st(), ctx.now())], renderBoard);
-  const gridM = kit.memo(grid, () => [selected, sellList(st(), ctx.now()).map((x) => [x.id, x.n, x.unit, x.demand, x.keep])], renderGrid);
+  const tileM = kit.memo(tile, () => [levelOf(st()) >= 10, st().farm.machines ?? null], () => tile.replaceChildren(...[shedTile(ctx)].filter(Boolean)));
+  const gridM = kit.memo(grid, () => [selected, goods().map((x) => [x.id, x.n, x.unit, x.demand, x.keep]), minute()], renderGrid);
   const slipM = kit.memo(slip, () => {
-    const x = sellList(st(), ctx.now()).find((y) => y.id === selected);
+    const x = goods().find((y) => y.id === selected);
     return x ? [x.id, x.n, x.over, x.keep, x.keepBy, x.unit, x.demandLeft] : null;
   }, renderSlip);
-  boardM(); gridM(); slipM();
-  return { update() { boardM(); gridM(); slipM(); } };
+  draw(tileM, boardM, gridM, slipM);
+  ctx.every?.(30_000, () => { if (!goods().length) draw(gridM); });
+  return { update() { draw(tileM, boardM, gridM, slipM); }, destroy: shelf.stop };
 }
 
 /**
@@ -257,14 +362,19 @@ const TAB_INTRO = new Proxy({}, {
     ? t(`market.intro.${tab}`) : undefined),
 });
 
+/** From here on a phone leaves out a tab's one-line lesson (css): the farm knows what a workshop is. */
+const SEASONED = 10;
+
 function storeTab(body, ctx, kit, tab) {
-  const head = h('div.pn-store-head');
+  const head = h(`div.pn-store-head${levelOf(ctx.store.state) >= SEASONED ? '.seasoned' : ''}${tab === 'decor' || tab === 'acorn' ? '.wide' : ''}`);
   const grid = h(`div.pn-cards.pn-cards-${tab}`, { role: 'list' });
   body.append(head, grid);
+  const shelf = createShelf(grid);
   const sig = () => {
     const st = ctx.store.state;
     return [cardsOf(ctx, tab).map((c) => [c.id, c.adult, c.code, c.hint, c.owned, c.price, c.tray, c.big, c.room, c.inSeason, c.packets]),
-      tab === 'seeds' ? [placedOf(st, 'plot').length, capOf(st, 'plot'), priceOf(st, 'plot')] : null,
+      Object.values(st.farm.wishlist ?? {}).map((w) => w.def),       // a heart pressed turns at once
+      tab === 'seeds' ? [plotsOwned(st), capOf(st, 'plot'), priceOf(st, 'plot')] : null,
       tab === 'acorn' ? relicSig(st, ctx.store.pid, ctx.now()) : null];
   };
   const update = kit.memo(body, sig, render);
@@ -281,24 +391,32 @@ function storeTab(body, ctx, kit, tab) {
     if (tab === 'decor') { const g = grandStrip(ctx); if (g) head.append(g); }
     // the treasures (wave 4b, owner wish 2): unique, for good, worth weeks of Acorns
     if (tab === 'acorn') head.append(relicSlot(ctx, kit));
-    grid.replaceChildren();
     const all = cardsOf(ctx, tab);
     const level = levelOf(st);
     // what the level still holds back folds into one "Next: L4 Sunset Bench · L5 Hay Bale…" strip (ux-first#17)
     const later = tab === 'animals' ? lockedAnimals(all, level) : all.filter((c) => levelLocked(c, level));
     const hide = new Set(later.map((c) => c.id));
-    const cards = all.filter((c) => !hide.has(c.id));
-    if (!cards.length) grid.append(empty(t('market.store.empty')));
-    if (tab === 'animals') renderAnimals(grid, cards, ctx, kit);
-    else for (const c of cards) grid.append(storeCard(c, ctx, kit, tab));
+    const open = all.filter((c) => !hide.has(c.id));
+    const cards = SORTED.has(tab) ? shopOrder(open, (ctx.shopAt ??= {})[tab] ??= {}) : open;
+    const list = !cards.length ? [{ key: 'empty', sig: '', make: () => empty(t('market.store.empty')) }]
+      : tab === 'animals' ? animalCards(cards, ctx, kit)
+        : cards.map((c) => ({ key: c.id, sig: cardSig(c, ctx, level), make: () => storeCard(c, ctx, kit, tab) }));
+    // a card someone asked for is found at once: then the whole shelf is
+    shelf.fill(list, { whole: Boolean(ctx.args?.focus && ctx.focusDone !== ctx.args.focus) });
+    nextStripOf(grid)?.remove();
     if (later.length) grid.after(nextStrip(later));
-    else nextStripOf(grid)?.remove();
     listRole(grid);
-    kit.refresh();
   }
   update();
   focusCard(body, ctx);              // the whole tab: a treasure card (wave 4b) sits in the head
-  return { update };
+  return { update, destroy: shelf.stop };
+}
+
+/** Everything a store card draws from. */
+function cardSig(c, ctx, level) {
+  const st = ctx.store.state;
+  const wished = Object.values(st.farm.wishlist ?? {});
+  return JSON.stringify([c, level, wished.some((w) => w.def === c.id), wished.length]);
 }
 
 /** The cards of the Animals tab still ahead by level: a locked home with its animals, and an animal past its home. */
@@ -329,7 +447,7 @@ function relicSlot(ctx, kit) {
   const fill = (m) => { slot.replaceChildren(m.relicSection(ctx, kit).el); kit.refresh(); };
   if (relicMod) fill(relicMod);
   else {
-    lazyImport('relic-shop', () => import('./relic-shop.js')).then((m) => {
+    lazyImport('relic-shop', () => import('./relic-shop.js'), true).then((m) => {
       relicMod = m;
       if (!slot.isConnected) return;
       fill(m);
@@ -366,20 +484,20 @@ function focusCard(grid, ctx) {
 function plotStrip(ctx, kit) {
   const st = ctx.store.state;
   const cap = capOf(st, 'plot');
-  const owned = placedOf(st, 'plot').length;
+  const owned = plotsOwned(st);
   const full = owned >= cap;
   return h('div.pn-plotstrip', icon('plot', { size: 56 }),
     h('div.pn-plotstrip-text', h('b', t('market.plots.of', { n: owned, cap })),
       h('span', full ? t('market.plots.full') : t('market.plots.more', { n: cap - owned }))),
-    price({ coins: priceOf(st, 'plot').coins }),
-    kit.button({ label: t('market.plots.place'), glyph: 'hammer', cls: 'btn--sky', data: { place: 'plot' },
+    // at the limit there is nothing to buy: the line says when there will be, no button that cannot be pressed
+    ...(full ? [] : [price({ coins: priceOf(st, 'plot').coins }), kit.button({ label: t('market.plots.place'), glyph: 'hammer', cls: 'btn--sky', data: { place: 'plot' },
       gate: () => {
         const s = ctx.store.state;
-        if (placedOf(s, 'plot').length >= capOf(s, 'plot')) return { code: 'CAP', hint: { cap: capOf(s, 'plot') } };
+        if (plotsOwned(s) >= capOf(s, 'plot')) return { code: 'CAP', hint: { cap: capOf(s, 'plot') } };
         const p = priceOf(s, 'plot').coins;
         return p > s.farm.wallet.coins ? { code: 'NO_COINS', hint: { coins: p - s.farm.wallet.coins } } : { code: null };
       },
-      onClick: () => startPlacement(ctx, 'plot') }));
+      onClick: () => startPlacement(ctx, 'plot') })]));
 }
 
 function facts(c, tab) {
@@ -507,35 +625,42 @@ function actionFor(c, ctx, kit, tab) {
   }
 }
 
-function renderAnimals(grid, cards, ctx, kit) {
+/** The Animals shelf: each home, then its animals (a baby and a grown one on one card). */
+function animalCards(cards, ctx, kit) {
+  const out = [];
   const level = levelOf(ctx.store.state);
   for (const home of cards.filter((c) => c.kind === 'home')) {
-    grid.append(storeCard(home, ctx, kit, 'animals'));
+    out.push({ key: home.id, sig: cardSig(home, ctx, level), make: () => storeCard(home, ctx, kit, 'animals') });
     for (const sp of home.species) {
       const baby = cards.find((c) => c.kind === 'animal' && c.id === sp && !c.adult);
       const adult = cards.find((c) => c.kind === 'animal' && c.id === sp && c.adult);
       if (!baby || !adult) continue;
-      const { art, locked } = cardArt(baby, ctx, level, sp);
-      // a full home that cannot grow: said once under both rows, with the way forward (its panel), not under each Buy
-      const stuck = baby.blocked || adult.blocked || null;
-      const row = (c, label, sub) => h('div.pn-buyrow',
-        h('div.pn-buyrow-text', h('b', label), h('small', c.grow ? t('market.animal.includes', { sub, n: c.grow.step }) : sub)),
-        price(c.price, { big: c.big && c.code === null }),
-        kit.button({ from: true, label: t('market.card.buy'), cls: 'pn-sm', ...lazy(() => I.buyAnimal(sp, c.adult, c.grow?.home ?? c.homes[0])), data: { buy: sp, adult: String(c.adult) },
-          quiet: stuck ? ['CAP'] : null,
-          gate: () => {
-            const f = cardsOf(ctx, 'animals').find((x) => x.id === sp && x.adult === c.adult && x.kind === 'animal');
-            return f && f.code ? { code: f.code, hint: f.hint } : null;
-          } }));
-      const facts = h('div.pn-card-facts', h('span', t('market.facts.every', { d: baby.cycle })), h('span', t('market.facts.gives'), icon(baby.product, { size: 20 })),
-        h('span', t('market.facts.eats'), icon(baby.feed, { size: 20 })),
-        baby.homes.length ? h('span', t('market.facts.room', { n: baby.room })) : null);
-      grid.append(h(`div.pn-card.pn-card-wide${locked ? '.locked' : ''}`, { role: 'listitem', dataset: { def: sp, kind: 'animal' } },
-        art, h('h3.pn-card-name', baby.name), baby.stars ? stars(baby.stars) : null, facts,
-        locked ? h('div.pn-card-foot', h('span.pn-later', t('market.why.unlockAt', { n: baby.unlock })))
-          : [row(baby, t('market.animal.baby'), t('market.animal.growsUp', { d: baby.babyGrow })), row(adult, t('market.animal.adult'), t('market.animal.atOnce')), stuck ? roomNote(stuck, ctx) : null]));
+      out.push({ key: `${home.id}:${sp}`, sig: JSON.stringify([baby, adult, level]), make: () => animalCard(sp, baby, adult, level, ctx, kit) });
     }
   }
+  return out;
+}
+
+function animalCard(sp, baby, adult, level, ctx, kit) {
+  const { art, locked } = cardArt(baby, ctx, level, sp);
+  // a full home that cannot grow: said once under both rows, with the way forward (its panel), not under each Buy
+  const stuck = baby.blocked || adult.blocked || null;
+  const row = (c, label, sub) => h('div.pn-buyrow',
+    h('div.pn-buyrow-text', h('b', label), h('small', c.grow ? t('market.animal.includes', { sub, n: c.grow.step }) : sub)),
+    price(c.price, { big: c.big && c.code === null }),
+    kit.button({ from: true, label: t('market.card.buy'), cls: 'pn-sm', ...lazy(() => I.buyAnimal(sp, c.adult, c.grow?.home ?? c.homes[0])), data: { buy: sp, adult: String(c.adult) },
+      quiet: stuck ? ['CAP'] : null,
+      gate: () => {
+        const f = cardsOf(ctx, 'animals').find((x) => x.id === sp && x.adult === c.adult && x.kind === 'animal');
+        return f && f.code ? { code: f.code, hint: f.hint } : null;
+      } }));
+  const facts = h('div.pn-card-facts', h('span', t('market.facts.every', { d: baby.cycle })), h('span', t('market.facts.gives'), icon(baby.product, { size: 20 })),
+    h('span', t('market.facts.eats'), icon(baby.feed, { size: 20 })),
+    baby.homes.length ? h('span', t('market.facts.room', { n: baby.room })) : null);
+  return h(`div.pn-card.pn-card-wide${locked ? '.locked' : ''}`, { role: 'listitem', dataset: { def: sp, kind: 'animal' } },
+    art, h('h3.pn-card-name', baby.name), baby.stars ? stars(baby.stars) : null, facts,
+    locked ? h('div.pn-card-foot', h('span.pn-later', t('market.why.unlockAt', { n: baby.unlock })))
+      : [row(baby, t('market.animal.baby'), t('market.animal.growsUp', { d: baby.babyGrow })), row(adult, t('market.animal.adult'), t('market.animal.atOnce')), stuck ? roomNote(stuck, ctx) : null]);
 }
 
 /** A full home that cannot grow (wave 4b): what is in the way, and a button to that home's panel, which shows it on the
@@ -556,7 +681,7 @@ function landTab(body, ctx, kit) {
   let oursOpen = false;                       // the parcels we own fold under "Ours (3)" (ux-first#17)
   const mapBox = h('div.pn-mapbox');
   const list = h('div.pn-landlist');
-  body.append(h('div.pn-store-intro', h('p.pn-intro', TAB_INTRO.land),
+  body.append(h(`div.pn-store-intro${levelOf(ctx.store.state) >= SEASONED ? '.seasoned' : ''}`, h('p.pn-intro', TAB_INTRO.land),
     ctx.ui?.panels?.has('landmap') ? h('button.pn-chipbtn', { type: 'button', 'data-sfx': 'own', dataset: { open: 'landmap' },
       on: { click: () => ctx.open('landmap') } }, t('market.land.bigMap')) : null), h('div.pn-land', mapBox, list));
   const update = kit.memo(body, () => [selected, cardsOf(ctx, 'land'), ctx.store.state.farm.wallet.coins], render);

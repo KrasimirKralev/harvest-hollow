@@ -307,7 +307,7 @@ test('fences join their neighbours; plot mounds are cheap and BatchedMesh-compat
   const g = plotGeometry();
   assert.ok(g.getIndex().count / 3 <= 80, `${g.getIndex().count / 3} triangles per plot`);
   for (const a of ['position', 'normal', 'color', 'sway']) assert.ok(g.getAttribute(a), a);
-  assert.ok(g.boundingBox.max.y < 0.2 && g.boundingBox.max.x <= 0.92 + 1e-6, 'a low mound inside its tile');
+  assert.ok(g.boundingBox.max.y < 0.2 && g.boundingBox.max.x <= 0.96, 'a low mound inside its tile (v2: 0.955 of the half tile)');
   assert.equal(hashId('plot.1'), hashId('plot.1'));
   assert.notEqual(hashId('plot.1'), hashId('plot.2'));
 });

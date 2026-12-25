@@ -108,10 +108,10 @@ test('the loot card: the power-up among the loot with its own picture; the messa
 test('the feed: the crate line names who found it and what; the order line says what the Golden Ticket paid', () => {
   const s = farmAt(14);
   s.players.p1.name = 'Rowan';
-  s.players.p2.name = 'Desi';
+  s.players.p2.name = 'Mia';
   const row = { k: 'crate', at: T0, by: 'p2', c: 3250, pu: 'rainbow' };
   const en = feedText(row, s, 'p1');
-  assert.equal(en.actor, 'Desi');
+  assert.equal(en.actor, 'Mia');
   assert.match(en.text, /opened a balloon crate: 3,250 coins and a Rainbow Watering Can$/);
   const bg = inBg(() => feedText(row, s, 'p1'));
   assert.match(bg.text, /отвори сандъче от балона: 3250 монети и дъгова лейка$/);
@@ -128,7 +128,7 @@ test('a power-up crate whose screen part does not load still gets the plain loot
   const { default: installW4b, LOOT_CARD_DELAY_MS } = await import('../public/js/ui/panels/w4b.js');
   const s = farmAt(14);
   s.players.p1.name = 'Rowan';
-  s.players.p2.name = 'Desi';
+  s.players.p2.name = 'Mia';
   const handlers = {};
   const store = { state: s, pid: 'p1', now: () => T0, on: (e, fn) => { handlers[e] = fn; return () => {}; }, subscribe: () => () => {} };
   const banners = [];
@@ -147,7 +147,7 @@ test('a power-up crate whose screen part does not load still gets the plain loot
     assert.equal(banners[0].id, 'loot-crate.x');
     assert.equal(banners[0].ribbon, I.t('farm.loot.ribbon'));
     assert.equal(toasts.length, 1, 'the partner still gets the line');
-    assert.match(toasts[0], /^Desi opened a balloon crate: 3,250 coins/);
+    assert.match(toasts[0], /^Mia opened a balloon crate: 3,250 coins/);
     assert.ok(failed.some((x) => /a game file did not load \(powerups\)/.test(x)), 'reported through the lazy door (the reload offer)');
   } finally {
     console.warn = warn;

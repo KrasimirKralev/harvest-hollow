@@ -15,6 +15,17 @@ export const GROWTH = {
   compost: { unlock: 8, bonusUnits: 1, ribbonBp: 1000, perStarBp: 200, goldBp: 500, perkBp: 300, maxBp: 2400,
     ribbonUnits: 1, treeBonusUnits: 1, treeRibbonBp: 1000 },
   /**
+   * Golden soil (version 2, M5): a plot's soil goes from 0 to 3, one tier at a time (`enrichSoil`, painted over the
+   * field), for good: it moves with the plot. Each tier adds `ribbonBp` to the blue-ribbon chance, also without
+   * Compost and on top of Compost's cap; a crop prized because of it gives its base yield `yieldMul` more times. A
+   * prestige sink: gold on one plot is 52,000 coins and pays for itself after 340 to 950 harvests.
+   */
+  soil: { yieldMul: 1, tiers: [
+    { unlock: 15, coins: 4000, ribbonBp: 400 },
+    { unlock: 20, coins: 12_000, ribbonBp: 800 },
+    { unlock: 25, coins: 36_000, ribbonBp: 1200 },
+  ] },
+  /**
    * Fertilizer (owner wish 2, 2026-10-04): the Compost Bin's richer product, 2 Compost + 1 Egg (the crushed shells)
    * in 30 minutes (recipe `fertilizer`, L10). Spread on a GROWING crop of 30 minutes or more (shared/rules
    * actions/farming.js fertilize), once a cycle: it ripens `timeBp` (25 %) of its base grow time sooner (inside

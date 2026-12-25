@@ -36,6 +36,7 @@
 //     spec.size?      'side' (default; 400 px column at the right, the farm stays playable) | 'wide' (centred
 //                     760 px) | 'full' (centred, up to 1120 x 86vh) | 'card' (centred 480 px: letters, confirms)
 //     spec.modal?     default: false for 'side', true otherwise. Modal = scrim behind it; a scrim click closes it
+//     spec.stay?()    true: a scrim click does not (the card holds an offer that is made once); its buttons do
 //     spec.tabs?      [{ id, label, icon?, badge?, disabled?, hint? }] | (args, state) => tabs
 //                     a tab strip under the title; ctx.tab is the selected id; args.tab picks one on open
 //     spec.topics?    store topics ('wallet', 'inventory', 'objects', 'xp', 'players', ...) that call
@@ -52,6 +53,9 @@
 //        inst.tab?(id)                        the tab changed (without it, the body is re-mounted)
 //        inst.destroy?()                      the panel closes or re-mounts (ctx.every/on/subscribe clean up alone)
 //     spec.onClose?()                         after the panel closed
+//     spec.lends?     true: the body borrows nodes of the HUD (the Farm book): they go home the moment it closes, a
+//                     picture of them leaves with the sheet
+//     The content is built right after the frame that shows the shell, and stays on it until it has left the screen.
 //     Legacy M0 form: { el, onOpen?, onClose? } shows/hides a pre-built element as-is.
 //   ctx = { name, args, tab, store, view, controller, ui, el (frame), body,
 //           now()                     estimated server time (for timers)
@@ -69,7 +73,8 @@
 //   ui.panels.badge(name, value | null, tone?)  a count / '!' / 'New' badge on the panel's dock button and HUD pill;
 //                                           tone 'calm' = something to do there, nothing urgent (cream, not red: QA2 UI-03)
 //   ui.panels.retitle(name)                 re-run spec.title for an open panel
-//   ui.panels.on('register' | 'open' | 'close' | 'badge' | 'tab', fn) -> unsubscribe   ('tab': (name, tabId))
+//   ui.panels.on('register' | 'open' | 'close' | 'badge' | 'tab' | 'gone', fn) -> unsubscribe   ('tab': (name, tabId);
+//                                     'close': the panel is shut, 'gone': its content has left the screen too)
 // Names the shell links when they are registered (ui-panels picks the rest): 'market' (coins pill, M key; args
 // { tab: 'sell' | 'seeds' | ... | 'acorn' }), 'barn' (barn pill, I key), 'orders' (O), 'journal' (J; args { tab }),
 // 'notes' (the notes button), 'wardrobe' (hearts pill), 'building' { id }, 'animals' { id }, 'tree' { id },
@@ -81,12 +86,18 @@
 //   errText(code) -> friendly sentence
 //
 // Store topics used: wallet, xp, inventory, players, objects, '*'.
-import { defOf } from '../../../shared/content/index.js';
+import { defOf, levelFromXp, COOP } from '../../../shared/content/index.js';
 import { SLOT_COLORS } from '../../../shared/content/config.js';
 import { ERR, SOFT, cleanName } from '../../../shared/net/protocol.js';
 import { h, icon, svgIcon, focusables, fmt as fmtNum, fmtDuration, playerVars, ensureStylesheet, touchText, touchPlayer, tabCue } from './dom.js';
+import { beat } from './beat.js';
+import { watchHud } from './hud-state.js';
+import { createSheet } from './sheet.js';
+import { createBack } from './back.js';
+import { attachPress } from './press.js';
 import { createHud, createTips, portraitFace, showPortrait, initialOf } from './hud.js';
 import { portraitSpec, lastPortrait } from '../render/portrait.js';
+import { iconUrl } from '../render/icons.js';
 import { createToolbar } from './toolbar.js';
 import { createToasts } from './toasts.js';
 import { createDialogs } from './dialogs.js';
@@ -94,6 +105,7 @@ import { createLevelup } from './levelup.js';
 import { createSettings } from './settings.js';
 import { createSocial } from './social.js';
 import { createFeed } from './feed.js';
+import { createIdle } from './idle.js';
 import { createRecap } from './recap.js';
 import { createNaming } from './naming.js';
 import { createTutorial } from './tutorial.js';
@@ -117,6 +129,8 @@ export { h, icon, svgIcon, focusables, fmt, fmtShort, fmtDuration, plural, kv, p
 export { langToggle } from './lang-toggle.js';
 
 const $ = (id) => document.getElementById(id);
+// from the first screen on (the farm gate, the farmer picker), before ui.init
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') attachPress();
 
 /** Friendly text per error code (never a red flash: GDD §7.2 "Invalid action"); the catalog keys are 'err.<CODE>'
  *  (i18n/en/core.js), so ERR_TEXT[code] reads the language in effect. QA2 UI-10 / RC-18: NOT_NEEDED (watering a crop
@@ -142,14 +156,31 @@ export function errText(code) {
 // ---- panel registry (ui-shell owns the frame; ui-panels registers the content) ------------------------------
 const panelEntries = new Map();      // name -> entry
 const openStack = [];                // open panel names, bottom .. top
-const panelEvents = { register: new Set(), open: new Set(), close: new Set(), badge: new Set(), tab: new Set() };
+const panelEvents = { register: new Set(), open: new Set(), close: new Set(), badge: new Set(), tab: new Set(), gone: new Set() };
 let S = null;                        // { store, view, controller } after ui.init
 /** The panel close button's hover title: its key for a mouse, the word alone for a finger. */
 const closeTitle = () => touchText(t('common.closeEsc'), touchPlayer(S?.controller));
 let scrimEl = null;
 let layerEl = null;
 
+/** The events held back while the content panels register (quietly()), or null. */
+let quietEvents = null;
+/**
+ * Run `fn` with the panels' 'register' and 'badge' events held back, then say each once. ~45 panels register and badge
+ * in one go at boot, and every one of them re-drew the dock and the farm book's badge (v2 S5: 110 ms on a slow phone).
+ */
+function quietly(fn) {
+  if (quietEvents) return fn();
+  quietEvents = new Map();
+  try { return fn(); } finally {
+    const last = quietEvents;
+    quietEvents = null;
+    for (const [ev, a] of last) emitPanel(ev, ...a);
+  }
+}
+
 function emitPanel(ev, ...a) {
+  if (quietEvents && (ev === 'register' || ev === 'badge')) { quietEvents.set(ev, a); return; }
   for (const fn of [...panelEvents[ev]]) {
     try { fn(...a); } catch (err) { console.error(`ui.panels '${ev}' listener failed`, err); }
   }
@@ -165,7 +196,7 @@ function panelLayer() {
     // the second click of a double click on a dock door lands here, on the scrim of the panel the first one opened:
     // it is not a "close" (QA r1 S-29: Market, Barn and the Farm book closed ~150 ms after opening)
     if (ev.detail >= 2 || (e && performance.now() - (e.openedAt ?? 0) < 400)) return;
-    if (e?.modal) registry.close(top);
+    if (e?.modal && !e.spec.stay?.()) registry.close(top);
   });
   return layerEl;
 }
@@ -194,9 +225,10 @@ function buildFrame(e) {
   // a strip that runs off the sheet shows a "‹" / "›" cue on that side; a tap on the cue scrolls (QA r4 S4-07)
   e.tabsEl = h('div.hh-tabs', { role: 'tablist', hidden: true, on: { scroll: () => tabCue(e.tabsEl), click: (ev) => {
     const s = e.tabsEl;
+    if (ev.target !== s) return;                    // a tab: its content has just come, measuring would lay it all out here
     const r = s.getBoundingClientRect();
     const dir = ev.clientX > r.right - 34 && s.classList.contains('more-r') ? 1 : ev.clientX < r.left + 34 && s.classList.contains('more-l') ? -1 : 0;
-    if (ev.target === s && dir) s.scrollBy({ left: dir * s.clientWidth * 0.7, behavior: 'smooth' });
+    if (dir) s.scrollBy({ left: dir * s.clientWidth * 0.7, behavior: 'smooth' });
   } } });
   e.body = h('div.hh-panel-body.paper');
   // the scroll box is a tab stop of its own (Chrome makes a scroll container focusable anyway): it is named, part of
@@ -212,7 +244,7 @@ function buildFrame(e) {
   // a div, not a <header>: every panel's header counted as a second banner landmark (release 1.0, perf-a11y#13); the
   // h2-style title keeps its id for aria-labelledby
   h('div.hh-panel-title.wood', e.titleIcon, e.titleText), e.closeBtn, e.tabsEl, e.scroll, e.fade);
-  sheetSwipe(e);
+  e.sheet = sheetOf(e);
   // "more below": a soft fade at the bottom edge while the body scrolls on (UI-17)
   const fade = () => {
     const sc = e.scroll;
@@ -223,8 +255,7 @@ function buildFrame(e) {
     const ro = new ResizeObserver(fade);
     ro.observe(e.scroll);
     ro.observe(e.body);
-  }
-  e.syncFade = fade;
+  } else e.syncFade = fade;           // the observer answers after the frame's own layout, not with one more
   // a text field that takes the focus stays above a phone's keyboard, with the button after it (release 1.0 M13a,
   // ux-phone#6: Harvey's wish and Ask sat under the keyboard); the farmer picker did this alone before
   e.frame.addEventListener('focusin', (ev) => {
@@ -289,19 +320,33 @@ export function tapThrough(click, since, first) {
 }
 /** Where and when (event time) the pointer last went down, when that is the press being handled (null otherwise). */
 const recentTap = () => (performance.now() - lastTap.at < 2000 && Number.isFinite(lastTap.x) ? { x: lastTap.x, y: lastTap.y, ts: lastTap.ts } : null);
+// a finger that came down before the panel's content was on the screen aimed at nothing in it (v2, two-step open: a busy
+// phone handled that tap after the list had come, on "Sell 10")
+const blind = (e, ev, ts) => Boolean(e && ev.detail >= 1 && ts < (e.shownTs ?? 0) && e.body?.contains(ev.target));
+// A panel on its way out takes no press: the button under it gets it (the bar, tapped again at once). `inert` or
+// `pointer-events: none` say the same, and each made the browser style the whole list anew in the frame the player waits
+// for: 31 ms for the Market and 98 ms for the Barn on a phone (v2)
+const goingOut = (el) => [...panelEntries.values()].find((x) => x.leaving && x.frame?.contains?.(el)) ?? null;
+function under(e, x, y) {
+  const el = (document.elementsFromPoint?.(x, y) ?? []).find((n) => !e.frame.contains(n));
+  return el?.closest?.('button, a[href], [role="button"]') ?? null;
+}
 let lastShift = { ts: -Infinity, tap: null };      // the last panel that opened or closed, and the tap that did it
 if (typeof document !== 'undefined') {
   document.addEventListener('click', (ev) => {
     const target = ev.target;
     const e = [...openStack].reverse().map((n) => panelEntries.get(n)).find((x) => x?.frame?.contains?.(target));
+    const out = e ? null : goingOut(target);
     const click = { x: ev.clientX, y: ev.clientY, detail: ev.detail };
     // this click's own tap: its pointerdown (event time), else the click's own time
     const ts = recentTap()?.ts ?? ev.timeStamp;
-    const drop = e ? tapThrough(click, ts - (e.openTs ?? -Infinity), e.openTap) : tapThrough(click, ts - lastShift.ts, lastShift.tap);
-    if (!drop) return;
+    const twin = e ? tapThrough(click, ts - (e.openTs ?? -Infinity), e.openTap) : tapThrough(click, ts - lastShift.ts, lastShift.tap);
+    if (!twin && !blind(e, ev, ts) && !out) return;
     ev.stopPropagation();
     ev.preventDefault();
+    if (out && !twin && ev.detail >= 1) under(out, ev.clientX, ev.clientY)?.click();
   }, true);
+  document.addEventListener('mousedown', (ev) => { if (goingOut(ev.target)) ev.preventDefault(); }, true);     // nor a focus
 }
 const recentlyTapped = (el) => performance.now() - lastTap.at < 1200 && Boolean(lastTap.el && (lastTap.el === el || el.contains?.(lastTap.el) || lastTap.el.contains?.(el)));
 /**
@@ -384,52 +429,47 @@ if (typeof globalThis.visualViewport?.addEventListener === 'function') {
   });
 }
 
-// ---- bottom sheets on phones: swipe the grip or the title down (sideways to the right in landscape) to close ----
-/**
- * Does a sheet drag of `d` px over `ms` close a sheet `size` px tall (wide in landscape)? A third of the way, or a
- * quick flick; a small wobble never closes it. Pure.
- */
-export function sheetDismiss(d, ms, size) {
-  if (!(d > 24)) return false;
-  return d > Math.min(160, size * 0.3) || d / Math.max(1, ms) > 0.6;
-}
+// ---- bottom sheets on phones (ui/sheet.js moves them; swiped down, or right in landscape, they close) ---------------
 const mqMatch = (q) => Boolean(globalThis.matchMedia?.(q).matches);
 /** Is this panel a sheet right now: every panel on a portrait phone, all but the small cards on a landscape one. */
 const isSheet = (e) => mqMatch(LAYOUT_Q.portrait) || (mqMatch(LAYOUT_Q.land) && e.size !== 'card');
+/** The player's motion choice once Settings applied it (body.motion-set), the device's before (css/style.css). */
+const stillNow = () => document.body.classList.contains('motion-reduced')
+  || (!document.body.classList.contains('motion-set') && mqMatch('(prefers-reduced-motion: reduce)'));
 
-function sheetSwipe(e) {
-  const f = e.frame;
-  let drag = null;
-  f.addEventListener('pointerdown', (ev) => {
-    if (ev.pointerType === 'mouse' || !e.open || !isSheet(e)) return;
-    if (ev.target !== f && !ev.target.closest?.('.hh-sheet-grip, .hh-panel-title')) return;
-    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: performance.now(), d: 0, land: mqMatch(LAYOUT_Q.land) };
-    try { f.setPointerCapture(ev.pointerId); } catch { /* the pointer is already gone */ }
+function sheetOf(e) {
+  return createSheet({
+    frame: e.frame,
+    // the backdrop clears with the sheet only when this sheet is all that dims the farm
+    scrim: () => (e.modal && openStack.filter((n) => panelEntries.get(n)?.modal).length === 1 && openStack.includes(e.name) ? scrimEl : null),
+    on: { sheet: () => isSheet(e), land: () => mqMatch(LAYOUT_Q.land), open: () => e.open, still: stillNow, landed: () => e.frame.classList.remove('is-opening') },
+    dismiss: () => { registry.close(e.name, { instant: true }); e.sheet.drop(); },
+    hold: (on) => beat.hold(on, 'sheet'),
   });
-  f.addEventListener('pointermove', (ev) => {
-    if (!drag || ev.pointerId !== drag.id) return;
-    drag.d = Math.max(0, drag.land ? ev.clientX - drag.x : ev.clientY - drag.y);
-    f.style.transition = 'none';
-    f.style.transform = drag.land ? `translateX(${drag.d}px)` : `translateY(${drag.d}px)`;
-  });
-  const end = (ev) => {
-    if (!drag || ev.pointerId !== drag.id) return;
-    const { d, t, land } = drag;
-    drag = null;
-    const size = land ? f.offsetWidth : f.offsetHeight;
-    const reset = () => { f.style.transition = ''; f.style.transform = ''; };
-    if (d === 0) { reset(); return; }
-    f.style.transition = 'transform 180ms var(--ease-out)';
-    if (sheetDismiss(d, performance.now() - t, size) && ev.type === 'pointerup') {
-      f.style.transform = land ? 'translateX(105%)' : 'translateY(105%)';
-      setTimeout(() => { registry.close(e.name, { instant: true }); reset(); }, 170);
-    } else {
-      f.style.transform = '';
-      setTimeout(reset, 200);
-    }
-  };
-  f.addEventListener('pointerup', end);
-  f.addEventListener('pointercancel', end);
+}
+
+// ---- a panel opens in two steps (v2, S3) ------------------------------------------------------------------------------
+// The tap's own frame shows the shell, already moving: its title, its tabs, six quiet cards. The content is built after
+// that frame is on the screen: a shop of 150 priced cards took 260 ms on a phone before anything answered the tap.
+/** Runs `fn` right after the next frame is painted; at once where nothing paints (node tests, a page in the background). */
+function afterPaint(fn) {
+  if (typeof requestAnimationFrame !== 'function' || document.hidden) { fn(); return; }
+  // a frame that does not come (a page behind another window, a graphics chip far behind) never leaves the panel empty
+  let t = 0;
+  const go = () => { if (t === null) return; clearTimeout(t); t = null; fn(); };
+  t = setTimeout(go, 250);
+  requestAnimationFrame(() => setTimeout(go, 0));
+}
+const ghost = (e) => h('div.sheet-ghost', { 'aria-hidden': 'true', style: e.lastH ? { minHeight: `${e.lastH}px` } : null }, ...Array.from({ length: 6 }, () => h('i')));
+
+/** Shut is shut at once; the content leaves the page when the sheet has left the screen. */
+function goneNow(e) {
+  clearTimeout(e.hideT);
+  e.leaving = false;
+  unmountPanel(e);
+  e.frame.hidden = true;
+  e.frame.classList.remove('is-closing');
+  emitPanel('gone', e.name);
 }
 
 function renderTabs(e) {
@@ -455,9 +495,9 @@ function renderTabs(e) {
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
     const s = e.tabsEl;
     const b = s.querySelector('[aria-selected="true"]');
-    // 34 px clear of the cue's edge
-    if (b && b.offsetLeft + b.offsetWidth > s.scrollLeft + s.clientWidth - 34) s.scrollLeft = b.offsetLeft + b.offsetWidth - s.clientWidth + 34;
-    else if (b && b.offsetLeft < s.scrollLeft + 34) s.scrollLeft = Math.max(0, b.offsetLeft - 34);
+    // clear of the cue and of its fade (34 + 12 px; the open tab's honey faded out under the arrow, QA v2 r1 L1-18)
+    if (b && b.offsetLeft + b.offsetWidth > s.scrollLeft + s.clientWidth - 48) s.scrollLeft = b.offsetLeft + b.offsetWidth - s.clientWidth + 48;
+    else if (b && b.offsetLeft < s.scrollLeft + 48) s.scrollLeft = Math.max(0, b.offsetLeft - 48);
     tabCue(s);
   });
 }
@@ -466,12 +506,13 @@ function setPanelTab(e, id) {
   if (!e.open || e.tab === id) return;
   e.tab = id;
   renderTabs(e);
+  // before the new content: a focus lays the page out, and with the content in it that was half of a tab's cost (v2)
+  e.tabsEl.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   if (e.inst && typeof e.inst.tab === 'function') {
     try { e.inst.tab(id); } catch (err) { console.error(`panel '${e.name}' tab() failed`, err); }
   } else {
     mountPanel(e);
   }
-  e.tabsEl.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   emitPanel('tab', e.name, id);
 }
 
@@ -511,6 +552,7 @@ function panelCtx(e) {
 }
 
 function mountPanel(e) {
+  e.fillGen = (e.fillGen ?? 0) + 1;            // a content on its way (open()) is this one
   unmountPanel(e);
   e.titleText.textContent = titleOf(e, e.args);
   const ctx = panelCtx(e);
@@ -521,28 +563,61 @@ function mountPanel(e) {
     e.body.replaceChildren(h('p.empty-note', t('shell.panel.broken')));
     e.inst = {};
   }
+  // whoever built it (a tab pressed on the bare shell too): from the frame that shows it on, taps count (`blind`)
+  if (e.shownTs === Infinity) afterPaint(() => { if (e.shownTs === Infinity) e.shownTs = performance.now(); });
   const topics = e.spec.topics || [];
   if (topics.length && typeof e.inst.update === 'function') {
     // One update per animation frame with the union of the changes: a drag-paint stroke fires dozens of
     // store changes per frame and a panel must not rebuild for each.
-    e.cleanups.push(S.store.on('change', (ch) => {
+    const run = () => {
+      e.raf = 0;
+      const c = e.pendingChange;
+      e.pendingChange = null;
+      if (!e.open || !c) return;
+      try { e.inst.update(c); } catch (err) { console.error(`panel '${e.name}' update() failed`, err); }
+    };
+    const late = beat.on({ draw: run, priority: 1 });
+    e.cleanups.push(late, S.store.on('change', (ch) => {
       if (!ch.topics.has('*') && !topics.some((t) => ch.topics.has(t))) return;
       const p = e.pendingChange || (e.pendingChange = { ids: new Set(), topics: new Set(), source: ch.source, pending: 0 });
       for (const id of ch.ids) p.ids.add(id);
       for (const t of ch.topics) p.topics.add(t);
       p.source = ch.source;
       p.pending = ch.pending;
-      if (!e.raf) {
-        e.raf = requestAnimationFrame(() => {
-          e.raf = 0;
-          const c = e.pendingChange;
-          e.pendingChange = null;
-          if (!e.open || !c) return;
-          try { e.inst.update(c); } catch (err) { console.error(`panel '${e.name}' update() failed`, err); }
-        });
-      }
+      // my own act answers in its frame; the server's echo, the partner and a farm under a finger wait for the beat
+      if (ch.source !== 'local' || beat.held) { late.soon(); return; }
+      if (!e.raf) e.raf = requestAnimationFrame(run);
     }));
   }
+}
+
+/** The backdrop comes with the first modal panel and fades after the last one; fading, it lets every tap through. */
+let undim = null;
+/**
+ * While a panel is open the page asks for its touch moves by a blocking listener of its own. In a Chrome with a phone's
+ * touches (seen headless; no real phone here) the sheet got moves it could not take (`cancelable: false`: the listener on
+ * the frame alone was not enough), the browser took the flick for its own fling and dropped the next tap: the dock's
+ * door touched right after a sheet was flicked away did nothing.
+ */
+const ownMoves = () => {};
+const takeMoves = (yes) => (yes ? globalThis.addEventListener : globalThis.removeEventListener)?.call(globalThis, 'touchmove', ownMoves, { passive: false });
+
+function dimFarm(topModal) {
+  if (topModal >= 0) {
+    undim?.cancel();
+    undim = null;
+    scrimEl.classList.remove('is-leaving');
+    scrimEl.hidden = false;
+    scrimEl.style.zIndex = String(49 + topModal * 2);
+    scrimEl.style.opacity = '';        // a sheet let go half-way, shut and opened at once left the farm half-dimmed
+    return;
+  }
+  if (scrimEl.hidden || undim) return;
+  const from = scrimEl.style.opacity;
+  if (from === '0' || typeof scrimEl.animate !== 'function' || stillNow() || document.hidden) { scrimEl.hidden = true; scrimEl.style.opacity = ''; return; }
+  scrimEl.classList.add('is-leaving');
+  const a = undim = scrimEl.animate([{ opacity: from || 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
+  a.onfinish = () => { if (undim !== a) return; undim = null; scrimEl.hidden = true; scrimEl.style.opacity = ''; scrimEl.classList.remove('is-leaving'); a.cancel(); };
 }
 
 function syncStacking() {
@@ -553,9 +628,8 @@ function syncStacking() {
     e.frame.classList.toggle('is-top', i === openStack.length - 1);
     if (e.modal) topModal = i;
   });
-  if (!scrimEl) return;
-  scrimEl.hidden = topModal < 0;
-  if (topModal >= 0) scrimEl.style.zIndex = String(49 + topModal * 2);
+  takeMoves(openStack.length > 0);
+  if (scrimEl) dimFarm(topModal);
   document.body.classList.toggle('panel-open', openStack.length > 0);
 }
 
@@ -579,6 +653,52 @@ export function focusBackTo(opener, root = globalThis.document) {
 
 function sameArgs(a, b) {
   try { return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {}); } catch { return false; }
+}
+
+/**
+ * Back on a phone is Esc (ui/back.js): the same key goes the same way, so every menu, tray, mode and tool that answers Esc
+ * answers it. True when something was put away.
+ */
+function closeTopThing() {
+  const c = S.controller;
+  const look = () => [openStack.join(), document.body.className, c.mode, c.tool?.id, c.tool?.seeding, Boolean(c.tool?.build), c.interior?.held ?? null,
+    Boolean(document.getElementById('photo-sheet'))].join('|');
+  const before = look();
+  const key = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(key);
+  if (key.defaultPrevented || look() !== before) return true;
+  // a card over the farm is what Back means before the way out (QA r1 O-11); a one-line chip leaves by itself
+  const x = document.querySelector('.banners > .unlock-banner:not(.leaving):not(.compact:not(.open)) > .x');
+  x?.click();
+  return Boolean(x);
+}
+
+/** The way out: the content stays on the sheet until it has left the screen (it was emptied first and shrank). */
+const UNDER_MS = 130;                 // a panel replaced by another: the new one covers it by then
+function leavePanel(e, under) {
+  e.leaving = true;
+  e.lastH = e.scroll.clientHeight || e.lastH;
+  // the Farm book borrows the HUD's own buttons: they go home now (its tap opens the next thing with them in place),
+  // their picture leaves with the sheet
+  if (e.spec.lends) {
+    const picture = e.body.cloneNode(true);
+    unmountPanel(e);
+    e.body.className = picture.className;
+    e.body.append(...picture.childNodes);
+  }
+  const end = () => {
+    if (!e.leaving) return;
+    if (e.spec.lends) e.body.className = 'hh-panel-body paper';
+    if (e.frame.contains(document.activeElement)) focusBackTo(e.opener)?.focus?.({ preventScroll: true });    // a Tab found it on its way out
+    goneNow(e);
+  };
+  if (e.frame.classList.contains('is-sheet')) {
+    e.frame.classList.add('is-closing');
+    e.sheet.leave({ delay: under ? UNDER_MS : 0 }, end);
+    return;
+  }
+  if (!under) e.frame.classList.add('is-closing');
+  e.hideT = setTimeout(end, under ? UNDER_MS : 160);
 }
 
 /** The panel registry (ui.panels). The API is documented in the header of this file. */
@@ -630,9 +750,14 @@ const registry = {
       return true;
     }
     const active = document.activeElement;             // before other panels close (their buttons lose focus)
-    if (!stack) for (const n of [...openStack]) registry.close(n, { instant: true, keepFocus: true });
+    // another panel's place: the old one stays under the new until that has landed, never the bare farm between them
+    if (!stack) for (const n of [...openStack]) registry.close(n, { under: true, keepFocus: true });
     if (!e.frame) buildFrame(e);
     e.opener = active && active !== document.body && !e.frame.contains(active) ? active : (e.opener && e.opener.isConnected ? e.opener : null);
+    // opened again while it still slides out: the same content stays on it, another one's goes now
+    if (e.leaving && !sameArgs(args, e.args)) unmountPanel(e);
+    const kept = Boolean(e.leaving && e.body?.firstChild);
+    e.leaving = false;
     e.args = args || {};
     e.open = true;
     clearTimeout(e.hideT);
@@ -644,16 +769,33 @@ const registry = {
       // visit to the Acorn shop every Market door opened there, with Sell scrolled off the phone's tab strip)
       e.tab = e.args.tab ?? null;
       renderTabs(e);
-      mountPanel(e);
+      e.titleText.textContent = titleOf(e, e.args);
+      // a small card (the Farm book too: one more frame cost it more than its 120 nodes) is built with its frame; so is
+      // every panel where nothing paints
+      const now = e.size === 'card' || typeof requestAnimationFrame !== 'function' || document.hidden;
+      if (now) { e.shownTs = 0; mountPanel(e); } else {
+        if (!kept) e.body.replaceChildren(ghost(e));
+        const fill = (e.fillGen = (e.fillGen ?? 0) + 1);
+        if (!kept) e.shownTs = Infinity;
+        afterPaint(() => {
+          if (!e.open || e.fillGen !== fill) return;
+          mountPanel(e);
+          e.syncFade?.();
+        });
+      }
+      const again = e.frame.classList.contains('is-opening');
       e.frame.classList.remove('is-closing');
       e.frame.hidden = false;
       // a door opens a sheet at its top: the frame (one per panel name) kept the last visit's scroll, so the Bakery opened
       // scrolled by the Packing Table's offset (QA r4, ui-panels' note); set once shown (a hidden box has no scroll to
       // set); a focus or deep link scrolls after this (rAF)
       e.scroll.scrollTop = 0;
+      const sheet = isSheet(e);
+      e.frame.classList.toggle('is-sheet', sheet);      // css/feel.css: ui/sheet.js moves it, not the keyframes
       e.frame.classList.remove('is-opening');
-      void e.frame.offsetWidth;          // restart the open animation
+      if (again && !sheet) void e.frame.offsetWidth;    // restart the open animation
       e.frame.classList.add('is-opening');
+      if (sheet) e.sheet.enter();
       // the entrance plays once: a rotation swaps the sheet's animation (up / from the side) and replayed it with the
       // class still on (QA r1 S-37); off when it ends, or after 600 ms (reduced motion has no animation to end)
       const gen = (e.openGen = (e.openGen ?? 0) + 1);
@@ -667,6 +809,8 @@ const registry = {
     }
     openStack.push(name);
     syncStacking();
+    // what still slides out goes under what comes in
+    for (const x of panelEntries.values()) if (x.leaving) x.frame.style.zIndex = '49';
     e.openedAt = performance.now();
     e.openTap = recentTap();              // the tap that opened it: its twin a moment later is not a press (S-05)
     e.openTs = e.openTap?.ts ?? e.openedAt;
@@ -676,7 +820,7 @@ const registry = {
     return true;
   },
 
-  close(name, { instant = false, keepFocus = false } = {}) {
+  close(name, { instant = false, keepFocus = false, under = false } = {}) {
     const e = panelEntries.get(name);
     if (!e || !e.open) return false;
     e.open = false;
@@ -684,27 +828,23 @@ const registry = {
     lastShift = { ts: closer?.ts ?? performance.now(), tap: closer };
     const i = openStack.indexOf(name);
     if (i >= 0) openStack.splice(i, 1);
-    const hadFocus = e.frame.contains(document.activeElement);
-    if (e.legacy) {
-      e.frame.hidden = true;
-      try { e.spec.onClose?.(); } catch (err) { console.error(`panel '${name}' onClose failed`, err); }
-    } else {
-      unmountPanel(e);
-      e.frame.classList.remove('is-opening');
-      if (instant) e.frame.hidden = true;
-      else {
-        e.frame.classList.add('is-closing');
-        e.hideT = setTimeout(() => { if (!e.open) { e.frame.hidden = true; e.frame.classList.remove('is-closing'); } }, 160);
-      }
-      try { e.spec.onClose?.(); } catch (err) { console.error(`panel '${name}' onClose failed`, err); }
-    }
-    syncStacking();
-    if (!keepFocus && hadFocus) {
+    // the focus goes home first: after the panel's changes it made the browser lay all of them out at once
+    if (!keepFocus && e.frame.contains(document.activeElement)) {
       const below = openStack.at(-1);
       const target = below ? panelEntries.get(below).frame : focusBackTo(e.opener);
       if (target && target.isConnected && !target.closest('[hidden]')) target.focus({ preventScroll: true });
       else document.activeElement?.blur?.();
     }
+    if (e.legacy) {
+      e.frame.hidden = true;
+      try { e.spec.onClose?.(); } catch (err) { console.error(`panel '${name}' onClose failed`, err); }
+    } else {
+      e.fillGen = (e.fillGen ?? 0) + 1;           // a content still on its way never comes
+      e.frame.classList.remove('is-opening');
+      try { e.spec.onClose?.(); } catch (err) { console.error(`panel '${name}' onClose failed`, err); }
+      if (instant || document.hidden || !e.inst) { e.sheet.drop(); goneNow(e); } else leavePanel(e, under);
+    }
+    syncStacking();
     emitPanel('close', name);
     return true;
   },
@@ -715,7 +855,11 @@ const registry = {
     return e.open ? registry.close(name) : registry.open(name, args);
   },
   closeTop() { const n = openStack.at(-1); return n ? registry.close(n) : false; },
-  closeAll() { for (const n of [...openStack].reverse()) registry.close(n, { instant: true }); },
+  closeAll() {
+    const top = openStack.at(-1);
+    for (const n of openStack.slice(0, -1).reverse()) registry.close(n, { instant: true });
+    if (top) registry.close(top);
+  },
   isOpen(name) { return Boolean(panelEntries.get(name)?.open); },
   top() { return openStack.at(-1) ?? null; },
   has(name) { return panelEntries.has(name); },
@@ -859,6 +1003,10 @@ function peerNewsOf() {
 
 // ---- the facade ------------------------------------------------------------------------------------------------
 let mods = null;          // { hud, tips, toolbar, toasts, dialogs, levelup, settings, social, feed, recap, naming, tutorial, tracker }
+// who has the stage (ui.holdMoments): the flight of "Bring it all in" and its tally, the replanting, a machine's run
+const stageOf = new Set();
+const afterHold = [];     // what waits for it (ui.whenFree)
+let idle = null;          // what opens by itself waits here for a free farmer (ui/idle.js, ui.whenIdle)
 const pendingPeers = new Map();
 let pendingConn = null;
 
@@ -869,7 +1017,7 @@ async function installPanels() {
     const mod = await lazyImport('panels', () => import('./panels/index.js'));
     ensureStylesheet('/css/panels.css');
     const install = mod.default || mod.install;
-    if (typeof install === 'function') await install(ui, { store: S && S.store });
+    if (typeof install === 'function') await quietly(() => install(ui, { store: S && S.store }));
   } catch (err) {
     // a failed fetch is reported by lazyImport (main.js reloads or offers Reload); anything else is a bug
     if (!importFailed(err)) console.error('ui panels failed to install', err);
@@ -883,12 +1031,17 @@ export const ui = {
     markWelcome();
     store.on('welcome', markWelcome);
     $('hud').hidden = false;
+    // v2 S2: the HUD draws on one beat, never while a finger is on the farm
+    watchHud($('hud'), $('pointers'));
+    beat.attach(store);
+    beat.watch($('world'));
     // the painted boot screen stays as a curtain over the HUD until the first view is drawn (release 1.0 S8)
     liftCurtain(view);
     const ctx = S;
     ctx.panelSpec = (name) => panelEntries.get(name)?.spec ?? null;
     ctx.settings = createSettings(ctx);
     ui.settings = ctx.settings;
+    idle = createIdle({ ui, controller });
     const toasts = createToasts(ctx, errText);
     ctx.toasts = toasts;
     const dialogs = createDialogs(ctx);
@@ -929,13 +1082,40 @@ export const ui = {
     // the first Esc closes the bubble, not the panel under it
     const hints = createItemHints(ctx);
     ui.hints = hints;
-    mods = { hud, tips, toolbar, toasts, dialogs, levelup, settings: ctx.settings, social: ctx.social, feed: ctx.feed, recap, naming, tutorial: ctx.tutorial, tracker, hints };
+    mods = { hud, tips, toolbar, toasts, dialogs, levelup, settings: ctx.settings, social: ctx.social, feed: ctx.feed, seeds: ctx.seeds, recap, naming, tutorial: ctx.tutorial, tracker, hints };
     ctx.comboActive = () => {
       const c = store.state && store.state.farm.coop && store.state.farm.coop.combo;
       return Boolean(c && c.until && c.until > store.now());
     };
 
     window.addEventListener('keydown', onPanelKeys, true);
+    // what a panel's first open works out (which of the Market's tabs are live at this level, the pictures it shows) is
+    // worked out before it, a piece at a time in the beat's slices, once the farm has been playable for a moment, and again
+    // at a new level
+    let warmedAt = -1;
+    let warmFrom = { level: -1, at: 0 };
+    const warm = beat.on({ topics: ['xp'], priority: 9, draw: function* warmPanels() {
+      const level = store.state ? levelFromXp(store.state.farm.xp) : -1;
+      if (level === warmedAt) return;
+      // a new level's light, star and card have the frames first (QA round 0-11)
+      if (warmFrom.level !== level) warmFrom = { level, at: warmedAt < 0 ? 0 : performance.now() };
+      const from = Math.max(globalThis.__hh?.playableAt ?? Infinity, warmFrom.at);
+      if (!(performance.now() - from > 3000)) { clearTimeout(warm.t); warm.t = setTimeout(() => warm.soon(), 3000); return; }
+      for (const e of [...panelEntries.values()]) {
+        yield;
+        // its empty sheet, hidden as after a visit, then its title's and its tile's picture
+        if (e.spec?.warm && !e.frame) buildFrame(e);
+        for (const id of [e.spec?.icon, e.spec?.dock?.icon]) if (id) iconUrl(id);
+        for (const piece of e.spec?.warm?.(store.state, store.now()) ?? []) { yield; try { piece(); } catch (err) { console.warn(`panel '${e.name}' warm`, err); } }
+      }
+      // last: a finger that comes down in between starts this over
+      warmedAt = level;
+    } });
+    // the first state is there before this listens, so nobody would ask until the first XP: the first open stayed cold
+    warm.soon();
+    // the bare field's "Plant all" (version 2): nobody needs it in the first seconds, so its code comes later
+    setTimeout(() => lazyImport('bare-field', () => import('./bare-field.js'), (m) => m.createBareField(ctx)).then((m) => m.createBareField(ctx), () => {}), 8000)?.unref?.();
+    createBack({ close: closeTopThing, warn: () => ui.toast(t('v2-uicore.back.leave'), { kind: 'info', ms: 2600 }) });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && document.body.classList.contains('hud-hidden')) ui.photoMode(false);
     });
@@ -943,7 +1123,9 @@ export const ui = {
     // server rejections are toasted by the feedback layer (game/feedback.js): it coalesces lost races and stays
     // quiet during a Together Combo
     store.on('celebrate', ({ ev }) => ui.celebrate(ev));
-    store.on('fx', ({ ev, by }) => onFx(ev, by));
+    store.on('fx', ({ ev, by, local }) => onFx(ev, by, local));
+    // both pressed "Buy the land": my phone's guess had said "+3 ♥" already, and the server's no takes it back (QA r3 D3-9)
+    store.on('reject', (r) => { if (!r.local && myHearts) { toasts.drop(myHearts); myHearts = null; } });
     store.on('welcome', () => { hud.refresh(); toolbar.render(); ctx.feed.render(); tracker.render(); ctx.tutorial.render(); recap.onWelcome(); naming.maybeOpen(); });
     controller.on('hover', (p) => tips.tooltip(p));
     // a touch player's world card outlives the finger: a panel coming up puts it away
@@ -970,7 +1152,23 @@ export const ui = {
     return mods.toasts.toast(codeOrText, opts);
   },
 
-  celebrate(ev) { if (mods) mods.levelup.celebrate(ev); },
+  celebrate(ev) { if (mods) mods.levelup.arrive(ev); },
+  /** (v2) Hold every celebration while something else has the stage (true), then play what came (false). */
+  holdMoments(on, who = 'show') {
+    if (on) stageOf.add(who); else stageOf.delete(who);
+    const held = stageOf.size > 0;
+    mods?.levelup.hold(held); mods?.toasts.holdCards(held);
+    if (!held) for (const f of afterHold.splice(0)) f();
+  },
+  /** (v2) Say it now, or as soon as what has the stage is over (the flight and its tally: a line lay across them). */
+  whenFree(fn) { if (stageOf.size) afterHold.push(fn); else fn(); },
+  get momentsHeld() { return stageOf.size > 0; },
+  /** (v2) No card, notice or line of its own is up or waits: a hello may speak now. */
+  get quiet() { return mods ? mods.toasts.quiet() : true; },
+  /** Take back a card or a line that has an id (up, or waiting for its turn). */
+  hush(id) { mods?.toasts.closeBanner(id); },
+  /** (v2) For a sheet that opens by itself: fn() as soon as no sheet is up, no finger works the farm and the hand is empty. */
+  whenIdle(key, fn, opts) { if (idle) idle.when(key, fn, opts); else fn(); },
 
   panels: registry,
 
@@ -986,6 +1184,7 @@ export const ui = {
   },
   slotError(code) {
     // on the slot picker a RATE refusal means the passphrase lockout (server: 5 wrong ones, one minute)
+    slotBusy();
     $('slot-error').textContent = code === ERR.RATE ? t('shell.slot.lockout') : errText(code);
   },
 
@@ -1020,6 +1219,11 @@ export const ui = {
   chatHistory(list) { if (mods) mods.social.chatHistory(list); },
   /** Open the seed tray (the Smart Hand on an empty plot without a chosen seed, GDD §7.1). */
   openSeeds(open = true) { if (mods) mods.toolbar.openSeeds(open); },
+  /** (version 2) The seed strip: ui.openPlant({ all: true }) for every bare plot, ui.openPlant({ id }) for one. */
+  openPlant({ id, all = false } = {}) {
+    const o = id ? S.store.state?.farm.objects[id] : null;
+    if (mods && (all || o)) mods.seeds.open(all ? { all: true } : { id, x: o.x, z: o.z });
+  },
   /** (additive, release 1.0 S1) The Farm book: ui.farmBook.open(section?) ('week' | 'animals' | 'village' | 'you' |
    *  'together' | 'settings'), the drip's "Show me" ('farmbook'). */
   farmBook: {
@@ -1105,7 +1309,8 @@ function relocalize() {
 }
 
 /** World feedback the shell reacts to (partner heads-ups, hearts). The Level-up Bloom is a celebration (levelup.js). */
-function onFx(ev, by) {
+let myHearts = null;          // the line of hearts this phone only guessed so far
+function onFx(ev, by, local = false) {
   if (!ev || !mods) return;
   const st = S.store.state;
   const other = by && st && by !== S.store.pid && Object.hasOwn(st.players, by) ? st.players[by] : null;
@@ -1127,7 +1332,7 @@ function onFx(ev, by) {
       const w = st.farm.wishlist && st.farm.wishlist[ev.id];
       const coins = w ? w.coins : 0;
       mods.toasts.banner({
-        id: `wish-ask-${ev.id}`, kind: 'wish', ribbon: t('shell.wish.ribbon'),
+        id: `wish-ask-${ev.id}`, kind: 'wish', ask: true, ribbon: t('shell.wish.ribbon'),
         // functions: a language switch while the card is up says it again (the time left as it is then)
         message: () => {
           const left = fmtDur(Math.max(0, (ev.until ?? 0) - S.store.now()), { cut: 'ms<10' });
@@ -1147,13 +1352,19 @@ function onFx(ev, by) {
       return;
     case 'hearts': {
       const line = heartsLine(st, S.store.pid, ev);
-      if (line) mods.toasts.toast(line, { kind: 'love', ms: 2200 });
+      const el = line ? mods.toasts.toast(line, { kind: 'love', ms: 2200 }) : null;
+      if (local) myHearts = el;
       return;
     }
-    case 'highFiveWait':
+    case 'highFiveWait': {
+      if (!other) return;
+      // the Spark needs the two side by side: from afar both read "holds up a hand" and nothing more came (QA r3 D3-8)
+      const [a, b] = [S.store.pid, ev.by].map((p) => S.view?.partner?.pose?.(p));
+      const near = a && b && Math.hypot(a.x - b.x, a.z - b.z) <= COOP.highFive.radius;
       // a phone has no T key: the hint in brackets goes for a finger (QA r1 S-16)
-      if (other) mods.toasts.toast(touchText(t('shell.highFiveWait', { name: other.name }), touchPlayer(S.controller)), { kind: 'love', ms: 3000 });
+      mods.toasts.toast(near ? touchText(t('shell.highFiveWait', { name: other.name }), touchPlayer(S.controller)) : t('shell.highFiveFar', { name: other.name }), { kind: 'love', ms: near ? 3000 : 4500 });
       return;
+    }
     default:
   }
 }
@@ -1219,9 +1430,9 @@ function curtainForJoin() {
 // ---- the boot curtain (release 1.0 S8; feel#3, #4, astra#1, critique#6) --------------------------------------------
 // The painting stays over the HUD (z 85) after the welcome until render-look's view.ready() (the first view's models
 // loaded and drawn), capped at 6 s counted from the welcome, or at 25 s while the link brings less than 200 KB/s (the
-// owners' Funnel: grey boxes for tens of seconds otherwise). Then a 500 ms cross-fade, and the HUD comes in once its
+// owners' Funnel: grey boxes for tens of seconds otherwise). Then a 150 ms fade (version 2; taps go through it from the lift), and the HUD comes in once its
 // icons and portraits are there. window.__hh.playableAt (performance.now()) marks the lift for infra's boot-perf.
-export const CURTAIN = Object.freeze({ capMs: 6000, slowCapMs: 25_000, slowBps: 200_000, windowMs: 2000, fadeMs: 500 });
+export const CURTAIN = Object.freeze({ capMs: 6000, slowCapMs: 25_000, slowBps: 200_000, windowMs: 2000, fadeMs: 150 });
 const bootBytes = [];                 // [responseEnd, bytes] of every resource the page loaded
 if (typeof PerformanceObserver === 'function') {
   try {
@@ -1295,7 +1506,7 @@ function hudPictures() {
 function liftCurtain(view) {
   const b = $('boot');
   const mark = (t) => { globalThis.__hh = globalThis.__hh || {}; globalThis.__hh.playableAt = t; };
-  if (!b || b.hidden) { mark(performance.now()); return; }
+  if (!b || b.hidden) { try { view?.uncover?.(); } catch { /* no view */ } mark(performance.now()); return; }
   globalThis.__hhBootTaken = true;                 // the inline progress line stops; this says the farm is coming
   clearTimeout(bootTimer);
   bootStatus = 'open';
@@ -1309,6 +1520,11 @@ function liftCurtain(view) {
     if (done) return;
     done = true;
     b.dataset.lift = reason;
+    try {
+      view?.uncover?.();
+      // a slow link brings the rest of the farm over many seconds: boxes say what stands where meanwhile
+      if (throughput(bootBytes, performance.now()) < CURTAIN.slowBps) view?.showBoxes?.();
+    } catch { /* no view */ }
     hudPictures().then(() => {
       // a frame drawn with the last models in before the fade (S4-01: tan boxes in the first frames after the lift)
       try { view?.invalidate?.(); } catch { /* no view */ }
@@ -1330,8 +1546,9 @@ function liftCurtain(view) {
   // the first view's placeholders (render-look's view.stats().placeholders) drive the last 40 % of the line and the lift;
   // `home`: the farmhouse and the barn in view still tan (null: neither in view; QA r2 I2-C1)
   const viewStat = (k) => { try { const n = view?.stats?.()[k]; return Number.isFinite(n) ? n : null; } catch { return null; } };
-  const placeholders = () => viewStat('placeholders');
-  const p0 = placeholders();
+  // v2 S5.5: `waiting`: the models the painting waits for that are not in yet (not everything in view)
+  const placeholders = () => viewStat('waiting') ?? viewStat('placeholders');
+  let p0 = null;
   // the line picks up where the inline one stopped (it creeps while the welcome is on its way), never a step back
   const pct = $('boot-pct');
   let shown = Math.max(0, Math.min(0.6, (parseFloat(pct?.textContent ?? '') || 0) / 100));
@@ -1339,6 +1556,7 @@ function liftCurtain(view) {
     if (done) return;
     const el = performance.now() - t0;
     const p = placeholders();
+    if (p !== null && !(p0 >= p)) p0 = p;
     const share = Math.max(shown, bootShare({ el, p, p0 }));
     if (share > shown) { shown = share; lineAt(share); }
     const why = liftReason({ el, bps: throughput(bootBytes, performance.now()), p, p0, home: viewStat('home'),
@@ -1466,10 +1684,29 @@ let lastSlots = null;
 if (typeof document !== 'undefined') {
   onLang(() => { if (lastSlots && document.getElementById('slot-picker') && !$('slot-picker').hidden) showSlots(lastSlots.slots, lastSlots.onPick, lastSlots.opts); });
 }
+let busyT = 0;
+/** The button pressed on the picker waits for its answer; null: it came. */
+function slotBusy(b = null) {
+  clearTimeout(busyT);
+  for (const x of document.querySelectorAll('#slot-list .busy')) { x.classList.remove('busy'); x.removeAttribute('aria-busy'); }
+  if (!b) return;
+  b.classList.add('busy');
+  b.setAttribute('aria-busy', 'true');
+  busyT = setTimeout(slotBusy, 8000);
+}
 function showSlots(slots, onPick, opts = {}) {
   // the language toggle re-draws the card: what was typed stays
   const typed = new Map([...document.querySelectorAll('#slot-list .slot')].map((r) => [r.dataset.slot, r.querySelector('input:not(.pass)')?.value ?? '']));
   lastSlots = { slots, onPick, opts };
+  // the press is answered on the button, and drawn, before the work it starts: one long task of the page, up to a second and
+  // more on a phone, in which nothing said "I heard you" (QA r2 S-13). An answer (a word, a new card) or 8 s end it
+  const pick = onPick;
+  onPick = (pid, ...a) => {
+    if ($('slot-list').querySelector('.busy')) return;
+    const b = $('slot-list').querySelector(`[data-slot="${pid}"] :is(.btn, .reclaim)`);
+    slotBusy(b);
+    afterPaint(() => pick(pid, ...a));
+  };
   const card = document.querySelector('#slot-picker .slot-paper');
   if (card && !card.querySelector('.lang-pick')) card.prepend(langToggle());
   const list = $('slot-list');
@@ -1506,7 +1743,7 @@ function showSlots(slots, onPick, opts = {}) {
         $('slot-error').textContent = '';
         onPick(s.pid, name, { color: s.color });
       };
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       input.addEventListener('input', () => { face.querySelector('.ltr').textContent = initialOf(input.value); });
       row.append(input, h('button.btn', { type: 'button', dataset: { rejoin: s.pid }, on: { click: go } }, t('keep.rejoin.go')));
     } else if (s.claimed) {
@@ -1521,7 +1758,7 @@ function showSlots(slots, onPick, opts = {}) {
         const pass = needPass ? h('input.field.pass', { type: 'password', placeholder: t('shell.slot.pass'), 'aria-label': t('shell.slot.pass'), autocomplete: 'current-password' }) : null;
         const go = () => onPick(s.pid, s.name, { reclaim: true, pass: pass ? pass.value : undefined, color: s.color });
         row.append(h('button.reclaim', { type: 'button', on: { click: () => { if (pass && !pass.value) { pass.hidden = false; pass.focus(); return; } go(); } } }, t('shell.slot.reclaim')));
-        if (pass) { pass.hidden = true; pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); row.append(pass); }
+        if (pass) { pass.hidden = true; pass.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } }); row.append(pass); }
       }
     } else {
       const input = h('input.field', {
@@ -1543,7 +1780,7 @@ function showSlots(slots, onPick, opts = {}) {
         onPick(s.pid, name, { color, pass: pass ? pass.value : undefined });
       };
       play.addEventListener('click', go);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       input.addEventListener('input', () => { if ($('slot-error').textContent === t('shell.slot.needName')) $('slot-error').textContent = ''; });
       const sw = h('div.swatches', { role: 'radiogroup', 'aria-label': t('shell.slot.colour') });
       const label = h('span.sw-name', swatchName(color));

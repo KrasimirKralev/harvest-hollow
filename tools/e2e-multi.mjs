@@ -25,7 +25,7 @@
 //   13. security: no farm id, key or invite in the server log; no member secret in any URL a request carried; the
 //       global status lists no id; no page errors
 // Keep your key (docs/agent-notes/mf-client.md "Keys"), between the steps above:
-//   4b. the "Keep your farm safe" card: not at load, after Rowan's first finished guide step (naming the farm); Share to
+//   4b. the "Keep your farm safe" card: not at load, nor over the first sowing, but after Rowan's first sale; Share to
 //       myself / Copy / QR code; the QR code's picture decoded back to the personal link, and used on a fresh phone's
 //       private gate ("Use a photo of it") to open the farm as Rowan; the quiet dot until "I saved it"; Mia's card
 //   9b. the home-screen manifest: an iPhone's carries the key in the start URL's fragment, a Pixel's is the keyless
@@ -68,10 +68,11 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -100,7 +101,7 @@ const stubPort = Number(args['stub-port'] || port + 1);
 if (stubPort === 3000 || stubPort === 3300) throw new Error('ports 3000 and 3300 are reserved for the real services');
 const stubHits = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-e2e-multi-'));
+const dataDir = scratchDir('hh-e2e-multi-');
 const BASE = `http://localhost:${port}`;
 const PIXEL7 = { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36',
   viewport: { width: 412, height: 915, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true, isLandscape: false } };
@@ -121,6 +122,7 @@ function startServer() {
       HH_HELPER: 'on', HH_HARNESS_MOCK: '1', HH_MOCK_STEP_MS: '300', HH_STARS_URL: `http://127.0.0.1:${stubPort}/repos/KrasimirKralev/harvest-hollow` },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(server);
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
   return (async () => {
@@ -158,7 +160,7 @@ const WARN_OK = [
 // starved CPU (headless SwiftShader takes 7 cores) a page's first layout can come after that window (triage r2 dropped
 // fbp#8: 0 such warnings at load 0.13). It is tolerated only when the page did draw with that face in the end (its
 // @font-face is 'loaded'); a page that never uses the font it preloads still fails the run, like welcome.webp did (OBS-1)
-const FONT_LATE = /The resource \S+\/assets\/fonts\/(fredoka|baloo2)-latin\.woff2 was preloaded using link preload but not used/;
+const FONT_LATE = /The resource \S+\/assets\/fonts\/(fredoka|baloo2)-latin\.woff2(\?v=\w+)? was preloaded using link preload but not used/;
 const fontChecks = [];
 function fontUsed(page, tag, text) {
   const family = FONT_LATE.exec(text)[1] === 'fredoka' ? 'Fredoka' : 'Baloo 2';
@@ -181,7 +183,7 @@ function fontUsed(page, tag, text) {
 const lateFonts = [];
 // the same window for the picker's painting: tolerated only when a page did paint it (the slot picker or the farm gate
 // showed it as its background); a page that preloads it and never paints it fails, as in OBS-1
-const ART_LATE = /The resource \S+\/assets\/art\/welcome\.webp was preloaded using link preload but not used/;
+const ART_LATE = /The resource \S+\/assets\/art\/welcome\.webp(\?v=\w+)? was preloaded using link preload but not used/;
 function artPainted(page, tag, text) {
   return (async () => {
     try {
@@ -429,7 +431,7 @@ try {
   await new Promise((resolve, reject) => { stub.once('error', reject); stub.listen(stubPort, '127.0.0.1', resolve); });
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,800', '--mute-audio',
       '--autoplay-policy=no-user-gesture-required'],
   });
@@ -448,12 +450,12 @@ try {
     privacy: document.getElementById('ld-privacy')?.getAttribute('href'),
     oneScreen: document.documentElement.scrollHeight <= innerHeight + 1, dockSeen: document.getElementById('ld-dock').getBoundingClientRect().bottom <= innerHeight,
     gone: !document.querySelector('.ld-feat, .ld-step, #ld-shots, .ld-peek, .ld-star-card'), sheets: [...document.querySelectorAll('dialog.ld-sheet')].filter((d) => d.open).length,
-    orb: Boolean(document.querySelector('#ld-orb .ld-orb-still')), motes: document.querySelectorAll('.ld-motes i').length }));
-  check('landing: one screen: Play the one big button, the invite line, Star us and GitHub beside "Already have a farm?"; the self-host and privacy links; the orb and its fireflies; no long sections',
+    orb: Boolean(document.querySelector('#ld-orb .ld-orb-still')), flakes: document.querySelectorAll('.ld-flakes i').length }));
+  check('landing: one screen: Play the one big button, the invite line, Star us and GitHub beside "Already have a farm?"; the self-host and privacy links; the orb and the falling snow; no long sections',
     sections.acts.join() === 'ld-start' && sections.pills.slice(0, 3).join() === 'ld-back-open,ld-star-btn,ld-repo'
     && /Invite your partner with a link from inside the farm/.test(sections.invite || '')
     && /github\.com\/[^/]+\/harvest-hollow$/.test(sections.star) && /#quick-start$/.test(sections.host)
-    && sections.privacy === '/privacy' && sections.oneScreen && sections.dockSeen && sections.gone && sections.sheets === 0 && sections.orb && sections.motes >= 10,
+    && sections.privacy === '/privacy' && sections.oneScreen && sections.dockSeen && sections.gone && sections.sheets === 0 && sections.orb && sections.flakes >= 10,
     JSON.stringify(sections));
   await waitFor(K, () => Boolean(document.querySelector('#ld-orb-view video.is-on')), null, 30_000);
   check('landing: the living farm plays in the orb once the page has painted (a muted looping video over the still)',
@@ -564,7 +566,8 @@ try {
   check('the used invite is spent (the farm\'s status says so)', spent.invite === 'full' && spent.full === true, JSON.stringify(spent));
   const U = await device('Used invite', 'iPhone 13');
   await U.goto(`${link1}&quality=low`, { waitUntil: 'domcontentloaded' });
-  await waitFor(U, () => document.querySelector('#farm-gate')?.dataset.gate);
+  // 1.9 s on 4G with a graphics card; drawn in software beside two more browsers it came after the usual 30 s (QA v2 r1)
+  await waitFor(U, () => document.querySelector('#farm-gate')?.dataset.gate, null, 90_000);
   const usedKind = await U.evaluate(() => document.querySelector('#farm-gate').dataset.gate);
   check('a third phone opening the used invite hears the farm has two farmers', usedKind === 'full', usedKind);
   await shot(U, '06-gate-invite-spent-iphone13');
@@ -601,8 +604,17 @@ try {
   await K.type('#panel-naming input.field', 'Sunny Acres');
   await clickText(K, '#panel-naming button', 'Carve it!');
   await waitFor(K, () => window.__hh.state.farm.name === 'Sunny Acres', null, 20_000);
+  await sleep(2500);
+  check('keep: not over the first sowing (the farm named is no sale)', !(await panelOpen(K, 'keep')));
+  // the first loop: a third plot of Wheat sown, ripe (a little time warp), brought in and sold
+  const plot3 = await K.evaluate(() => Object.entries(window.__hh.state.farm.objects).find(([, o]) => o.def === 'plot' && !o.crop)?.[0]);
+  await K.evaluate((id) => window.__hh.act('plant', { id, crop: 'wheat' }), plot3);
+  await K.evaluate(() => window.__hh.dev.warp(15 * 60_000));
+  await sleep(500);
+  await K.evaluate((id) => window.__hh.act('harvest', { id }), plot3);
+  check('Rowan sells his first Wheat', await sellWheat(K));
   await waitFor(K, () => window.__hh.ui.panels.isOpen('keep'), null, 30_000);
-  check('keep: the card shows after the first finished guide step (the farm named)', true);
+  check('keep: the card shows after the first sale', true);
   await sleep(500);
   await keysShot(K, 'keep-card-desktop');
   const personalK = `${BASE}/f/${f1.id}#k=${rowanSecret}`;
@@ -1334,5 +1346,4 @@ try {
   if (browser) await browser.close().catch(() => {});
   await stopServer();
   await new Promise((r) => stub.close(() => r()));
-  fs.rmSync(dataDir, { recursive: true, force: true });
 }

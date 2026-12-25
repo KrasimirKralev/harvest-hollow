@@ -11,6 +11,7 @@
 //   loadTexture(url, { srgb = true }) -> Promise<THREE.Texture>   cached per URL
 //   onProgress(fn({ loaded, total, url })) -> unsubscribe        every finished file (splash/loading bar)
 //   pending() -> number                 files still loading
+//   linkWait() -> ms                    how long the model file asked for first of those not here yet has been on its way
 //   setFetcher(fn) / setLoader(loader)  tests: inject fetch / a GLTFLoader stand-in (Node has no DOM)
 //
 // Manifest shape (written by tools/build-assets.mjs; models.js documents the key scheme):
@@ -29,6 +30,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { fromPack } from '../net/packs.js';
 import { assetUrl, fetchAsset, onHost, selfUrl, noteHostFailure } from '../net/asset-base.js';
+import { turnFor } from './turns.js';
 
 export const ASSET_ROOT = assetUrl('/assets/');
 const MODELS = `${ASSET_ROOT}models/`;
@@ -109,21 +111,31 @@ export function setManifest(m) {
   manifestPromise = Promise.resolve(m);
 }
 
+const wire = new Map();                          // url -> when it was asked for: the model files the link still brings
+/** How long (ms) the link has kept a model file waiting; 0 when all are here (some may still wait for the processor). */
+export const linkWait = () => (wire.size ? performance.now() - Math.min(...wire.values()) : 0);
+
 /** Load (once) and parse a GLB from models/. */
 export function loadGLB(file) {
   const v = manifest && manifest.hash ? `?v=${manifest.hash}` : '';
   const url = `${MODELS}${file}${v}`;
   let p = glbCache.get(url);
   if (!p) {
+    const turn = turnFor(file);
+    wire.set(url, performance.now());
     p = track(url, (async () => {
-      // one request per model family (qa2 SV-03), a first-view member alone and in its order (QA r2 I2-C1), else
-      // the single file
-      let buf = await fromPack(`${MODELS}${file}`, (u) => fetcher(u), url);
-      if (!buf) {
-        const res = await fetchAsset(url, undefined, fetcher);
-        if (!res.ok) throw new Error(`model ${file}: HTTP ${res.status}`);
-        buf = await res.arrayBuffer();
-      }
+      let buf;
+      try {
+        // one request per model family (qa2 SV-03), a first-view member alone and in its order (QA r2 I2-C1), else
+        // the single file
+        buf = await fromPack(`${MODELS}${file}`, (u) => fetcher(u), url);
+        if (!buf) {
+          const res = await fetchAsset(url, undefined, fetcher);
+          if (!res.ok) throw new Error(`model ${file}: HTTP ${res.status}`);
+          buf = await res.arrayBuffer();
+        }
+      } finally { wire.delete(url); }
+      await turn();                              // the boot unpacks what the first view needs, then one per idle slice
       if (!loader) loader = makeLoader();
       return new Promise((resolve, reject) => loader.parse(buf, MODELS, resolve, reject));
     })());
@@ -176,6 +188,7 @@ export function resetAssetCache() {
   glbCache.clear();
   texCache.clear();
   warned.clear();
+  wire.clear();
   manifestPromise = null;
   manifest = null;
   loaded = 0;

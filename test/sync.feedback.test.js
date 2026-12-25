@@ -157,15 +157,17 @@ test('bigSpendLine: one line per kind of spend; nothing without the rules\' verd
   assert.match(line({ coins: 9000, acorns: 0, what: 'nope' }, []), /^Rowan is buying something big — 9,000 coins$/);
 });
 
-test('painting climbs the pitch ladder from its first note; the partner is heard only on screen', () => {
+test('painting climbs the pitch ladder from its first note; the partner is heard only on screen', async () => {
   const { h, sounds, fb } = rig();
   const plots = Object.keys(h.state.farm.objects).filter((id) => h.state.farm.objects[id].def === 'plot').sort();
   for (const id of plots.slice(0, 3)) h.b.store.act('plant', { id, crop: 'wheat' });
+  await null;                                               // v2: heard at the end of the task (a machine's run quiets its plots)
   assert.deepEqual(sounds.filter((s) => s.name === 'ladder').map((s) => s.step), [0, 1, 2]);
   fb.b.dispose();
   const off = rig({ visible: false });
   off.h.a.store.act('plant', { id: plots[0], crop: 'wheat' });
   off.h.flush();
+  await null;
   assert.equal(off.sounds.length, 0, "the partner's planting off screen is silent");
   off.fb.b.dispose();
 });

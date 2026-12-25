@@ -47,6 +47,8 @@ import { turn, trackerProblems, trackerOf, look, OPS_PER_MINUTE } from './qa-bot
 import { available, stockOf, overflowOf, barnCap } from '../shared/rules/economy.js';
 import { fillable } from '../shared/rules/orders-board.js';
 import { currentFarmStep, currentStep } from '../shared/rules/actions/tutorial.js';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -128,12 +130,16 @@ const players = [['p1', 'Rowan', 'A'], ['p2', 'Mia', 'B']];
 const TOKENS = {};
 
 // ---- server and browser ------------------------------------------------------------------------------------------------
-async function startServer({ dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-qa-')), offset = untilLocal(Date.now(), 1, 19) } = {}) {
+/** A throwaway save; --keep leaves it for the next look. */
+const tempSave = (prefix) => (args.keep ? fs.mkdtempSync(path.join(os.tmpdir(), prefix)) : scratchDir(prefix));
+
+async function startServer({ dataDir = tempSave('hh-qa-'), offset = untilLocal(Date.now(), 1, 19) } = {}) {
   // the farm is created on the Monday evening the schedule starts (see tools/qa-clock-preload.cjs); mid-game mode
   // passes the fixture's data dir and the offset of its next evening
   server = spawn(process.execPath, ['--require', path.join(ROOT, 'tools/qa-clock-preload.cjs'), 'server/index.js'], {
     cwd: ROOT, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: TZ, QA_CLOCK_OFFSET_MS: String(offset) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(server);
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
   for (let i = 0; i < 100 && !serverLog.includes('running at'); i++) await sleep(100);
@@ -853,7 +859,7 @@ async function socialProbe(A, B) {
 async function blipProbe(A, B) {
   const before = await B.evaluate(() => ({ v: window.__hh.store.v, coins: window.__hh.state.farm.wallet.coins }));
   // an action sent right before the drop: it must be applied exactly once
-  const r = await clientOf('p2').act('sellSurplus', {});
+  const r = await clientOf('p2').act('sellSurplus', { goods: true });
   const drop = await fetch(`http://127.0.0.1:${port}/api/dev/drop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pid: 'p2' }) }).then((x) => x.json()).catch(() => ({}));
   const t0 = Date.now();
   let back = false;
@@ -1593,7 +1599,7 @@ async function loadFixture(file) {
     TOKENS[pid] = crypto.randomBytes(32).toString('hex');
     auth[pid] = { tokenHash: crypto.createHash('sha256').update(TOKENS[pid]).digest('hex') };
   }
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-qa-fix-'));
+  const dataDir = tempSave('hh-qa-fix-');
   fs.writeFileSync(path.join(dataDir, 'farm.json'), JSON.stringify({ ...save, savedAt: at, version: st.meta.version, state: st,
     server: { ...(save.server ?? {}), auth, clients: {}, clock: { lastNow: at } } }));
   R.fixture = { level: levelFromXp(st.farm.xp), evenings: 0, minutes: 0, at: localStr(at), coins: st.farm.wallet.coins,
@@ -1687,7 +1693,7 @@ async function buildMidgameFixture(from) {
     TOKENS[pid] = crypto.randomBytes(32).toString('hex');
     server.auth[pid] = { tokenHash: crypto.createHash('sha256').update(TOKENS[pid]).digest('hex') };
   }
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-qa-mid-'));
+  const dataDir = tempSave('hh-qa-mid-');
   st.meta.version = engine.v ?? st.meta.version;
   fs.writeFileSync(path.join(dataDir, 'farm.json'), JSON.stringify({ schema: st.schema, savedAt: clock.t, version: st.meta.version, state: st,
     server: { auth: server.auth, clients: {}, clock: { lastNow: clock.t } } }));
@@ -1711,7 +1717,7 @@ async function midgameMain() {
   }
   await startServer({ dataDir: fx.dataDir, offset: fx.at - Date.now() });
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new', handleSIGTERM: false, handleSIGINT: false,
+    executablePath: chromePath(), headless: 'new', handleSIGTERM: false, handleSIGINT: false,
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', `--window-size=${VW},${VH}`, '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
   });
   try {
@@ -1744,7 +1750,6 @@ async function midgameMain() {
     if (server) {
       server.kill('SIGTERM');
       await new Promise((r) => server.once('exit', r));
-      if (!args.keep) fs.rmSync(server.dataDir, { recursive: true, force: true });
     }
   }
   // the digest
@@ -1833,7 +1838,7 @@ async function absenceAndReturn(hours, label) {
 async function main() {
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', `--window-size=${VW},${VH}`, '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
   });
   try {
@@ -1889,8 +1894,7 @@ async function main() {
     if (server) {
       server.kill('SIGTERM');
       await new Promise((r) => server.once('exit', r));
-      if (!args.keep) fs.rmSync(server.dataDir, { recursive: true, force: true });
-      else say('kept the data dir:', server.dataDir);
+      if (args.keep) say('kept the data dir:', server.dataDir);
     }
   }
   say('done; level ladder', JSON.stringify(R.levels));

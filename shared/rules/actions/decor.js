@@ -47,6 +47,7 @@ import {
 } from '../economy.js';
 import { settleOwed, colonyOf, addColony, isColony } from './animals.js';
 import { tierOf } from '../upgrades.js';
+import { eventSale } from '../event-view.js';
 
 // rules-goals' rewards (quest decor, saplings, mastery signs) land in `farm.storage` through progress.giveObject()'s
 // own write (the same as economy.stash()). No hook is registered here: rules-goals' quests.js imports this module's
@@ -74,7 +75,8 @@ export function buyPrice(state, defId, pid = null) {
   const no = (code) => ({ coins: 0, acorns: 0, code });
   if (!def) return no(ERR.NOT_FOUND);
   if (def.layer === 'none') return no(ERR.BAD_ARGS);                 // animals: buyAnimal
-  if (def.shop !== true || def.retired) return no(ERR.LOCKED);        // landmarks, debris, rewards; retired (rule 8)
+  // landmarks, debris, rewards; retired (rule 8); a festival prize only once the farm has won it or the festival is over
+  if ((def.shop !== true && !eventSale(state, def)) || def.retired) return no(ERR.LOCKED);
   const level = levelFromXp(state.farm.xp);
   if (level < (def.unlock ?? 1)) return no(ERR.LOCKED);
   const owned = ownedCount(state, defId);
@@ -126,13 +128,28 @@ export function secondCopyLive(def) {
   return Boolean(f) && isLive(f);
 }
 
-/** Is a purchase of `price` allowed for `pid` now: null, NO_COINS or (unconfirmed) BIG_SPEND. */
+/**
+ * Is a purchase of `price` allowed for `pid` now: null, NO_COINS, (dearer than the `max` it was tapped at) PRICE or
+ * (unconfirmed) BIG_SPEND. `max` is on everything that buys "the next step" (a machine's tier, a slot, the Barn, room in a
+ * home): two farmers tapping one button bought two of them, the second at five times the price (QA v2 r1 T-2).
+ */
 export function payCode(state, a, ctx, price) {
   if (state.farm.wallet.coins < price.coins) return ERR.NO_COINS;
   if (state.farm.wallet.acorns < price.acorns) return ERR.NO_ACORNS;
+  if (a.max !== undefined && price.coins > a.max && !confirmed(a, ERR_PRICE)) return ERR_PRICE;
   const big = isBigSpend(state, ctx.pid, ctx.now, price.coins, price.acorns);
   return big && !confirmed(a, ERR.BIG_SPEND) ? ERR.BIG_SPEND : null;
-  return null;
+}
+
+/**
+ * The farmer saw this copy for nothing (`max` 0: it waited in the tray), and the partner put it down first (QA v2 r2 D-2:
+ * the second one paid 2,400 for it, unasked). PRICE asks whether to buy a new one; when none can be bought now it is simply
+ * gone (NOT_FOUND), whatever keeps the shop shut. Null when the copy costs nothing or was seen at a price.
+ */
+export function takenCode(state, a, price) {
+  if (a.max !== 0 || confirmed(a, ERR_PRICE) || !(price.code || price.coins > 0 || price.acorns > 0)) return null;
+  const { coins, acorns } = state.farm.wallet;
+  return price.code || coins < price.coins || acorns < price.acorns ? ERR.NOT_FOUND : ERR_PRICE;
 }
 
 /** Pay for a purchase (coins and/or Acorns) and announce a big one to the partner (GDD §6.3). */
@@ -180,7 +197,7 @@ const fromTray = (state, defId) => (state.farm.storage[defId] ?? 0) > 0;
  * Purchases carry `max`, the coin price the player saw (wave-1 QA RC-18): when the partner bought the n-th copy
  * first, the price went up and the purchase answers PRICE (a soft code) instead of charging more than the screen
  * said. The client asks "Mia just bought one. The next hen is 1,287. Buy it?" and resends with `confirm: ['PRICE']`
- * (or the new `max`).
+ * (or the new `max`). A copy from the tray was seen for nothing: `max` 0 (takenCode).
  */
 export { PRICE_SEEN, ERR_PRICE } from '../economy.js';
 
@@ -191,6 +208,8 @@ export const place = {
     if (def.layer === 'none') return ERR.BAD_ARGS;
     const tray = fromTray(state, a.def);
     const price = tray ? null : buyPrice(state, a.def, ctx.pid);
+    const taken = price && takenCode(state, a, price);
+    if (taken) return taken;
     if (price && price.code) return price.code;            // not for sale / at its cap: say so before the spot
     if (price && a.max !== undefined && price.coins > a.max && !confirmed(a, ERR_PRICE)) return ERR_PRICE;
     const code = canPlace(state, a.def, a.x, a.z, a.rot);

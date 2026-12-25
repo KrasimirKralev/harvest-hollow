@@ -31,7 +31,7 @@
 //     confirm() / storeHeld() / held -> { def, rot, id? } | null / at(ndc, { press }) -> handled? / hover(ndc)
 //     interior.on('change', fn)   { inside, held, spot, valid, code } (game/mode-chip.js, the room panel)
 import { furnitureOf, defOf } from '../../../shared/content/index.js';
-import { ERR } from '../../../shared/net/protocol.js';
+import { ERR, SOFT } from '../../../shared/net/protocol.js';
 import { interiorOpen, furnishCode, furnishPrice, fixedRow } from '../../../shared/rules/actions/interior.js';
 import { canRun as dryRun } from './targets.js';
 import { t, N, ctext, name as cname } from '../i18n/index.js';
@@ -147,7 +147,7 @@ export function createInterior({ store, view, avatar, audio = null, toast = () =
     try { code = furnishCode(store.state, def, s, held.id ?? null); } catch { code = ERR.BAD_ARGS; }
     if (!code && !held.id) {
       const p = furnishPrice(store.state, def);
-      if (p.code) code = p.code;
+      if (p.code) code = held.free ? ERR.NOT_FOUND : p.code;       // the partner put it down first
     }
     return { valid: !code, code: code ?? null };
   }
@@ -170,7 +170,7 @@ export function createInterior({ store, view, avatar, audio = null, toast = () =
     const def = furnitureOf(defId);
     if (!def || !store.ready) return false;
     if (!inside) { const r = enter(); if (!r.ok) { toast(r.code, {}); return false; } }
-    held = { def: defId, rot: 0 };
+    held = { def: defId, rot: 0, free: furnishPrice(store.state, def).fromTray === true };   // one of ours: it costs nothing
     spot = null;
     check = null;
     showGhost();
@@ -232,14 +232,18 @@ export function createInterior({ store, view, avatar, audio = null, toast = () =
     const def = furnitureOf(held.def);
     const pos = def.layer === 'wall' ? { wall: spot.wall, at: spot.at } : { x: spot.x, z: spot.z, rot: spot.rot ?? 0 };
     const type = held.id ? 'furnishMove' : 'furnish';
-    const args = held.id ? { id: held.id, ...pos } : { def: held.def, ...pos };
+    // `max`: what it costs on my screen, 0 for the one from our tray (the partner may put it down first: QA v2 r2 D-2)
+    const args = held.id ? { id: held.id, ...pos } : { def: held.def, ...pos, max: held.free ? 0 : furnishPrice(store.state, def).coins };
     const code = dryRun(store, type, args);
-    if (code && code !== ERR.BIG_SPEND) { toast(code, {}); return null; }
+    if (code && !SOFT.has(code)) { toast(code, {}); return null; }
     const res = perform(type, args);
+    if (res?.code === ERR.PRICE) cancel();                 // ours is gone: the card asks about a new one for this very spot
     if (!res || !res.ok) return res;
     audio?.play('furnish', { gain: 0.8 });
-    // another copy of the same piece stays in hand while one can still go down (rugs, lamps); else the hand is empty
-    const again = !held.id && furnishPrice(store.state, def).code === undefined && def.max !== 1;
+    // another copy of the same piece stays in hand while one can still go down (rugs, lamps); else the hand is empty, also
+    // after the last one from our tray: the next tap would buy one with no word (as controller.afterPlaced on the farm)
+    const next = furnishPrice(store.state, def);
+    const again = !held.id && next.code === undefined && def.max !== 1 && !(held.free && !next.fromTray);
     if (!again) { held = null; spot = null; check = null; showGhost(); }
     emit();
     return res;

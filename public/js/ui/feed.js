@@ -18,11 +18,12 @@ import * as CONTENT_ALL from '../../../shared/content/index.js';
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { feedRows, renamedMine } from '../../../shared/rules/feed.js';
 import { h, icon, svgIcon, playerVars, playerMark } from './dom.js';
-import { t, tn, tNodes, fmtNum, fmtDec, ordinal, ctext, N, Q, nameEntry } from '../i18n/index.js';
+import { t, tn, tNodes, fmtNum, fmtDec, fmtDate, ordinal, ctext, N, Q, nameEntry } from '../i18n/index.js';
 import { prep, noteText } from './goal-text.js';
 import { waitingBoxOf } from '../../../shared/rules/actions/coop.js';
 import { dayIndex } from '../../../shared/rules/calendar.js';
 import { LAYOUT_Q } from './layout.js';
+import { beat } from './beat.js';
 
 /** D4 (features#F4, release 1.0): the name of a named animal (farm.names), or null. Pure. */
 export const animalName = (state, id) => (typeof id === 'string' ? state?.farm?.names?.[id]?.name ?? null : null);
@@ -93,6 +94,39 @@ const animalOfSafe = (id) => { try { return CONTENT_ALL.animalOf(id) ?? null; } 
 const an = (en) => (/^[aeiou]/i.test(String(en)) ? 'an' : 'a');
 /** Fair points in tenths: "4.5" / "4,5" (always one decimal, as the feed always said). */
 const pts10 = (p) => `${fmtNum(Math.floor((p ?? 0) / 10))}${fmtDec(1.5).charAt(1)}${(p ?? 0) % 10}`;
+
+/** Version 2: what a step of the festival's ladder gave, in words ("a Sleigh", "2 Light Strings", "4 Acorns"). */
+export function prizeText(give) {
+  if (give?.decor) return give.n > 1 ? prep(t('v2season.prize.any', { d: Q(give.decor, give.n, 'decor') })) : prep(t('v2season.prize.one', { d: defRef(give.decor) }));
+  if (give?.hat) return t('v2season.prize.hat');
+  return tn('common.acorns', give?.acorns ?? 0);
+}
+
+/** Version 2: a deal of the merchant's wagon in words: "3 Golden Seeds", "the Mint coat for one animal". */
+export function dealText(give) {
+  if (give?.goldenSeeds) return tn('v2season.deal.seeds', give.goldenSeeds);
+  if (give?.decor) return prizeText({ decor: give.decor, n: 1 });
+  if (give?.coat) return t('v2season.deal.coat', { coat: coatWord(give.coat) });
+  const q = Object.entries(give?.items ?? {}).map(([id, n]) => prep(t('v2season.prize.any', { d: Q(id, n, 'items') })));
+  return q.length === 2 ? t('v2season.deal.and', { a: q[0], b: q[1] }) : q.join(', ');
+}
+const coatWord = (id) => ctext('coats', id, 'name', id[0].toUpperCase() + id.slice(1));
+
+/** Version 2 (season lane): a festival's rows { k: 'event', what, id, n, q, c } (shared/rules/actions/event.js). */
+/** Winter Lights in the feed: the picture before the line is the drawn one, so its words carry no emoji (QA round 0, 0-8). */
+function festivalLine(row, out) {
+  const f = CONTENT.festivals.get(row.id);
+  if (row.what === 'prize') return out('v2season.feed.prize', { prize: prizeText(f?.ladder.find((s) => s.step === row.n)?.give) }, { icon: 'gift_box' });
+  if (row.what === 'snow') return out('v2season.feed.snow', { n: row.n ?? 1 }, { icon: `snowman_${Math.max(1, Math.min(3, row.n ?? 1))}` });
+  if (row.what === 'snowman') return out('v2season.feed.snowman', {}, { icon: 'snowman_3' });
+  if (row.what === 'end') {
+    const n = row.n ?? 0;
+    return { actor: null, ...line(row.c ? 'v2season.feed.endCoins' : 'v2season.feed.end', { n, ...(row.c ? { c: fmtNum(row.c) } : {}) }, { icon: 'snow_lantern', sys: true }) };
+  }
+  const [m, d] = f?.last ?? [1, 31];
+  const date = fmtDate(Date.UTC(2001, m - 1, d, 12), { day: 'numeric', month: 'long', timeZone: 'UTC' });
+  return { actor: null, ...line('v2season.feed.open', { date }, { icon: 'snowflake', sys: true }) };
+}
 
 // A feed sentence holds its actor in the catalog ('{actor} harvested {q}'): the line on screen puts the farmer's name
 // span there (tNodes); `text` is the sentence without the actor (every Bulgarian and English line starts with it), for
@@ -266,7 +300,8 @@ export function feedText(row, state, me, { notes = true } = {}) {
     case 'expand': return out('feed.expand', { land: defRef(row.def) ?? '' }, { icon: 'hammer' });
     case 'ribbon': {
       const rb = CONTENT.ribbons.get(row.id);
-      return out(rb ? 'feed.ribbon' : 'feed.ribbon.any', rb ? { r: ctext('ribbons', rb.id, 'name', rb.name) } : {}, { icon: 'xp' });
+      // bronze, silver or gold, as the Journal says (it stood twice under itself, QA r1 L1-10)
+      return out(rb ? (row.t >= 1 && row.t <= 3 ? `feed.j.ribbon.${row.t}` : 'feed.ribbon') : 'feed.ribbon.any', rb ? { r: ctext('ribbons', rb.id, 'name', rb.name) } : {}, { icon: 'xp' });
     }
     case 'quest': {
       const qd = CONTENT.quests.get(row.id);
@@ -344,6 +379,8 @@ export function feedText(row, state, me, { notes = true } = {}) {
       }
       if (row.pu) bits.push(t(`feat.pu.a.${row.pu}`));
       const loot = bits.length > 1 ? t('feed.crate.and', { list: bits.slice(0, -1).join(', '), last: bits.at(-1) }) : bits[0];
+      // v2: the crates of a whole absence in one line (shared/rules/feed.js foldCrates)
+      if (row.n > 1) return { actor: null, ...line('v2-life.recap.crates', { n: row.n, loot }, { icon: 'coins' }) };
       if (row.auto || row.by === 'sys') return { actor: null, ...line('feed.crate.auto', { loot }, { icon: 'coins' }) };
       return out('feed.crate', { loot }, { icon: row.item ?? 'coins' });
     }
@@ -358,6 +395,13 @@ export function feedText(row, state, me, { notes = true } = {}) {
       const r = en ? nm(row.def, en) : t('feed.aTreasure');
       return out(row.a ? 'feed.relic.a' : 'feed.relic', { r, ...(row.a ? { n: row.a } : {}) }, { icon: 'acorns' });
     }
+    case 'event': return festivalLine(row, out);
+    case 'wagon': {
+      const give = CONTENT_ALL.WAGON.deals.find((d) => d.id === row.what)?.give;
+      const picked = row.def ? (row.what === 'coat' ? { coat: row.def } : { decor: row.def }) : give;
+      return out('v2season.feed.wagon', { deal: dealText(picked) }, { icon: 'coins' });
+    }
+    case 'soil': return out('v2season.feed.soil', { n: q > 1 ? q : 1 }, { icon: 'golden_soil' });
     // wave 5 (the owners' wish list of 2026-10-05): babies in the pen, the dog that stays home, the bigger land
     case 'pen': {
       // a baby in the pen (rules progress: the pairing farmer's line): "Mia welcomed a newborn calf in the Cow Barn 🍼"
@@ -379,6 +423,16 @@ export function feedText(row, state, me, { notes = true } = {}) {
       if (!row.q) return out('feed.unkeep', { item: itemOf(row.item) ? N(row.item, 'items') : row.item, _name: pluralOf(itemOf(row.item)?.name || row.item || t('feed.things'), 2) }, { icon: row.item });
       return out(isMe(row.by) ? 'feed.keep.you' : 'feed.keep', { q: qOf(row.item, row.q) }, { icon: row.item });
     }
+    // version 2 (rules lane): a "keep N, sell the rest" rule sells shared goods from now on; a machine for the shed
+    case 'auto': {
+      const p = { item: itemOf(row.item) ? N(row.item, 'items') : row.item, _name: pluralOf(itemOf(row.item)?.name || row.item || t('feed.things'), 2) };
+      if (row.off) return out('v2-rules.feed.autoOff', p, { icon: row.item });
+      if (!row.q) return out(isMe(row.by) ? 'v2-rules.feed.autoAll.you' : 'v2-rules.feed.autoAll', p, { icon: row.item });
+      return out(isMe(row.by) ? 'v2-rules.feed.auto.you' : 'v2-rules.feed.auto', { q: qOf(row.item, row.q) }, { icon: row.item });
+    }
+    case 'machine':
+      return out(row.q > 1 ? 'v2-rules.feed.machineTier' : 'v2-rules.feed.machine', { m: N(row.def, 'machines'), tier: row.q, n: row.c ?? 0 },
+        { icon: 'hammer' });
     default: {
       const m = m1bFeedText(row);
       if (m) return { ...m, actor: m.sys ? null : actor, icon: m.icon ?? null, glyph: m.glyph };
@@ -529,9 +583,8 @@ export function createFeed(S) {
     try { localStorage.setItem(GAVE_KEY, JSON.stringify(Object.fromEntries([...seen].filter(([, d]) => d >= day - 1)))); } catch { /* no storage */ }
   });
 
-  store.subscribe('feed', render);
-  // a waiting surprise opened (or shelved): its line trades Show me for the thanks (L2-07)
-  store.subscribe('gifts', render);
+  // 'gifts': a waiting surprise opened (or shelved): its line trades Show me for the thanks (L2-07)
+  beat.on({ store, topics: ['feed', 'gifts'], draw: render, priority: 2 });
 
   // ---- QA r3 L3-03: a phone on its side with a sheet docked right: the lines wrap in the free farm left of it (they
   // ran under the sheet: the corner's 44vw knows nothing of it). Again after the slide-in, on resize, with the fade tick.

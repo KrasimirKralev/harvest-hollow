@@ -10,18 +10,19 @@
 //   chop {id | ids}          the Axe / Hand: a ripe Pine gives Wood (rule 9); debris loses hp, then clears for XP,
 //                            coins (DEBRIS_RULES.coinsPerXp per XP, granted) and its Wood
 import {
-  treeOf, defOf, isLive, itemOf, live, levelFromXp, GROWTH, DEBRIS_RULES, MARKET, TREE_AGE,
+  treeOf, defOf, isLive, itemOf, live, levelFromXp, GROWTH, DEBRIS_RULES, TREE_AGE,
 } from '../../content/index.js';
 import { ERR, SOFT } from '../../net/protocol.js';
 import { V } from '../schema.js';
 import { objectOf, tileOwner } from '../grid.js';
 import { isReady } from '../time.js';
 import {
-  intake, grant, stockOf, overflowOf, barnCap, mulBp, starsOf, masteryEffects, startCutBp, cutMs, planBatch,
+  intake, grant, mulBp, starsOf, masteryEffects, startCutBp, cutMs, planBatch,
   targetsOf, oneTarget, MAX_BATCH, proofDeed, useReceipts, playerPerk,
 } from '../economy.js';
 import { bonusBpNear, effectNear } from './farming.js';
 import { relicLuckBp } from '../relics.js';
+import { strokeRoom, autoSell } from '../auto-sale.js';
 import { pollinated } from './animals.js';
 import { restoreDeed } from './restoration.js';
 import { giantAnchorOf, giantChopCode, giantUnits, giantHpAfterChop, chopGiant, chopHp } from './giant.js';
@@ -179,18 +180,15 @@ function harvestTreeIn(tx, ctx, id) {
   }
 }
 
-function barnRoom(state) {
-  return { room: mulBp(barnCap(state), MARKET.barn.overflowMulBp), held: stockOf(state) + overflowOf(state) };
-}
-
-function planTrees(state, a, ctx) {
-  const b = barnRoom(state);
+export function planTrees(state, a, ctx) {
+  const room = strokeRoom(state);
   return planBatch(targetsOf(a), (id) => {
     const o = objectOf(state, id);
     const c = treeCode(state, o, ctx, false);
     if (c) return c;
-    if (b.held >= b.room) return ERR.STORAGE_FULL;                // the fruit waits on the tree
-    b.held += treeHarvestOf(state, id, ctx).qty;
+    const h = treeHarvestOf(state, id, ctx);
+    if (room.full(h.item)) return ERR.STORAGE_FULL;               // the fruit waits on the tree
+    room.add(h.item, h.qty);
     return null;
   }, SOFT);
 }
@@ -202,7 +200,9 @@ export const harvestTree = {
     return planTrees(state, a, ctx).code;
   },
   apply(tx, a, ctx) {
+    const from = tx.events.length;
     for (const id of planTrees(tx.state, a, ctx).ok) harvestTreeIn(tx, ctx, id);
+    autoSell(tx, ctx, from);
   },
 };
 
@@ -224,7 +224,7 @@ export function chopDamage(o, def, ctx) {
 const chopTargets = (state, ids) => [...new Set(ids.map((id) => giantAnchorOf(state, id) ?? id))];
 
 function planChop(state, a, ctx) {
-  const b = barnRoom(state);
+  const room = strokeRoom(state);
   return planBatch(chopTargets(state, targetsOf(a)), (id) => {
     const o = objectOf(state, id);
     if (isDebris(o)) return null;
@@ -232,15 +232,16 @@ function planChop(state, a, ctx) {
       const c = giantChopCode(state, id, ctx);
       if (c) return c;
       if (giantHpAfterChop(state, id, ctx) <= 0) {                        // this chop fells it: room for the haul
-        if (b.held >= b.room) return ERR.STORAGE_FULL;
-        b.held += giantUnits(state, id, ctx);
+        if (room.full(o.crop.def)) return ERR.STORAGE_FULL;
+        room.add(o.crop.def, giantUnits(state, id));
       }
       return null;
     }
     const c = treeCode(state, o, ctx, true);
     if (c) return c;
-    if (b.held >= b.room) return ERR.STORAGE_FULL;
-    b.held += treeHarvestOf(state, id, ctx).qty;
+    const h = treeHarvestOf(state, id, ctx);
+    if (room.full(h.item)) return ERR.STORAGE_FULL;
+    room.add(h.item, h.qty);
     return null;
   }, SOFT);
 }
@@ -252,6 +253,7 @@ export const chop = {
     return planChop(state, a, ctx).code;
   },
   apply(tx, a, ctx) {
+    const from = tx.events.length;
     for (const id of planChop(tx.state, a, ctx).ok) {
       const o = tx.get(['farm', 'objects', id]);
       if (defOf(o.def)?.kind === 'plot') { chopGiant(tx, ctx, id); continue; }
@@ -277,5 +279,6 @@ export const chop = {
       if (team) Object.assign(ev, { team: true, pair: team });
       tx.emit(ev);
     }
+    autoSell(tx, ctx, from);
   },
 };

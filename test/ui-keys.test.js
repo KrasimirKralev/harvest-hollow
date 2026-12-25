@@ -143,7 +143,7 @@ function clock(start = Date.UTC(2026, 9, 5, 9)) {
   };
 }
 
-test('the keep card: after my first finished guide step (not at load), once a day, never in a modal or Golden Hour, never after "I saved it"', () => {
+test('the keep card: after my first sale (not at load, not over the first sowing), once a day, never in a modal or Golden Hour, never after "I saved it"', () => {
   localStorage.clear();
   const c = clock();
   const sh = shell();
@@ -160,13 +160,22 @@ test('the keep card: after my first finished guide step (not at load), once a da
   sh.emit('fx', { ev: { e: 'tutorialStep', done: true, pid: 'p1', step: 'welcome' } });
   c.advance(60_000);
   assert.equal(sh.opened.length, 0);
-  // my first finished step, while a big panel is open: it waits for the panel to close
+  // my first finished step: the first sowing goes on, the wheat ripens and comes in; nor for my partner's sale
+  sh.emit('fx', { ev: { e: 'tutorialStep', done: true, pid: 'p1', step: 'plant_wheat' } });
+  sh.emit('fx', { ev: { e: 'sold', by: 'p2', item: 'wheat', qty: 10, coins: 20 } });
+  c.advance(60_000);
+  assert.equal(sh.opened.length, 0, 'not over the first sowing and the first harvest');
+  // my first sale, in the Market: it waits for the panel to close, and for a finger on the farm
   sh.panels.set('market', { size: 'wide' });
   sh.open.add('market');
-  sh.emit('fx', { ev: { e: 'tutorialStep', done: true, pid: 'p1', step: 'name_farm' } });
+  sh.emit('fx', { ev: { e: 'sold', by: 'p1', item: 'wheat', qty: 10, coins: 20 } });
   c.advance(20_000);
   assert.equal(sh.opened.length, 0, 'never over a modal panel');
   sh.open.delete('market');
+  document.body.classList.add('farm-stroke');
+  c.advance(10_000);
+  assert.equal(sh.opened.length, 0, 'never under a stroke on the farm');
+  document.body.classList.remove('farm-stroke');
   c.advance(10_000);
   assert.deepEqual(sh.opened.map(([n]) => n), ['keep']);
   // the same day: never again
@@ -195,6 +204,19 @@ test('the keep card: after my first finished guide step (not at load), once a da
   }
   assert.equal(sh.opened.length, 2);
   assert.equal(JSON.parse(localStorage.getItem(`hh.f.${ID}.keySave`)).saved, true, 'remembered for this farm');
+});
+
+test('the keep card: no sale after the first step: it comes a few minutes later, once', () => {
+  localStorage.clear();
+  const c = clock();
+  const sh = shell();
+  F.session.secret = SECRET;
+  K.createKeepUi(sh.S, { now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
+  sh.emit('fx', { ev: { e: 'tutorialStep', done: true, pid: 'p1', step: 'plant_wheat' } });
+  c.advance(3 * 60_000);
+  assert.equal(sh.opened.length, 0);
+  c.advance(2 * 60_000);
+  assert.deepEqual(sh.opened.map(([n]) => n), ['keep']);
 });
 
 test('a farmer who played before this card existed sees it a while into a visit (no guide step needed)', () => {

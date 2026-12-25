@@ -1,26 +1,25 @@
 // The landing page's living farm (public/landing.html, the orb): a short silent loop of the real 3D farm, slowly
-// orbiting, recorded from the game itself. A multi-mode host on --port (default 4133) with the level-12 QA fixture farm
-// (test/fixtures/save-m1a-l12.json, as tools/landing-assets.mjs stages it), one headless Chrome:
-//   1. the farm page, every HUD layer hidden, a fixed sky (--hour, sunny), the camera on the farm's heart;
+// orbiting, recorded from the game itself. A multi-mode host on --port (default 4133) with the staged winter farm of
+// tools/landing-farm.mjs (invented names, nobody's save), one headless Chrome on the machine's own GPU:
+//   1. the farm page, every HUD layer hidden, a fixed winter sky (--phase, --k), the camera on the farm's heart;
 //   2. a virtual clock drives the game's animation loop: each captured frame is exactly 1/fps of game time later and the
-//      camera has turned 360/frames degrees, however slowly SwiftShader renders (so the loop is seamless and smooth);
+//      camera has turned 360/frames degrees, however slowly the machine renders (so the loop is seamless and smooth);
 //   3. the frames are played into a canvas at the real frame rate and recorded by Chrome's own MediaRecorder: WebM (VP9)
 //      for Chrome, Firefox and Android, MP4 (H.264) for Safari; outside the orb's circle each frame is one flat colour,
 //      which costs the encoder nothing. No ffmpeg, no image dependency.
 // Writes public/assets/landing/farm-orbit.webm, farm-orbit.mp4 and the poster farm-orbit.webp (the first frame).
 //
-//   node tools/landing-video.mjs [--port 4133] [--frames 360] [--fps 24] [--size 480] [--hour 18.08]
-//        [--dist 1.35] [--tilt 0] [--kbps 600] [--kbps-mp4 1000] [--preview ['h,d,t;h,d,t']]
+//   node tools/landing-video.mjs [--port 4133] [--frames 360] [--fps 24] [--size 480] [--phase night] [--k 0.25]
+//        [--dist 64] [--tilt -6] [--kbps 420] [--kbps-mp4 800] [--preview ['phase,k,d,t;phase,k,d,t']]
 //        [--reuse]
-//        --preview: a few stills (hour, distance factor, tilt) to .scratch/landing-video/, no video
+//        --preview: a few stills (phase, how far into it, distance, tilt) to .scratch/landing-video/, no video
 //        --reuse: encode the frames of the last run again (.scratch/landing-video/frames), e.g. at another --kbps
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { CHROME, hostFarm } from './landing-farm.mjs';
+import { scratchDir } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -33,61 +32,21 @@ const FRAMES = Number(args.frames || 360);
 const FPS = Number(args.fps || 24);
 const SIZE = Number(args.size || 480);             // the video's side (px); the game renders at 1.75x and is scaled down
 const RENDER = Math.round(SIZE * 1.75);
-const HOUR = Number(args.hour ?? 18.08);           // the game's light a few minutes before dusk: warm, still bright
-const DIST = Number(args.dist || 1.35);            // a zoom factor on the default distance (> 1: farther)
-const TILT = Number(args.tilt || 0);               // extra tilt, degrees
+const PHASE = String(args.phase || 'night');        // the game's light: 'day' | 'dusk' | 'night' ...
+const K = Number(args.k ?? 0.25);                   // ... and how far into it, 0..1
+const DIST = Number(args.dist || 64);              // the camera's distance
+const TILT = Number(args.tilt ?? -6);              // extra tilt, degrees
 // MediaRecorder's VP9 lands a little under its target; Chrome's software H.264 lands far under (and looks blocky at the
 // same number), so each codec has its own
-const KBPS = { webm: Number(args.kbps || 600), mp4: Number(args['kbps-mp4'] || 1000) };
+const KBPS = { webm: Number(args.kbps || 420), mp4: Number(args['kbps-mp4'] || 800) };
 const OUT = path.join(ROOT, 'public', 'assets', 'landing');
 const SCRATCH = path.join(ROOT, '.scratch', 'landing-video');
-const FILL = '#2A1458';                            // outside the circle (never seen: the orb clips it)
-const GRADE = 'saturate(1.14) contrast(1.05)';     // a touch more colour for the page's sunset
+const FILL = '#54719A';                            // outside the circle (never seen: the globe clips it)
+const GRADE = 'saturate(1.08) contrast(1.03)';     // a touch more colour at this size
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(SCRATCH, { recursive: true });
 
-let server = null;
-let serverLog = '';
-async function startServer(dataDir) {
-  serverLog = '';
-  server = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), HH_MODE: 'multi', HH_DATA_DIR: dataDir,
-    HH_DEV: '1', NODE_ENV: 'development', HH_TZ: 'Europe/Sofia', HH_FARM_IDLE_MS: '3600000' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  server.stdout.on('data', (d) => { serverLog += d; });
-  server.stderr.on('data', (d) => { serverLog += d; });
-  for (let i = 0; i < 150 && !serverLog.includes('running at') && server.exitCode === null; i++) await sleep(100);
-  if (!serverLog.includes('running at')) throw new Error(`server did not start: ${serverLog.slice(-800)}`);
-}
-async function stopServer() {
-  const s = server;
-  server = null;
-  if (!s || s.exitCode !== null) return;
-  s.kill('SIGTERM');
-  await new Promise((r) => s.once('exit', r));
-}
-
-/** A farm made through the API, then its save replaced by the fixture (two farmers, fresh tokens). */
-async function fixtureFarm(dataDir) {
-  await startServer(dataDir);
-  const res = await fetch(`http://localhost:${port}/api/farms`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-  const { id } = await res.json();
-  await stopServer();
-  const dir = path.join(dataDir, 'farms', id);
-  for (const f of fs.readdirSync(dir)) if (/journal|^backups?$/.test(f)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
-  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/save-m1a-l12.json'), 'utf8'));
-  const st = fx.state;
-  st.players.p1.name = 'Ana';
-  st.players.p2.name = 'Leo';
-  st.farm.name = 'Willow Creek';
-  const tokens = { p1: crypto.randomBytes(32).toString('hex'), p2: crypto.randomBytes(32).toString('hex') };
-  const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
-  const at = fx.now ?? Date.now();
-  fs.writeFileSync(path.join(dir, 'farm.json'), JSON.stringify({ schema: st.schema, savedAt: at, version: st.meta.version, state: st,
-    server: { auth: { p1: { tokenHash: hash(tokens.p1) }, p2: { tokenHash: hash(tokens.p2) } }, clients: {}, clock: { lastNow: at } } }));
-  const metaFile = path.join(dir, 'farm-meta.json');
-  fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf8')), members: 2, reserve: null, lastSeenAt: Date.now() }));
-  await startServer(dataDir);
-  return { id, tokens };
-}
+let host = null;
 
 /**
  * A virtual clock for the page, off until __vt.start(): performance.now() and requestAnimationFrame then answer to
@@ -135,25 +94,33 @@ async function farmPage(browser, farm) {
   await page.evaluateOnNewDocument(virtualClock);
   await page.goto(`http://localhost:${port}/f/${farm.id}?quality=high`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => Boolean(window.__hh?.pid && window.__hh.controller && window.__hh.state), { timeout: 120_000 });
-  // nothing but the world: no HUD, panels, cards, labels or the farmers' name tags
+  // nothing but the world: no HUD, panels or cards (the farmer's own small tag is part of the world and stays)
   await page.addStyleTag({ content: 'body > :not(#world) { visibility: hidden !important; }' });
   return page;
 }
 
-/** The camera on the farm's heart (fields, farmhouse, barn, the animals), at `hour` on a sunny day. */
-async function stage(page, { hour, dist, tilt }) {
-  const at = new Date();
-  at.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0);
-  await page.evaluate((t, d, tl) => {
-    const v = window.__hh.view;
-    window.__hh.ui.panels.closeAll();
-    v.setWeather?.('sunny');
-    v.setClock?.(t);
+/** The camera on the farm's heart (the field, the farmhouse, the workshops, the pens), in a clear winter light. */
+async function stage(page, { phase, k, dist, tilt }) {
+  await page.evaluate(async (want, at, d, tl) => {
+    const { phaseAt } = await import('/js/render/daynight.js');
+    const h = window.__hh;
+    const v = h.view;
+    h.ui.panels.closeAll();
+    const now = h.serverNow();
+    let best = now;
+    let off = Infinity;
+    for (let t = now; t < now + 40 * 60_000; t += 5000) {
+      const p = phaseAt(t);
+      if (p.phase === want && Math.abs(p.k - at) < off) { off = Math.abs(p.k - at); best = t; }
+    }
+    v.setSeason('winter');
+    v.setWeather('sunny');
+    v.setClock(best);
     v.camera.resetOrbit?.();
-    v.focus(27, 32.5);
-    if (d !== 1) v.camera.zoom(d);
+    v.focus(29.5, 33.5);
+    v.camera.zoom(d / v.camera.get().dist);
     if (tl) v.camera.orbit(0, (tl * Math.PI) / 180);
-  }, at.getTime(), dist, tilt);
+  }, phase, k, dist, tilt);
   await sleep(3500);
 }
 
@@ -165,20 +132,22 @@ const twoFrames = (page) => page.evaluate(() => new Promise((r) => {
 
 async function preview(page) {
   const out = [];
-  const set = typeof args.preview === 'string' ? args.preview.split(';').map((s) => s.split(',').map(Number))
-    : [[HOUR, DIST, TILT], [HOUR - 1, DIST, TILT], [HOUR + 0.5, DIST, TILT], [HOUR, DIST * 0.8, TILT], [HOUR, DIST * 1.25, TILT], [HOUR, DIST, TILT + 8]];
-  for (const [hour, dist, tilt] of set) {
-    await stage(page, { hour, dist, tilt });
-    const f = path.join(SCRATCH, `preview-h${hour}-d${dist.toFixed(2)}-t${tilt}.jpg`);
+  await stage(page, { phase: PHASE, k: K, dist: DIST, tilt: TILT });
+  await sleep(15_000);
+  const set = typeof args.preview === 'string' ? args.preview.split(';').map((s) => s.split(','))
+    : [[PHASE, K, DIST, TILT], ['dusk', 0.6, DIST, TILT], ['day', 0.35, DIST, TILT], [PHASE, K, DIST * 0.8, TILT], [PHASE, K, DIST * 1.25, TILT], [PHASE, K, DIST, TILT + 8]];
+  for (const [phase, k, dist, tilt] of set.map(([p, ...n]) => [p, ...n.map(Number)])) {
+    await stage(page, { phase, k, dist, tilt });
+    const f = path.join(SCRATCH, `preview-${phase}-${k}-d${dist}-t${tilt}.jpg`);
     fs.writeFileSync(f, await frameShot(page));
     out.push(path.relative(ROOT, f));
-    await page.evaluate((d, tl) => { if (d !== 1) window.__hh.view.camera.zoom(1 / d); if (tl) window.__hh.view.camera.orbit(0, (-tl * Math.PI) / 180); }, dist, tilt);
   }
   return out;
 }
 
 async function record(page, dir) {
-  await stage(page, { hour: HOUR, dist: DIST, tilt: TILT });
+  await stage(page, { phase: PHASE, k: K, dist: DIST, tilt: TILT });
+  await sleep(15_000);                                   // roofs outside the first view get their snow one after another
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   await page.evaluate(() => window.__vt.start());
@@ -277,16 +246,15 @@ async function encode(browser, dir) {
 }
 
 let browser;
-const dataDir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'hh-landing-video-'));
+const dataDir = scratchDir('hh-landing-video-');
 try {
-  browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
-    args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio'] });
+  browser = await puppeteer.launch(CHROME);
   const dir = path.join(SCRATCH, 'frames');
   let result;
   if (args.reuse) result = { kb: await encode(browser, dir) };
   else {
-    const farm = await fixtureFarm(dataDir);
-    const page = await farmPage(browser, farm);
+    host = await hostFarm({ port, dataDir });
+    const page = await farmPage(browser, host);
     await sleep(4000);
     if (args.preview) result = { preview: await preview(page) };
     else {
@@ -297,10 +265,9 @@ try {
   }
   console.log(JSON.stringify({ ok: true, ...result }));
 } catch (err) {
-  console.log(JSON.stringify({ ok: false, error: String(err && err.stack || err), server: serverLog.slice(-1200) }));
+  console.log(JSON.stringify({ ok: false, error: String(err && err.stack || err), server: host?.log().slice(-1200) ?? '' }));
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close().catch(() => {});
-  await stopServer();
-  fs.rmSync(dataDir, { recursive: true, force: true });
+  await host?.stop();
 }

@@ -196,7 +196,7 @@ export function flagButton(ctx, state, flagBy, { type, args, title = t('weekly.f
     title: tip,
     dataset: { flag: JSON.stringify(args) },
     on: { click: (e) => { e.stopPropagation(); if (!off) ctx.act(type, args); } } },
-  owner ? playerMark(owner, state.players[owner]) : '⚑', text);
+  owner ? playerMark(owner, state.players[owner]) : '⚑ ', text);
 }
 
 /** The body of a system that is not open on this farm yet (locked by level, or not in this build). */
@@ -329,6 +329,8 @@ export function medalArt(metal, rank = '', size = 56, { dim = false } = {}) {
     metal === 'platinum'
       ? sv('path', { d: 'M28 30 l2.9 6 6.6 .9 -4.8 4.6 1.2 6.5 -5.9 -3.1 -5.9 3.1 1.2 -6.5 -4.8 -4.6 6.6 -.9 z',
         fill: '#9B6BD6', stroke: ink, 'stroke-width': 1.3, 'stroke-linejoin': 'round' })
+      // nothing won: a seedling on the face, never a blank disc like a picture that did not load (QA r3 D3-7)
+      : metal === 'none' ? sv('path', { d: 'M28 49 v-9 M28 41 q-9 1 -10 -8 q9 -1 10 8 M28 39 q0 -9 10 -9 q0 9 -10 9', fill: '#8DBB4C', stroke: ink, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' })
       : (rank ? sv('text', { x: 28, y: 45.5, 'text-anchor': 'middle', class: 'wk-medal-rank', fill: ink }, rank) : null),
   );
   return svg;
@@ -554,7 +556,7 @@ export const ceremonyPanel = {
     fill(body,
       h('div.wk-cere', { dataset: { metal: c.metal } },
         h('div.wk-cere-art', h('img', { src: assetUrl('/assets/art/quests/g_600.webp'), alt: '', decoding: 'async' }),
-          h('div.wk-cere-medal', medalArt(c.metal, c.rank, 112, { dim: !won }))),
+          h('div.wk-cere-medal', medalArt(c.metal, c.rank, 112))),
         ctx.args.catchUp ? h('p.wk-cere-away', t('weekly.cere.away')) : null,
         h('h2.wk-cere-title', won ? t('weekly.cere.medal', { medal: c.name }) : t('weekly.cere.goodTry')),
         h('p.wk-cere-lead', lead),
@@ -639,19 +641,24 @@ export function installWeekly(ui, deps = {}) {
 function startCeremony(ui, store) {
   let live = false;
   const shownW = new Set();
-  const check = () => {
+  const due = () => {
     const st = store.state;
-    if (!st || !ui.panels.has('fairCeremony')) return;
-    const now = store.now();
-    if (!ceremonyDue(st, store.pid, now) || ui.panels.isOpen('fairCeremony')) return;
+    if (!st || !ui.panels.has('fairCeremony') || !ceremonyDue(st, store.pid, store.now()) || ui.panels.isOpen('fairCeremony')) return null;
     // the oldest unseen one first; its markSeen moves the queue on and the next change opens the next (QA2 RC-14)
     const w = unseenOf(st, store.pid)[0]?.w ?? st.farm.fair.last.w;
-    if (shownW.has(w)) return;                       // once per week and page, even if its markSeen did not land
+    return shownW.has(w) ? null : w;                 // once per week and page, even if its markSeen did not land
+  };
+  const show = () => {
+    const w = due();
+    if (w === null) return;
     shownW.add(w);
     ui.panels.open('fairCeremony', { w, catchUp: !live }, { stack: true });
     live = false;
     if (has('markSeen')) store.act('markSeen', { kind: 'fair', id: String(w) });
   };
+  // Sunday 20:00 comes under a sweeping finger and over an object in the hand: the sheet waits for both (QA r3 D3-2). Over the
+  // Fair's own sheet it comes at once: that farmer is waiting for it
+  const check = () => { if (due() !== null) (ui.whenIdle ?? ((k, fn) => fn()))('fair', show, { over: 'fair' }); };
   const offs = [
     store.on('celebrate', ({ ev } = {}) => { if (ev && ev.e === 'fairCeremony') { live = !ev.catchUp; queueMicrotask(check); } }),
     store.on('change', (ch) => { if (ch.source !== 'local' && (ch.topics.has('fair') || ch.topics.has('*'))) setTimeout(check, 0); }),
@@ -665,7 +672,7 @@ function startCeremony(ui, store) {
 const has = (type) => pick(type) === type;
 
 /** Recompute the weekly badges on farm changes, at most every 400 ms (a drag-paint stroke fires dozens). */
-function startWeeklyBadges(ui, store, fns) {
+export function startWeeklyBadges(ui, store, fns) {
   let t = 0;
   const run = () => {
     t = 0;

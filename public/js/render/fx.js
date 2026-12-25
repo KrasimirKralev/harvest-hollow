@@ -42,14 +42,16 @@
 //                               are warm gold with a cream core (visual-05); objects-view sets three per ripe plot
 // fx.rain(intensity 0..1, { strength, near, wind }?) / fx.setFocus(x, z)   streak rain around the camera target (metres);
 //                               wave 4: strength (drizzle 0.45 .. downpour 1), the near layer's centre, the wind's slant;
-//                               fx.setEaves(fn) roofs and canopies drip
+//                               fx.setEaves(fn) roofs and canopies drip; show 0..1 fades what falls (the farm at rest)
 // fx.setMe(pid) / fx.setLocator(fn(pid) -> {x, y} | null)      partner flights end at their avatar
 // fx.setTargets({ barn, coins, acorns, xp })                   HUD targets (selector or Element)
 // fx.setMotion('full' | 'reduced' | 'still') / fx.setQuality('high' | 'medium' | 'low')
+// fx.snow(k, opts)             version 2: snowfall (snowfall.js)
 // fx.recipe(name, fn(fx, ev, pos, meta)) / fx.stats() -> { particles, ambient, floaters, flights, twinkles }
 // fx.warmup(on) / fx.materials()   shader warm-up at boot (render/index.js): every lazily created mesh exists,
 //                               hidden, so renderer.compileAsync() compiles its program before the first harvest
-// Arrivals dispatch window 'hh:fly-arrive' { detail: { kind, item, qty, by, local } } (the UI rolls counters).
+// Arrivals dispatch window 'hh:fly-arrive' { detail: { kind, item, qty, by, local, i?, of? } } (the UI rolls counters;
+// a stream's landings say which of how many they are: fly(…, { part: [i, of] }), and the counter ticks with each).
 //
 // Release 1.0 (life-feel, rel-life-feel.md):
 //   createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 }?)  (the 4th argument is additive)
@@ -69,9 +71,14 @@
 import * as THREE from 'three';
 import { CONTENT, TREE_AGE, cropOf, itemOf } from '../../../shared/content/index.js';
 import { TILE_M, WORLD_TILES } from '../../../shared/content/config.js';
-import { iconUrl } from './icons.js';
+import { iconUrl, setIcon } from './icons.js';
 import { loadTexture } from './assets.js';
 import { EASE, createTweener } from './tweens.js';
+import { createSnowfall } from './snowfall.js';
+import { WORLD } from './world-uniforms.js';
+import { createJuice } from './juice.js';
+import { spread } from './stage.js';
+import { RUN_GAP_S, comboRadius, markLevel, markPassed } from '../game/combo.js';
 import { t, tn, Q, name as cname, ctext, lang } from '../i18n/index.js';
 
 // ---------------------------------------------------------------------------------------------------
@@ -80,7 +87,8 @@ export const ATLAS = Object.freeze({ sparkle: 0, glow: 1, leaf: 2, petal: 3, dus
   coin: 9, note: 10, snow: 11, ring: 12, dirt: 13, star: 14, streak: 15 });
 const ADDITIVE = new Set(['sparkle', 'glow', 'star', 'ring']);
 export const CAPS = Object.freeze({ high: 768, medium: 512, low: 256 });   // two pools: <= 1536 live (GDD §8.6 budget 1500)
-export const DEFAULT_TARGETS = Object.freeze({ barn: '#hud-barn-pill', coins: '#hud-coins-pill', acorns: '#hud-acorns-pill', xp: '#hud-level-star' });
+// (v2: a phone has no Barn pill, its Barn is a button of the dock: the first of the two that is on screen)
+export const DEFAULT_TARGETS = Object.freeze({ barn: ['#hud-barn-pill', '#dock [data-dock="barn"]'], coins: '#hud-coins-pill', acorns: '#hud-acorns-pill', xp: '#hud-level-star' });
 
 /** Ring-buffer slot allocator over `cap` slots: returns the next `n` indices (oldest overwritten). */
 export function createRing(cap) {
@@ -256,7 +264,7 @@ function drawAtlas() {
     g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 7; g.beginPath(); g.arc(0, 0, 32, 0, 7); g.stroke();
   });
   cell(ATLAS.note, () => { g.fillStyle = '#fff'; g.beginPath(); g.ellipse(-10, 26, 20, 15, -0.4, 0, 7); g.fill(); g.fillRect(4, -40, 9, 66); g.fillRect(4, -40, 30, 10); });
-  cell(ATLAS.snow, () => { g.strokeStyle = '#fff'; g.lineWidth = 9; g.lineCap = 'round'; for (let k = 0; k < 3; k++) { g.rotate(Math.PI / 3); g.beginPath(); g.moveTo(-44, 0); g.lineTo(44, 0); g.stroke(); } });
+  cell(ATLAS.snow, () => { g.strokeStyle = '#fff'; g.lineWidth = 8; g.lineCap = 'round'; for (let k = 0; k < 6; k++) { g.rotate(Math.PI / 3); g.beginPath(); g.moveTo(0, 0); g.lineTo(54, 0); g.moveTo(30, 0); g.lineTo(46, 15); g.moveTo(30, 0); g.lineTo(46, -15); g.stroke(); } });
   cell(ATLAS.ring, () => { g.strokeStyle = '#fff'; g.lineWidth = 10; g.beginPath(); g.arc(0, 0, 50, 0, 7); g.stroke(); });
   cell(ATLAS.dirt, () => { g.fillStyle = '#fff'; g.beginPath(); for (let k = 0; k < 7; k++) { const a = (k / 7) * 6.28; const r = 26 + (k % 2) * 10; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill(); });
   cell(ATLAS.star, () => {
@@ -354,7 +362,11 @@ export function slipSpot(x, y, w = 0, h = 0, rise = 0, bar = null, vw = globalTh
   return [x, y];
 }
 
-export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {}) {
+/**
+ * `renderer` (the view gives it): the pops, the flights that start on the farm and the harvest's show are drawn by the juice
+ * layer (juice.js) in one instanced draw; without it (tests) they are the DOM flights that a button's reward uses.
+ */
+export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000, renderer = null, size = null } = {}) {
   const uTime = { value: 0 };
   const atlas = drawAtlas();
   let cap = CAPS.high;
@@ -369,7 +381,6 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   const recipes = new Map();
   const v3 = new THREE.Vector3();
   const rand = () => Math.random();          // cosmetic only: each screen may scatter its own particles
-  let streak = { n: 0, at: -10 };            // drag-paint streak (every 10th harvest: a sparkle burst)
 
   // -------------------------------------------------------------------------------------------------
   // particles
@@ -535,7 +546,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   // between its head and its tail projected to the screen, fading toward the tail like motion blur. A drizzle is
   // fewer, shorter, thinner drops; a downpour the full count.
   const RAIN_VS = /* glsl */`
-  uniform float uTime; uniform vec3 uFocus; uniform float uBox; uniform vec3 uNear; uniform float uStrength; uniform vec2 uSlant;
+  uniform float uTime; uniform vec3 uFocus; uniform float uBox; uniform vec3 uNear; uniform float uStrength; uniform vec2 uSlant; uniform float uShow;
   attribute vec4 aSeed;
   varying float vA; varying vec2 vQ;
   void main() {
@@ -565,16 +576,17 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     mv.xy += n * position.x * w;
     gl_Position = projectionMatrix * mv;
     vQ = vec2( position.x * 2.0, position.y + 0.5 );
-    vA = ( near ? 0.16 : 0.2 + 0.3 * aSeed.w ) * ( 0.65 + 0.35 * uStrength );
+    vA = uShow * ( near ? 0.16 : 0.2 + 0.3 * aSeed.w ) * ( 0.65 + 0.35 * uStrength );
   }`;
   const RAIN_FS = /* glsl */`varying float vA; varying vec2 vQ;
   void main() { float k = ( 1.0 - vQ.y * vQ.y ) * ( 1.0 - 0.45 * vQ.x * vQ.x ); gl_FragColor = vec4( 0.8, 0.87, 0.97, vA * k ); }`;
   const rain = { mesh: null, intensity: 0, strength: 1, focus: { value: new THREE.Vector3(64, 0, 64) }, near: { value: new THREE.Vector3(64, 20, 64) },
-    slant: { value: new THREE.Vector2(0.12, 0.05) }, uStrength: { value: 1 }, max: 1600, splashAcc: 0, dripAcc: 0, eaves: null };
-  function setRain(intensity, { strength = rain.strength, near = null, wind = null } = {}) {
+    slant: { value: new THREE.Vector2(0.12, 0.05) }, uStrength: { value: 1 }, uShow: { value: 1 }, max: 1600, splashAcc: 0, dripAcc: 0, eaves: null };
+  function setRain(intensity, { strength = rain.strength, near = null, wind = null, show = rain.uShow.value } = {}) {
     rain.intensity = Math.max(0, Math.min(1, intensity || 0));
     rain.strength = Math.max(0.2, Math.min(1.2, strength));
     rain.uStrength.value = rain.strength;
+    rain.uShow.value = show;
     if (near) rain.near.value.copy(near);
     if (wind) rain.slant.value.set(wind.x, wind.z);
     if (rain.intensity > 0 && !rain.mesh) {
@@ -585,7 +597,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       const seed = new Float32Array(rain.max * 4);
       for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
       geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4));
-      const mat = new THREE.ShaderMaterial({ uniforms: { uTime, uFocus: rain.focus, uBox: { value: 70 }, uNear: rain.near, uStrength: rain.uStrength, uSlant: rain.slant },
+      const mat = new THREE.ShaderMaterial({ uniforms: { uTime, uFocus: rain.focus, uBox: { value: 70 }, uNear: rain.near, uStrength: rain.uStrength, uSlant: rain.slant, uShow: rain.uShow },
         vertexShader: RAIN_VS, fragmentShader: RAIN_FS, transparent: true, depthWrite: false, side: THREE.DoubleSide });
       rain.mesh = new THREE.Mesh(geo, mat);
       rain.mesh.frustumCulled = false;
@@ -593,16 +605,26 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       layer.add(rain.mesh);
     }
     if (rain.mesh) {
-      rain.mesh.visible = rain.intensity > 0;
+      rain.mesh.visible = rain.intensity > 0 && show > 0;
       // a drizzle draws about half the drops of a downpour
       rain.mesh.geometry.instanceCount = Math.round(rain.max * rain.intensity * Math.min(1, 0.35 + 0.65 * rain.strength) * (cap / CAPS.high));
     }
+  }
+
+  // version 2 (R8): snowfall (snowfall.js), the winter weather's own draw
+  const snow = createSnowfall({ layer, uTime, uNight: WORLD.uNight });
+  let snowK = 0;
+  function setSnow(intensity, opts = {}) {
+    snowK = motion === 'still' ? 0 : Math.max(0, Math.min(1, intensity || 0));
+    snow.set(snowK, { ...opts, motion });
   }
 
   // -------------------------------------------------------------------------------------------------
   // DOM: floaters and flights
   const floaters = [];
   const OUTLINE = '2px 0 0 #5A3418,-2px 0 0 #5A3418,0 2px 0 #5A3418,0 -2px 0 #5A3418,1.5px 1.5px 0 #5A3418,-1.5px 1.5px 0 #5A3418,1.5px -1.5px 0 #5A3418,-1.5px -1.5px 0 #5A3418,0 4px 0 rgba(60,30,10,.45)';
+  let few = false;
+  const FEW_WORDS = 4;
   function float(pos, text, { color = '#ffffff', size = 1.25, rise = 48, delay = 0, icon = null, life = 900, dy = 0, kind = null, style = null, ms = null } = {}) {
     if (!pos) return;
     // S7 (feel#7): a refusal's reason is ink on a paper slip at the object for 1.4 s (`kind: 'why'` from the controller)
@@ -610,6 +632,8 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     if (paper) { color = '#3E2612'; size = 0.95; rise = 16; life = ms ?? 1400; }
     const s = toScreenM(pos.x, pos.z, (pos.y || 0) + 1.6);
     if (!s.visible) return;
+    // v2 (moments): while many things come in at once the words are a taste of it, not a list over the farm
+    if (few && !paper && floaters.filter((x) => x.busy).length >= FEW_WORDS) return;
     let f = floaters.find((x) => !x.busy);
     if (!f) {
       if (floaters.length >= 24) return;
@@ -634,7 +658,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       : { textShadow: OUTLINE, background: '', padding: '', borderRadius: '', fontWeight: '800', boxShadow: '' });
     if (icon) {
       const img = document.createElement('img');
-      img.src = iconUrl(icon, 64); img.alt = ''; img.width = 26; img.height = 26;
+      setIcon(img, icon, 64); img.alt = ''; img.width = 26; img.height = 26;
       f.inner.appendChild(img);
     }
     f.inner.appendChild(document.createTextNode(text));
@@ -648,9 +672,12 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     f.inner.style.maxWidth = paper ? `${innerWidth - 16}px` : '';
     let x = s.x;
     let y = s.y + dy;
-    // (its pop scales it to 1.15)
-    const sw = (f.inner.offsetWidth || 0) * (bouncy ? 1.15 : 1);
+    // only a slip needs its real size (it wraps, and keeps clear of the bars): reading it lays the page out, and a "+1"
+    // floater per plot did that 40 times a stroke for a number nothing used (v2, S1). (its pop scales it to 1.15)
+    const sw = paper ? (f.inner.offsetWidth || 0) * (bouncy ? 1.15 : 1) : 0;
     if (paper) [x, y] = slipSpot(x, y, sw, f.inner.offsetHeight || 0, bouncy ? rise : 0, barRect(), innerWidth, floorY(x - sw / 2, x + sw / 2));
+    // long words (Bulgarian crops) over a plot near the edge stay on the screen; their width is an estimate, never a layout
+    else if (text.length > 8) { const half = Math.min(innerWidth / 2 - 4, text.length * size * 5.6); x = Math.max(half + 4, Math.min(innerWidth - half - 4, x)); }
     f.outer.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -100%)`;
     f.anim = f.inner.animate(bouncy ? [
       { transform: 'translateY(0) scale(0.6)', opacity: 0 },
@@ -700,7 +727,8 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   }
   const flights = [];
   let flying = 0;
-  const centres = new Map();          // HUD target key -> { at, point, el } (qa2 CL-05: one layout read per 400 ms)
+  const centres = new Map();          // HUD target key -> { at, point, el } (qa2 CL-05: one layout read per 400 ms; v2: per
+                                      // 1.5 s, a drag over a field flies all the time and the pills stand still)
   globalThis.addEventListener?.('resize', () => centres.clear());
   function resolveTarget(to, kind, meta) {
     if (isEl(to)) return { point: centerOf(to), el: to, own: true };
@@ -712,16 +740,30 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     const key = typeof to === 'string' ? to : targetFor(kind);
     const now = performance.now();
     const hit = centres.get(key);
-    if (hit && now - hit.at < 400 && (!hit.el || hit.el.isConnected)) return hit;
+    if (hit && (!hit.el || hit.el.isConnected)) {
+      if (now - hit.at < 1500) return hit;
+      // (v2) an older place still serves; it is measured again between frames, never inside a stroke's
+      if (juice && now - hit.at < 20_000) {
+        if (!hit.again) hit.again = setTimeout(() => { centres.delete(key); resolveTarget(key, null, null); }, 60);
+        return hit;
+      }
+    }
     const sel = targets[key];
-    const el = isEl(sel) ? sel : (typeof sel === 'string' && typeof document !== 'undefined' ? document.querySelector(sel) : null);
+    const el = isEl(sel) ? sel : typeof document === 'undefined' ? null
+      : [].concat(sel ?? []).map((q) => (isEl(q) ? q : document.querySelector(q))).find((e) => e?.getClientRects().length) ?? null;
     const out = el && el.getClientRects().length ? { point: centerOf(el), el, hud: true } : { point: null, el: null, hud: true };
     centres.set(key, { ...out, at: now });
     return out;
   }
   function centerOf(el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
 
-  function fly(kind, from, { qty = 1, to = null, by = null, local = true, delay = 0, item = null, size = 40, fromEl = null } = {}) {
+  function fly(kind, from, { qty = 1, to = null, by = null, local = true, delay = 0, item = null, size = 40, fromEl = null, part = null } = {}) {
+    // (v2) from a spot on the farm to a counter: the juice layer's (a stream comes as one flight with `part` [i, n])
+    if (juice && drawn && from && from.isVector3 && !(isEl(fromEl) && fromEl.isConnected !== false) && !isEl(to) && !(to && typeof to === 'object')) {
+      const o = { qty, by, local, delay: delay / 1000, item: item || (targetFor(kind) === 'barn' ? kind : targetFor(kind)), kind: typeof to === 'string' ? to : targetFor(kind) };
+      if (o.kind === 'barn') juice.produce(o.item, from, o); else juice.coins(from, { ...o, n: 1, size: 26 });
+      return;
+    }
     let start = from;
     if (isEl(from)) start = from.isConnected === false ? null : centerOf(from);
     else if (from && from.isVector3) { const s = toScreenM(from.x, from.z, from.y || 0); if (!s.visible) start = null; else start = s; }
@@ -746,7 +788,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     } else if (f.outer.parentNode !== flightLayer()) flightLayer().appendChild(f.outer);
     f.busy = true;
     flying++;
-    f.img.src = iconUrl(icon, 64);
+    setIcon(f.img, icon, 64);
     f.img.width = size; f.img.height = size;
     f.img.style.marginLeft = `${-size / 2}px`; f.img.style.marginTop = `${-size / 2}px`;
     const end = point || { x: start.x, y: start.y - 60 };
@@ -766,81 +808,35 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       // of its own (a purchase's coin to the bought card) bumps its target here
       if (el && own && motion !== 'still') el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.15)', offset: 0.4 }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' });
       // only an arrival AT a HUD pill is one (a spend's coin to a card, a feed flying to an animal is not a gain landing)
-      if (hud) try { dispatchEvent(new CustomEvent('hh:fly-arrive', { detail: { kind: typeof to === 'string' ? to : targetFor(kind), item: icon, qty, by, local } })); } catch { /* no window in tests */ }
+      if (hud) try { dispatchEvent(new CustomEvent('hh:fly-arrive', { detail: { kind: typeof to === 'string' ? to : targetFor(kind), item: icon, qty, by, local, ...(part ? { i: part[0], of: part[1] } : {}) } })); } catch { /* no window in tests */ }
     };
   }
 
   // -------------------------------------------------------------------------------------------------
-  // produce pop: a billboard of the item icon launches, bounces once, then flies to the HUD
-  const pops = [];
-  // a soft round placeholder while an icon texture loads (a square sprite looks broken)
-  const dotTex = (() => {
-    const c = document.createElement('canvas'); c.width = c.height = 32;
-    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 12, 0, Math.PI * 2); g.fill();
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-  })();
-  // M15: a failed icon is asked for again after iconRetryMs (the coloured dot stands in meanwhile)
+  // produce pop: the item leaps out of its spot and flies to the HUD (juice.js draws it)
+  // M15: a failed icon is asked for again after iconRetryMs (a soft dot stands in meanwhile)
   const icons = createIconCache((id) => loadTexture(iconUrl(id, 128)), { backoffMs: iconRetryMs });
-  icons.onLoad((id, x) => {
-    for (const p of pops) if (p.busy && p.item === id) { p.sprite.material.map = x; p.sprite.material.color.set('#ffffff'); p.sprite.material.needsUpdate = true; }
-  });
   const texFor = (id) => icons.get(id);
+  const juice = renderer ? createJuice(layer, { renderer, icon: (id) => texFor(id)?.image ?? null, target: aim, view: size ?? undefined }) : null;
+  let drawn = true;                                 // false while the farm is not on the canvas (inside the farmhouse)
+  icons.onLoad((id, x) => { juice?.putIcon(id, x.image); });
+  /** Where a flight to a counter ends: { x, y, hud } in CSS px, or null. */
+  function aim(kind, meta) {
+    const { point, hud } = resolveTarget(null, kind, meta);
+    return point ? { x: point.x, y: point.y, hud: hud === true } : null;
+  }
   /** Start loading item icon textures ahead of their first pop (e.g. when a crop is planted). */
   function preload(ids) { for (const id of [].concat(ids || [])) if (typeof id === 'string') texFor(id); }
 
   function pop(item, pos, { qty = 1, to = null, by = null, local = true, delay = 0, n = null } = {}) {
-    if (!pos) { fly(item, null, { qty, to, by, local, item }); return; }
+    texFor(item);
+    if (!pos || !juice || !drawn || (to && typeof to === 'object')) { fly(item, pos, { qty, to, by, local, item, delay: delay * 1000 }); return; }
     const count = n ?? Math.min(3, Math.max(1, qty));
     for (let k = 0; k < count; k++) {
-      let p = pops.find((x) => !x.busy);
-      if (!p) {
-        if (pops.length >= 24) { fly(item, pos, { qty, to, by, local, item }); continue; }
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false }));
-        sprite.renderOrder = 14;
-        layer.add(sprite);
-        p = { sprite, busy: false };
-        pops.push(p);
-      }
-      const tex = texFor(item);
-      p.busy = true;
-      p.item = item;
-      p.sprite.material.map = tex || dotTex;
-      p.sprite.material.color.set(tex ? '#ffffff' : (cropOf(item)?.hue || '#ffd34a'));
-      p.sprite.material.needsUpdate = true;
-      p.sprite.visible = false;
-      const ang = rand() * Math.PI * 2;
-      p.x = pos.x; p.z = pos.z; p.y = (pos.y || 0) + 0.3;
-      p.vx = Math.cos(ang) * (0.4 + rand() * 0.5); p.vz = Math.sin(ang) * (0.4 + rand() * 0.5);
-      p.vy = 4.85 + rand() * 0.5;                    // ~1.2 m up (GDD §7.2)
-      p.t = -(delay + k * 0.06);
-      p.bounced = false;
-      p.done = false;
-      p.meta = { qty: k === 0 ? qty : 0, to, by, local };
+      const a = rand() * 6.283; const r = k ? 0.45 : 0;
+      juice.produce(item, { x: pos.x + Math.cos(a) * r, y: pos.y, z: pos.z + Math.sin(a) * r }, { qty: k ? 0 : qty, by, local, delay: delay + k * 0.06, land: k === 0,
+        kind: typeof to === 'string' ? to : targetFor(item) });
     }
-  }
-  function stepPops(dt) {
-    let any = false;
-    for (const p of pops) {
-      if (!p.busy) continue;
-      any = true;
-      p.t += dt;
-      if (p.t < 0) continue;
-      p.sprite.visible = true;
-      p.vy -= 9.8 * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-      if (p.y < 0.25 && p.vy < 0 && !p.bounced) { p.y = 0.25; p.vy = -p.vy * 0.38; p.vx *= 0.6; p.vz *= 0.6; p.bounced = true; }
-      if (p.y < 0.25) { p.y = 0.25; p.vy = 0; }
-      const s = 0.62 * (p.t < 0.12 ? 0.4 + 5 * p.t : 1);
-      p.sprite.scale.set(s, s, s);
-      p.sprite.position.set(p.x, p.y + s * 0.5, p.z);
-      if (p.t >= 0.6) {
-        p.busy = false;
-        p.sprite.visible = false;
-        v3.set(p.x, p.y + s * 0.5, p.z);
-        fly(p.item, v3.clone(), { ...p.meta, item: p.item, qty: p.meta.qty });
-      }
-    }
-    return any;
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -849,23 +845,111 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   const leafColors = ['#5BB040', '#3F8F36', '#8FD05A'];
   const confetti = ['#FF7A6B', '#2BB3A3', '#FFC83D', '#4AA8E8', '#A98BE0', '#FF9FB0'];
   const R = recipes;
-  R.set('planted', (f, ev, pos) => { if (ev.crop) preload(ev.crop); f.burst('dirt', pos, { n: 6, color: '#7A4A2A', speed: 1.4, up: 2.2, size: 0.16, grav: 0.9, life: 0.6, y: 0.15 }); });
+  R.set('planted', (f, ev, pos) => { if (ev.crop) preload(ev.crop); if (juice && pos) { juice.puff(pos, { n: 3 }); return; } f.burst('dirt', pos, { n: 6, color: '#7A4A2A', speed: 1.4, up: 2.2, size: 0.16, grav: 0.9, life: 0.6, y: 0.15 }); });
   R.set('uprooted', (f, ev, pos) => {
     f.burst('leaf', pos, { n: 6, colors: leafColors, speed: 1.6, up: 3, size: 0.24, grav: 0.5, life: 0.9 });
     f.burst('dust', pos, { n: 3, color: '#B5916A', speed: 0.6, up: 0.6, size: 0.6, sizeEnd: 1.1, grav: 0, life: 0.7 });
   });
-  R.set('harvested', (f, ev, pos, meta) => {
-    const item = ev.item || ev.crop;
+  // v2: what one frame of a stroke, one act of a row, or a machine's pass brings in: one show, not one per plot. The first
+  // plot of a run says what it is in words; from then on the numbers and the ring count.
+  let run = { n: 0, at: -10, qty: 0, since: 0, spots: [], ringAt: -10 };
+  const others = new Map();                          // farmer -> when they last harvested (their colour joins my ring)
+  let colorOf = () => '#FF9FB0';
+  /** list: [{ ev, pos, planted?, delay? (s) }] in the order they show; meta: { by, local }. */
+  function harvestRun(list, meta) {
+    const mine = meta.local !== false && (!meta.by || meta.by === me || me === null);
+    if (!mine) others.set(meta.by, time);
+    if (mine && time - run.at > RUN_GAP_S) run = { n: 0, at: time, qty: 0, since: 0, spots: [], ringAt: -10 };
+    const was = run.n;
+    const step = spread(list.length) / 1000;
+    let qty = 0; let end = 0; let last = null;
+    list.forEach(({ ev, pos, planted = false, delay = null }, i) => {
+      if (!pos) return;
+      const d = delay ?? i * step;
+      end = Math.max(end, d); last = pos;
+      const item = ev.item || ev.crop; const n = ev.qty ?? 1;
+      if (ev.giant) { juice?.leaves?.(pos, 3, d); return; }
+      qty += n;
+      if (juice) juice.harvest(pos, { item, qty: n, by: meta.by, local: meta.local, delay: d, leaf: list.length > 40 ? 2 : 3 });
+      else pop(item, pos, { qty: n, by: meta.by, local: meta.local });
+      if (planted && juice) juice.puff(pos, { delay: d + 0.12 });
+      // version 2: a crop the golden soil made prized came twice: gold, not blue
+      const special = ev.soil ? 'goldenCrop' : ev.ribbon || ev.blueRibbon ? 'blueRibbon' : null;
+      if (special) later(d, () => recipes.get(special)(api, ev, pos, meta));
+      // 1.0: the crate's Lucky Ladybugs found one more: they fly up off the plot
+      if (ev.lady) later(d, () => burst('glow', up(pos, 0.5), { n: 5, colors: ['#E8463A', '#D2352B'], speed: 1.2, up: 2.2, size: 0.16, grav: 0.1, life: 1.2, additive: false }));
+      if (mine) { run.n++; run.qty += n; run.since += n; if (run.spots.length < 200) run.spots.push(pos); }
+    });
+    if (!last) return;
+    if (mine) run.at = time + end;
+    if (list.length === 1 && (!mine || was === 0)) { words(list[0], meta); run.since = 0; return; }
+    if (!juice) return;
+    if (!mine) { juice.number(last, qty, { size: 24, delay: end * 0.5 }); return; }
+    // one number for every six plots (or for a whole row at once), never one a plot
+    if (run.since > 0 && (list.length >= 4 || Math.floor(run.n / 6) > Math.floor(was / 6))) {
+      juice.number(last, run.since, { size: list.length >= 12 ? 40 : 28, delay: end });
+      run.since = 0;
+    }
+    if (run.n >= 5 && time - run.ringAt > 0.12) {
+      run.ringAt = time;
+      const r = comboRadius(run.n);
+      juice.ring(last, { color: run.n >= 50 ? '#FFF0B0' : '#FFC83D', radius: r, delay: end });
+      // the partner is harvesting too: their colour joins
+      for (const [pid, at] of others) if (time - at < 2.5) juice.ring(last, { color: colorOf(pid), radius: r * 1.28, delay: end + 0.06, width: 0.16 });
+    }
+    const mark = markPassed(was, run.n);
+    if (mark) markShow(last, mark, end);
+  }
+  /** 10, 25, 50, 95 plots in one run: a burst that is a size bigger every time. */
+  function markShow(pos, mark, delay) {
+    const k = markLevel(mark);
+    juice.ring(pos, { color: '#FFFFFF', radius: 2 + k, delay, life: 0.7, width: 0.14 });
+    juice.ring(pos, { color: '#FFC83D', radius: 1.4 + k * 0.8, delay: delay + 0.07, life: 0.6 });
+    for (let i = 0; i < 6 + k * 5; i++) {
+      const a = (i / (6 + k * 5)) * 6.283; const r = 0.8 + k * 0.7 * (0.5 + rand() * 0.5);
+      juice.glint({ x: pos.x + Math.cos(a) * r, y: 0.3 + rand() * 0.8, z: pos.z + Math.sin(a) * r }, { size: 0.6 + rand() * 0.4, rise: 1 + k * 0.3, delay: delay + rand() * 0.16, life: 0.7,
+        color: i % 3 ? '#FFE27A' : '#FFFFFF' });
+    }
+    juice.number(pos, mark, { sign: '×', size: 30 + k * 5, color: '#FFE27A', delay: delay + 0.08, life: 1.2 });
+  }
+  /** The pull is over: light runs over the plots it did, 12 ms a plot, and one big number stands for all of them. */
+  function fieldWave() {
+    const { spots, n, qty } = run;
+    run = { n: 0, at: -10, qty: 0, since: 0, spots: [], ringAt: -10 };
+    if (!juice || n < 8 || motion !== 'full') return 0;
+    const from = spots.at(-1);
+    const list = spots.map((p) => [p, Math.hypot(p.x - from.x, p.z - from.z)]).sort((a, b) => a[1] - b[1]);
+    const step = Math.min(0.012, 1.1 / list.length);
+    let cx = 0; let cz = 0;
+    list.forEach(([p], i) => { cx += p.x; cz += p.z; juice.glint(p, { delay: i * step, size: 0.95, rise: 0.9, life: 0.55, dy: 0.3, color: i % 4 ? '#FFE27A' : '#FFFFFF' }); });
+    const mid = { x: cx / list.length, y: 0.4, z: cz / list.length };
+    juice.ring(from, { color: '#FFE9A8', radius: Math.min(16, list.at(-1)[1] + 2), life: 0.5 + list.length * step, width: 0.1 });
+    juice.number(mid, qty, { size: 52, delay: list.length * step * 0.5, life: 1.3 });
+    return list.length * step;
+  }
+  /** What a single harvest says in words. */
+  function words({ ev, pos }, meta) {
+    void meta;
     const qty = ev.qty ?? 1;
-    f.burst('leaf', pos, { n: 5, colors: leafColors, speed: 1.4, up: 2.6, size: 0.22, grav: 0.45, life: 0.9 });
-    f.pop(item, pos, { qty, by: meta.by, local: meta.local });
-    f.float(pos, gotText(item, qty), { color: '#FFFFFF', icon: null });
-    if (ev.xp) f.float(pos, t('game.fx.xp', { n: ev.xp }), { color: '#BFE6FF', delay: 120, size: 1.0, dy: -28 });
-    if (ev.fresh) f.float(pos, t('game.fx.fresh'), { color: '#9BE36E', delay: 200, size: 1.0, dy: ev.xp ? -54 : -28 });
-    if (ev.ribbon || ev.blueRibbon) R.get('blueRibbon')(f, ev, pos, meta);
-    // drag-paint streak: every 10th plot of a stroke gets a sparkle burst
-    streak = time - streak.at < 1.6 ? { n: streak.n + 1, at: time } : { n: 1, at: time };
-    if (streak.n % 10 === 0) f.burst('sparkle', pos, { n: 14, color: '#FFE27A', speed: 2.2, up: 3, size: 0.45, grav: 0.2, life: 0.9 });
+    float(pos, gotText(ev.item || ev.crop, qty), { color: '#FFFFFF' });
+    if (ev.xp) float(pos, t('game.fx.xp', { n: ev.xp }), { color: '#BFE6FF', delay: 120, size: 1.0, dy: -28 });
+    if (ev.fresh) float(pos, t('game.fx.fresh'), { color: '#9BE36E', delay: 200, size: 1.0, dy: ev.xp ? -54 : -28 });
+  }
+  const later = (s, fn) => { if (s <= 0.03) fn(); else tw.tween({ duration: 0.001, delay: s, onDone: fn }); };
+  R.set('harvested', (f, ev, pos, meta) => harvestRun([{ ev, pos }], meta));
+  R.set('goldenCrop', (f, ev, pos) => {
+    f.burst('star', up(pos, 0.4), { n: 9, colors: ['#FFE27A', '#FFFFFF', '#F2C230'], speed: 2.2, up: 3.4, size: 0.42, grav: 0.3, drag: 0.6, life: 1.1 });
+    f.burst('sparkle', pos, { n: 12, color: '#FFE9A8', speed: 1.8, up: 2.6, size: 0.4, grav: 0.1, life: 1.1, delay: 0.1 });
+    f.ring(pos, { color: '#FFD45A', radius: 2.2, duration: 0.7 });
+    f.float(up(pos, 1.2), t('v2season.fx.golden'), { color: '#FFE58A', delay: 300, size: 1.1 });
+  });
+  // golden soil painted on a plot: rich crumbs fall, gold rises, more of it with every tier
+  R.set('enriched', (f, ev, pos) => {
+    if (!pos) return;
+    const n = Math.max(1, Math.min(3, ev.soil || 1));
+    f.burst('dirt', up(pos, 0.9), { n: 8, color: '#4A2E18', speed: 0.7, up: -0.4, size: 0.12, grav: 1.0, life: 0.6, spread: 0.6 });
+    f.burst('sparkle', pos, { n: 5 + 4 * n, colors: ['#FFE27A', '#F2C230', '#FFFFFF'], speed: 0.9, up: 1.8, size: 0.24 + 0.05 * n, grav: -0.04, life: 1.1, delay: 0.15 });
+    if (n === 3) f.ring(pos, { color: '#FFD45A', radius: 1.6, duration: 0.7, opacity: 0.8 });
   });
   R.set('blueRibbon', (f, ev, pos) => {
     f.burst('sparkle', pos, { n: 18, color: '#7CC4FF', speed: 2.4, up: 3.2, size: 0.5, grav: 0.15, life: 1.1 });
@@ -911,10 +995,15 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   R.set('moved', (f, ev, pos) => dustRing(f, pos, 0.6));
   R.set('removed', (f, ev, pos) => f.burst('dust', pos, { n: 8, color: '#E3CFA8', speed: 1.2, up: 1, size: 0.8, sizeEnd: 1.4, grav: 0, life: 0.7 }));
   R.set('stored', R.get('removed'));
+  let soldAt = -Infinity;                           // "Tidy up" sells up to twelve goods in one tap: one stream of coins
+  let soldN = 0;
   R.set('sold', (f, ev, pos, meta) => {
-    const n = Math.min(8, Math.max(1, Math.ceil((ev.coins || 1) / 25)));
+    const t = performance.now();
+    soldN = t - soldAt < 60 ? soldN + 1 : 0;
+    soldAt = t;
+    const n = soldN ? 1 : Math.min(8, Math.max(1, Math.ceil((ev.coins || 1) / 25)));
     // M4: the coins leave the Sell button the player pressed (meta.from), above the panel
-    for (let i = 0; i < n; i++) f.fly('coins', pos || null, { qty: i === 0 ? ev.coins : 0, by: meta.by, local: meta.local, delay: i * 40, size: 34, fromEl: meta.from });
+    for (let i = 0; i < n; i++) f.fly('coins', pos || null, { qty: i === 0 ? ev.coins : 0, by: meta.by, local: meta.local, delay: (soldN ? 7 + soldN : i) * 40, size: 34, fromEl: meta.from, part: [i + 1, n] });
     if (pos) f.float(pos, tn('game.fx.coins', ev.coins), { color: '#FFE58A' });
   });
   // M5 (feel#2): an order, a folk order or a quest hand-in: its coins, XP and Acorns fly from the Deliver button to the
@@ -1255,14 +1344,6 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     if (ev.team || ev.pair) { f.burst('heart', up(c, 2.2), { n: 10, colors: ['#FF5A7A', '#FF9FB0', '#FFC83D'], speed: 1.4, up: 2.4, size: 0.45, grav: -0.05, life: 1.8 }); f.float(up(c, 3.2), t('game.fx.felled'), { color: '#FFB3C1', delay: 400 }); }
     f.ring(c, { color: '#FFFFFF', radius: 7, duration: 1.0, opacity: 0.45 });
   });
-  // harvesting the nine plots of a felled Giant: the giant's own show plays, the plots only drop leaves
-  const plainHarvest = R.get('harvested');
-  R.set('harvested', (f, ev, pos, meta) => {
-    if (ev.giant) { f.burst('leaf', pos, { n: 3, colors: leafColors, speed: 1.2, up: 2.0, size: 0.22, grav: 0.45, life: 0.8 }); return; }
-    plainHarvest(f, ev, pos, meta);
-    // 1.0: the crate's Lucky Ladybugs found one more: they fly up off the plot
-    if (ev.lady) f.burst('glow', up(pos, 0.5), { n: 5, colors: ['#E8463A', '#D2352B'], speed: 1.2, up: 2.2, size: 0.16, grav: 0.1, life: 1.2, additive: false });
-  });
   R.set('picked', R.get('shaken'));
   R.set('heirloom', (f, ev, pos) => {
     f.burst('star', up(pos, 2.8), { n: 14, colors: ['#FFE27A', '#FFFFFF'], speed: 2, up: 2.2, size: 0.45, grav: 0.15, life: 1.3, spread: 1.4 });
@@ -1298,6 +1379,19 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
   // passes ev.positions, metres), and a green ring follows it. Each pool holds `cap` particles (by quality): the wave
   // takes at most 60 % of it (fewer sparkles per spot on a big farm, at least two, on at most cap * 0.3 spots), so it
   // never pushes the level-up's own stars and confetti out of the pools.
+  /** A new level: a front of light runs over the farm at `speed` m/s; times = [[{ x, z }, ms, near]] (stage.js rollOut). */
+  function levelWave(from, times, { speed, far }, gone = 0) {
+    if (!juice) return;
+    const life = far / speed;
+    juice.ring(from, { color: '#FFF3C4', radius: far, life, width: 0.05, even: true });
+    juice.ring(from, { color: '#FFC83D', radius: far, life, width: 0.16, even: true });
+    juice.ring(from, { color: '#B8F28A', radius: far * 0.8, life: life * 1.1, width: 0.3, even: true });
+    let n = 0;
+    for (const [p, ms, near] of times) {
+      if (!near || ++n > 140) break;
+      juice.glint(p, { delay: Math.max(0, ms / 1000 - gone), size: 1.05, rise: 1.1, life: 0.6, dy: 0.4, color: n % 3 ? '#FFE27A' : '#FFFFFF' });
+    }
+  }
   R.set('bloomed', (f, ev, pos) => {
     const c = here(pos);
     const spots = Array.isArray(ev.positions) ? ev.positions.slice(0, Math.floor(cap * 0.3)) : [];
@@ -1477,6 +1571,31 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     f.burst('confetti', up(c, 2.5), { n: 36, colors: DUEL_COLS, speed: 4.5, up: 5.5, size: 0.42, grav: 0.35, drag: 0.6, life: 2, spread: 2, spin: 8 });
     f.float(up(c, 3), t('game.duel.on'), { color: '#FFE58A', size: 1.35, life: 1500 });
   });
+  // version 2 (season lane): Winter Lights. A snowflake or two at the chore that earned them, a puff for a ball of
+  // snow, a flurry over the finished snowman and a taken prize
+  const SNOW = ['#FFFFFF', '#CFEFFF', '#9FD3E8'];
+  R.set('flakes', (f, ev, pos, meta) => {
+    const c = here(pos);
+    f.burst('snow', up(c, 1.2), { n: Math.min(6, 2 + (ev.n || 1)), colors: SNOW, speed: 0.9, up: 2, size: 0.34, grav: 0.05, drag: 0.6, life: 1.3, spread: 0.7, spin: 2 });
+    if (meta.local) f.float(up(c, 2), t('v2season.fx.flakes', { n: ev.n ?? 1 }), { color: '#BFEFFF', size: 1.05, delay: 450, dy: -26 });
+  });
+  R.set('snowBall', (f, ev, pos) => {
+    const c = here(pos);
+    f.burst('snow', up(c, 0.8), { n: ev.done ? 36 : 12, colors: SNOW, speed: ev.done ? 3 : 1.4, up: ev.done ? 4.5 : 2, size: 0.4, grav: 0.12, drag: 0.6, life: 1.8, spread: 1.2, spin: 2 });
+    if (ev.done) f.float(up(c, 3), t('v2season.fx.snowman'), { color: '#FFFFFF', size: 1.3, life: 1800 });
+  });
+  R.set('eventPrize', (f, ev, pos) => {
+    const c = here(pos);
+    f.burst('confetti', up(c, 2.5), { n: 30, colors: [...SNOW, '#FFE27A', '#E8556E'], speed: 4, up: 5.5, size: 0.42, grav: 0.35, drag: 0.6, life: 2, spread: 2, spin: 6 });
+    f.burst('snow', up(c, 3), { n: 14, colors: SNOW, speed: 1.6, up: 2.4, size: 0.4, grav: 0.06, drag: 0.6, life: 2.2, spread: 2, spin: 2 });
+  });
+  // the merchant's wagon: coins and a few sparks over the buyer
+  R.set('wagonBought', (f, ev, pos) => {
+    const c = here(pos);
+    f.burst('confetti', up(c, 2), { n: 18, colors: ['#FFE27A', '#F5C84B', '#C8473A', '#FFF3E0'], speed: 2.6, up: 4, size: 0.34, grav: 0.4, drag: 0.6, life: 1.5, spread: 1, spin: 6 });
+  });
+  R.set('eventOpened', (f, ev, pos) => { f.burst('snow', up(here(pos), 5), { n: 40, colors: SNOW, speed: 1.4, up: 0.2, size: 0.4, grav: 0.05, drag: 0.7, life: 3.4, spread: 8, spin: 2 }); });
+  R.set('eventClosed', R.get('eventOpened'));
   R.set('duelEnded', (f, ev, pos) => {
     if (!ev.scored) return;
     const c = here(pos);
@@ -1546,11 +1665,11 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     tw.update(time);
     flushPool(pools.alpha);
     flushPool(pools.add);
-    const poppers = stepPops(dt || 0);
+    const poppers = juice ? juice.update(dt || 0) : false;
     flushTwinkles();
-    if (rain.intensity > 0 && motion !== 'still') {
+    if (rain.intensity > 0 && rain.uShow.value > 0 && motion !== 'still') {
       // splashes and flat ripples on the ground, more of them in a downpour (the ground shader ripples the puddles)
-      rain.splashAcc += dt * rain.intensity * (8 + 12 * rain.strength) * (cap / CAPS.high);
+      rain.splashAcc += dt * rain.uShow.value * rain.intensity * (8 + 12 * rain.strength) * (cap / CAPS.high);
       while (rain.splashAcc >= 1) {
         rain.splashAcc -= 1;
         const fc = rain.focus.value;
@@ -1563,7 +1682,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       // drips off the eaves and the canopies near the view (wave 4): a drop falls from a roof edge and splashes below
       const boxes = rain.eaves ? rain.eaves() : null;
       if (boxes && boxes.length && rain.intensity > 0.3) {
-        rain.dripAcc += dt * rain.intensity * 7 * (cap / CAPS.high);
+        rain.dripAcc += dt * rain.uShow.value * rain.intensity * 7 * (cap / CAPS.high);
         while (rain.dripAcc >= 1) {
           rain.dripAcc -= 1;
           const fc = rain.focus.value;
@@ -1585,7 +1704,7 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       }
     }
     const busy = poppers || flying > 0 || tw.isAnimating() || floaters.some((x) => x.busy);
-    return particleWant([pools.alpha, pools.add], time, { busy, twinkles: twinkles.map.size, rain: motion === 'still' ? 0 : rain.intensity, motion });
+    return particleWant([pools.alpha, pools.add], time, { busy, twinkles: twinkles.map.size, rain: motion === 'still' ? 0 : Math.max(rain.intensity, snowK), motion });
   }
 
   // Shader warm-up (performance-06): build every lazily created mesh now, hidden, so one compileAsync at boot
@@ -1596,20 +1715,17 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
       if (!twinkles.mesh) buildTwinkleMesh(64);
       if (!rain.mesh) { setRain(0.0001); setRain(0); }
       if (!rings.length) { ring(new THREE.Vector3(), { duration: 0.001 }); }
-      if (!pops.length) {
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: false }));
-        sprite.renderOrder = 14; sprite.visible = false; layer.add(sprite);
-        pops.push({ sprite, busy: false });
-      }
+      juice?.warmup(true);
       for (const p of Object.values(pools)) { p.mesh.visible = true; warm.push(p.mesh); }
       for (const r of rings) { r.mesh.visible = true; warm.push(r.mesh); }
       if (twinkles.mesh) warm.push(twinkles.mesh);
       if (rain.mesh) { rain.mesh.visible = true; warm.push(rain.mesh); }
-      for (const p of pops) { p.sprite.visible = true; warm.push(p.sprite); }
+      snow.mesh.visible = true; warm.push(snow.mesh);
     } else {
       for (const m of warm) m.visible = false;
       warm.length = 0;
       for (const r of rings) r.busy = false;
+      juice?.warmup(false);
       for (const p of Object.values(pools)) p.mesh.visible = false;
     }
   }
@@ -1625,7 +1741,9 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     ring,
     twinkle,
     rain: setRain,
-    setFocus(x, z) { rain.focus.value.set(x, 0, z); },
+    /** Version 2: the winter weather: 0..1 with { strength, near, wind, cssH } (index.js, every tick). */
+    snow: setSnow,
+    setFocus(x, z) { rain.focus.value.set(x, 0, z); snow.focus(x, z); },
     /** Wave 4: where roofs and canopies drip in the rain: fn() -> [{ box: Box3 }] (render/index.js: the picking proxies). */
     setEaves(fn) { rain.eaves = typeof fn === 'function' ? fn : null; },
     setMe(pid) { me = pid; },
@@ -1633,16 +1751,29 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
     setTargets(t) { Object.assign(targets, t); },
     setMotion(mode) {
       motion = mode === 'still' || mode === 'reduced' ? mode : 'full';
+      juice?.setMotion(motion);
       twinkles.dirty = true;
       // Still means still: the world's own smoke, petals and rain stop at once (feedback bursts play out)
       if (motion === 'still') for (const p of Object.values(pools)) p.ambientUntil = Math.min(p.ambientUntil, time);
     },
     setQuality(q) {
       cap = CAPS[q] || CAPS.high;
+      juice?.setQuality(q);
       for (const p of Object.values(pools)) { p.ring = createRing(cap); p.high = Math.min(p.high, cap); }
       setRain(rain.intensity);
+      snow.setShare(cap / CAPS.high);
     },
     warmup,
+    /** v2 (moments lane): one act's harvest as one show; the wave at the end of a pull; the layer itself. */
+    harvestRun,
+    fieldWave,
+    levelWave,
+    juice,
+    /** The farm is (not) on the canvas: pops and flights fall back to the DOM's inside the farmhouse. */
+    setDrawn(on) { drawn = on !== false; },
+    /** Many things come in at once (a stroke, a flight): at most FEW_WORDS lines float at a time. */
+    setFew(on) { few = on === true; },
+    setColors(fn) { if (typeof fn === 'function') colorOf = fn; },
     recipe(name, fn) { recipes.set(name, fn); },
     /** The event names with a recipe (release 1.0 M5: tests check progress.FX_EVENTS against them). */
     recipes() { return [...recipes.keys()]; },
@@ -1651,11 +1782,12 @@ export function createFx(layer, overlay, toScreenM, { iconRetryMs = 5000 } = {})
         ambient: (time < pools.alpha.ambientUntil ? 1 : 0) + (time < pools.add.ambientUntil ? 1 : 0),
         drawn: pools.alpha.mesh.geometry.instanceCount + pools.add.mesh.geometry.instanceCount, time,
         until: [pools.alpha.aliveUntil, pools.alpha.ambientUntil, pools.add.aliveUntil, pools.add.ambientUntil],
-        floaters: floaters.filter((x) => x.busy).length, flights: flying, twinkles: twinkles.map.size, pops: pops.filter((x) => x.busy).length };
+        floaters: floaters.filter((x) => x.busy).length, flights: flying, twinkles: twinkles.map.size, flakes: snow.count, juice: juice ? juice.stats() : null };
     },
     dispose() {
       for (const p of Object.values(pools)) { layer.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.material.dispose(); }
       atlas.dispose();
+      juice?.dispose();
       for (const f of [...floaters, ...flights]) f.outer.remove();
     },
   };

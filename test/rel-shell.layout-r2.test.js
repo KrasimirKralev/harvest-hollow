@@ -12,9 +12,9 @@ const STYLE = strip(read('public/css/style.css'));
 
 test('S2-03: the open gear menu stands over the right column Harvey\'s pill lifts to z 6', () => {
   const harness = strip(read('public/css/harness.css'));
-  const lift = /\.hud-right:has\(> \.hx-dock \.hx-pill:not\(\[hidden\]\)\) \{ z-index: (\d+); \}/.exec(harness);
+  const lift = /\.hud-right\.has-pill\.has-pill\.has-pill \{ z-index: (\d+); \}/.exec(harness);
   assert.ok(lift, 'the pill lifts the right column');
-  const gear = /\.hud-gear:has\(\.edge-menu:not\(\[hidden\]\)\) \{ z-index: (\d+); \}/.exec(SHELL);
+  const gear = /\.hud-gear\.has-menu\.has-menu \{ z-index: (\d+); \}/.exec(SHELL);
   assert.ok(gear, 'HEAD: .hud-gear has no z-index, its menu (z 4) sat under the pill ("Settings" opened Harvey)');
   assert.ok(Number(gear[1]) > Number(lift[1]), `${gear[1]} over ${lift[1]}`);
 });
@@ -67,10 +67,9 @@ test('S2-21: the Farm book keeps one caption size: two centred lines for a two-w
   assert.match(MOBILE, /\.farm-book \.dock-mini \.lbl, \.farm-book \.social-btn > \.lbl, \.farm-book \.m-tile \.lbl \{ padding-left: 5px; padding-right: 5px; \}/);
 });
 
-test('S2-C1: at 360 the five Together tiles stand three over two, centred (no surprise alone on a second row)', () => {
+test('S2-C1: at 360 the five Together tiles stand five in a row (v2; no surprise alone on a second row)', () => {
   const narrow = /@media \(max-width: 374px\) \{([^]*?)\n {2}\}/.exec(MOBILE)?.[1] ?? '';
-  assert.match(narrow, /\.together-menu:not\(:has\(> button\[hidden\]\)\):has\(> button:nth-of-type\(5\)\) \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\); \}/);
-  assert.match(narrow, /> button:nth-of-type\(4\) \{ grid-column: 2 \/ span 2; \}/);
+  assert.match(narrow, /\.farm-book #social \.together-menu \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); column-gap: 0; \}/);
 });
 
 test('S2-23: the seed picker keeps above the bar, its seeds scroll when it is taller than that room', () => {

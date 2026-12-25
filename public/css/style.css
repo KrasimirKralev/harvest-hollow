@@ -1,6 +1,6 @@
-/* Harvest Hollow UI foundation: fonts, tokens (visual-ux-juice.md §5.2 verbatim + GDD §8.2), base and the shared
-   components (wood, paper, btn, pill, xp, badge, outlined, tip). The ui-shell lane owns this file; panels.css (ui-panels)
-   builds on these classes. HUD layout lives in shell.css. */
+/* Harvest Hollow UI foundation: fonts, tokens (visual-ux-juice.md §5.2 + GDD §8.2 + the --v2 paper skin), base and the
+   shared components (wood, paper, btn, pill, xp, badge, outlined, tip). HUD layout lives in shell.css. Since version 2
+   `.wood` is a plain paper surface: the class keeps its name because every frame in ui/*.js carries it. */
 
 @font-face {
   font-family: 'Baloo 2'; font-style: normal; font-weight: 400 800; font-display: swap;
@@ -46,6 +46,25 @@
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
   size-adjust: 95%;
 }
+/* Version 2: beside Nunito's letters the Latin faces' digits and marks read a step bolder ("Ниво 2" with a black 2). In
+   Bulgarian they come from the same two files through these two faces: a face whose weights stop at 480 is drawn at 480
+   when the text asks for 600 or 800, and font-synthesis keeps the browser from smearing it bold again. Nothing more is
+   downloaded. */
+@font-face {
+  font-family: 'Hollow Digits'; font-style: normal; font-weight: 300 480; font-display: swap;
+  src: url('../assets/fonts/fredoka-latin.woff2') format('woff2');
+  unicode-range: U+0021-0040, U+00B7, U+00D7, U+2013, U+2026, U+2212;
+}
+@font-face {
+  font-family: 'Hollow Digits Display'; font-style: normal; font-weight: 400 620; font-display: swap;
+  src: url('../assets/fonts/baloo2-latin.woff2') format('woff2');
+  unicode-range: U+0021-0040, U+00B7, U+00D7, U+2013, U+2026, U+2212;
+}
+html[lang="bg"] {
+  --font-display: 'Hollow Digits Display', 'Baloo 2', 'Fredoka', system-ui, sans-serif;
+  --font-ui: 'Hollow Digits', 'Fredoka', system-ui, sans-serif;
+  font-synthesis-weight: none;
+}
 
 :root {
   /* type */
@@ -85,10 +104,10 @@
   --grass-lit: #7CC243; --leaf-mid: #4C9A3E; --sky-horizon: #D6F1FF; --sky-top: #4FA8EE; --barn-red: #C8473A;
 
   /* shape and depth */
-  --r-s: 8px; --r-m: 14px; --r-l: 22px; --r-pill: 999px;
-  --drop: 0 6px 14px rgba(62, 38, 18, .28);
-  --drop-soft: 0 3px 8px rgba(62, 38, 18, .22);
-  --lip: 4px;
+  --r-s: 8px; --r-m: 16px; --r-l: 22px; --r-pill: 999px;
+  --drop: 0 1px 2px rgba(72, 46, 18, .12), 0 8px 22px rgba(72, 46, 18, .16);
+  --drop-soft: 0 1px 2px rgba(72, 46, 18, .1), 0 3px 10px rgba(72, 46, 18, .1);
+  --lip: 2px;
 
   /* motion (60/120/240 BPM grid) */
   --t-micro: 120ms; --t-beat: 250ms; --t-half: 500ms; --t-full: 1000ms;
@@ -96,6 +115,18 @@
   --ease-back: cubic-bezier(.34, 1.56, .64, 1);
   --ease-inout: cubic-bezier(.65, 0, .35, 1);
   --ease-in: cubic-bezier(.55, 0, 1, .45);
+
+  /* version 2, the paper skin: one warm surface, one thin line, ink words, one honey accent. --v2-edge and
+     --v2-shadow* are whole box-shadow layers, so a card reads `box-shadow: var(--v2-edge), var(--v2-shadow-card)` */
+  --v2-surface: rgba(255, 249, 238, .95); --v2-paper: #FFF9EE; --v2-card: #FFFFFF; --v2-sink: #F7EDDB; --v2-sink-2: #EFE2CA;
+  --v2-line: rgba(92, 62, 30, .14); --v2-line-2: rgba(92, 62, 30, .28);
+  --v2-ink: #3B2A1C; --v2-ink-2: #6A5138;
+  --v2-honey: #FFE9A8; --v2-honey-2: #FFD25E; --v2-honey-line: #D9962A; --v2-honey-ink: #7A4B08;
+  --v2-leaf: #37832A; --v2-leaf-soft: #EAF5DF; --v2-stop-soft: #FDE9E4; --v2-sky-soft: #E6F2FB;
+  --v2-r-card: 16px; --v2-r-btn: 16px; --v2-r-sheet: 26px;
+  --v2-edge: inset 0 0 0 1px var(--v2-line);
+  --v2-shadow-card: 0 1px 2px rgba(72, 46, 18, .06);
+  --v2-shadow: 0 1px 2px rgba(72, 46, 18, .12), 0 8px 22px rgba(72, 46, 18, .16);
 
   --ui-scale: 1;
   --safe: 16px;
@@ -123,152 +154,101 @@ button, input, select, textarea { font-family: inherit; }
 :focus-visible { outline: 3px solid var(--sky-900); outline-offset: 2px; }
 #hud button:focus-visible, #hud [role="button"]:focus-visible, .hh-panel button:not(.btn):focus-visible,
 .hh-panel [role="tab"]:focus-visible, .modal-layer button:not(.btn):focus-visible { box-shadow: 0 0 0 8px #fff; }
+.hh-panel .hh-tab:focus-visible { box-shadow: none; }
 img.ic { display: inline-block; vertical-align: middle; object-fit: contain; flex: none; }
 svg.glyph { display: block; flex: none; }
 .sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .num, .tabular { font-variant-numeric: tabular-nums; }
 
-/* ---- outlined display text (multi-shadow beats -webkit-text-stroke for thick outlines) ---------------------- */
-.outlined {
-  --o: var(--wood-900);
-  color: #fff;
-  text-shadow:
-    -2px -2px 0 var(--o), 0 -2px 0 var(--o), 2px -2px 0 var(--o),
-    -2px 0 0 var(--o), 2px 0 0 var(--o),
-    -2px 2px 0 var(--o), 0 2px 0 var(--o), 2px 2px 0 var(--o),
-    0 4px 0 var(--o);
-}
-.outlined-thin {
-  --o: var(--wood-900);
-  color: #fff;
-  text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o), 1.5px 1.5px 0 var(--o),
-    0 2.5px 0 var(--o);
-}
+/* ---- outlined display text: version 2 prints ink on paper, an outline stays only where words sit on the world ---- */
+.outlined, .outlined-thin { --o: var(--wood-900); color: var(--v2-ink); text-shadow: none; }
+.outlined.on-world, .outlined-thin.on-world { color: #fff;
+  text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o), 1.5px 1.5px 0 var(--o), 0 2.5px 0 var(--o); }
 
-/* ---- honey-wood frame (planks + grain + bevel + nail heads) ---------------------------------------------- */
+/* ---- the surface (was honey wood): warm paper, one thin line, one soft shadow ------------------------------- */
 .wood {
   position: relative;
   border-radius: var(--r-l);
-  background:
-    repeating-linear-gradient(180deg, transparent 0 44px, rgba(90, 50, 21, .28) 44px 46px),
-    repeating-linear-gradient(90deg, rgba(90, 50, 21, .08) 0 2px, transparent 2px 19px),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 37px),
-    linear-gradient(180deg, var(--wood-100), var(--wood-300) 55%, var(--wood-500));
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, .45),
-    inset 0 -3px 0 rgba(90, 50, 21, .35),
-    0 0 0 2.5px var(--wood-900),
-    var(--drop);
-}
-.wood.nails::after {
-  content: ''; position: absolute; inset: 7px; pointer-events: none; border-radius: inherit;
-  background:
-    radial-gradient(circle at 4px 4px, #6B4A2A 0 2.6px, rgba(255, 255, 255, .35) 2.7px 3.2px, transparent 3.4px) top left / 9px 9px no-repeat,
-    radial-gradient(circle at 4px 4px, #6B4A2A 0 2.6px, rgba(255, 255, 255, .35) 2.7px 3.2px, transparent 3.4px) top right / 9px 9px no-repeat,
-    radial-gradient(circle at 4px 4px, #6B4A2A 0 2.6px, rgba(255, 255, 255, .35) 2.7px 3.2px, transparent 3.4px) bottom left / 9px 9px no-repeat,
-    radial-gradient(circle at 4px 4px, #6B4A2A 0 2.6px, rgba(255, 255, 255, .35) 2.7px 3.2px, transparent 3.4px) bottom right / 9px 9px no-repeat;
+  color: var(--v2-ink);
+  background: var(--v2-surface);
+  box-shadow: var(--v2-edge), var(--v2-shadow);
 }
 
-/* ---- parchment card (radial warmth + inset edge + fibre noise at 10 %) ------------------------------------ */
+/* ---- a floating paper card of its own; inside a surface it is only the content, never a second box ----------- */
 .paper {
   position: relative;
-  color: var(--ink-900);
-  border-radius: var(--r-m);
-  /* the art lane's parchment tile (1024 px at 512 CSS px) under the warm edge tint */
-  background:
-    radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(239, 212, 154, .55) 85%, var(--paper-300) 100%),
-    url('../assets/art/parchment.webp') 0 0 / 512px 512px repeat,
-    var(--paper-100);
-  box-shadow: inset 0 0 0 2px var(--paper-edge), inset 0 0 24px rgba(160, 110, 40, .22);
+  color: var(--v2-ink);
+  border-radius: var(--v2-r-card);
+  background: var(--v2-surface);
+  box-shadow: var(--v2-edge), var(--v2-shadow);
 }
-.paper::before {
-  content: none; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  opacity: .10; mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .30 0 0 0 0 .12 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
+:where(.wood) .paper { background: none; box-shadow: none; }
 .paper > * { position: relative; }
 
-/* ---- 3D pill button with a lip (white labels outlined in the 900 shade: WCAG AA) --------------------------- */
+/* ---- the button: flat, rounded, one darker edge below (white on the 700 faces: WCAG AA) ---------------------- */
 .btn {
-  --top: var(--go-300); --face: var(--go-500); --body: var(--go-700); --lipc: var(--go-900);
-  --o: var(--go-900);
+  --top: var(--go-300); --face: var(--v2-leaf); --body: var(--go-700); --lipc: #255F1A;
+  --o: transparent;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  font: 700 1.125rem/1 var(--font-ui);
+  font: 700 1.0625rem/1 var(--font-ui);
   color: #fff;
-  padding: 10px 22px 12px;
+  padding: 12px 20px 13px;
   border: 0;
-  border-radius: var(--r-pill);
-  background: linear-gradient(180deg, var(--top) 0%, var(--face) 42%, var(--body) 100%);
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, .55),
-    inset 0 -2px 0 rgba(0, 0, 0, .12),
-    0 var(--lip) 0 var(--lipc),
-    0 calc(var(--lip) + 3px) 8px rgba(0, 0, 0, .25);
-  text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o),
-               1.5px 1.5px 0 var(--o), 0 2.5px 0 var(--o);
+  border-radius: var(--v2-r-btn);
+  background: var(--face);
+  box-shadow: inset 0 calc(var(--lip) * -1) 0 var(--lipc);
+  text-shadow: none;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
   transition: transform var(--t-micro) var(--ease-out), box-shadow var(--t-micro) var(--ease-out), filter var(--t-micro);
 }
-.btn:hover { transform: translateY(-1px); filter: brightness(1.06) saturate(1.05); }
-.btn:active {
-  transform: translateY(3px);
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .4), 0 1px 0 var(--lipc), 0 2px 4px rgba(0, 0, 0, .25);
-}
-.btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 6px var(--sky-700), 0 var(--lip) 0 var(--lipc); }
-.btn:disabled, .btn[aria-disabled="true"] { filter: grayscale(.85) brightness(.95); cursor: not-allowed; transform: none; }
-.btn--sun  { --top: var(--sun-300);  --face: var(--sun-500);  --body: var(--sun-700);  --lipc: var(--sun-900);
-             color: var(--ink-900); text-shadow: 0 1px 0 rgba(255, 255, 255, .6); }
-.btn--stop { --top: var(--stop-300); --face: var(--stop-500); --body: var(--stop-700); --lipc: var(--stop-900); --o: var(--stop-900); }
-.btn--sky  { --top: var(--sky-300);  --face: var(--sky-500);  --body: var(--sky-700);  --lipc: var(--sky-900);  --o: var(--sky-900); }
-.btn--wood { --top: var(--wood-50);  --face: var(--wood-100); --body: var(--wood-300); --lipc: var(--wood-700);
-             color: var(--ink-900); text-shadow: 0 1px 0 rgba(255, 255, 255, .5); }
-.btn--paper { --top: var(--paper-50); --face: var(--paper-100); --body: var(--paper-300); --lipc: var(--paper-edge);
-              color: var(--ink-900); text-shadow: none; }
-.btn--small { font-size: .9375rem; padding: 7px 14px 9px; --lip: 3px; }
-.btn--round { width: 52px; height: 52px; padding: 0; display: grid; place-items: center; }
+.btn:hover { filter: brightness(1.05); }
+.btn:active { transform: translateY(1px); box-shadow: inset 0 -1px 0 var(--lipc); }
+.btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 6px var(--sky-700), inset 0 calc(var(--lip) * -1) 0 var(--lipc); }
+.btn:disabled, .btn[aria-disabled="true"] { --face: var(--v2-sink-2); --lipc: var(--v2-line); color: var(--v2-ink-2); cursor: not-allowed; transform: none; }
+.btn:disabled .ic, .btn[aria-disabled="true"] .ic { filter: grayscale(.8); opacity: .75; }
+.btn--sun  { --top: var(--sun-300);  --face: var(--v2-honey-2); --body: var(--sun-700);  --lipc: var(--v2-honey-line); color: var(--v2-ink); }
+.btn--stop { --top: var(--stop-300); --face: var(--stop-700); --body: var(--stop-700); --lipc: var(--stop-900); }
+/* "go and look": a quiet sky, so green (do it) and honey (collect it) stay the two loud buttons */
+.btn--sky  { --top: #EAF5FD;  --face: #D9EDFB;  --body: #C4E1F5;  --lipc: #A5CFEC; color: var(--sky-900); }
+/* the second button: paper with a line, so one coloured button leads */
+.btn--wood, .btn--paper { --top: #fff; --face: #fff; --body: var(--v2-sink); --lipc: var(--v2-line-2); color: var(--v2-ink); }
+.btn--wood:not(:disabled):not([aria-disabled="true"]), .btn--paper:not(:disabled):not([aria-disabled="true"]) {
+  box-shadow: inset 0 0 0 1.5px var(--v2-line-2), inset 0 calc(var(--lip) * -1 - 1px) 0 var(--v2-line-2); }
+.btn--small { font-size: .9375rem; padding: 9px 14px 10px; border-radius: 13px; }
+.btn--round { width: 48px; height: 48px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
 .btn--round.btn--small { width: 38px; height: 38px; }
 
-/* ---- HUD currency pill: big icon overlaps the left end; .more = small go-button ---------------------------- */
+/* ---- HUD currency pill: the coin in the paper, never hanging out of it; .more = small go-button ------------- */
 .pill {
   position: relative; display: inline-flex; align-items: center; gap: 8px;
-  height: 40px; min-width: 118px; padding: 0 6px 0 50px;
+  height: 40px; min-width: 104px; padding: 0 6px 0 42px;
   border: 0; border-radius: var(--r-pill);
-  background: linear-gradient(180deg, var(--paper-50), var(--paper-200));
-  box-shadow: inset 0 0 0 2px var(--paper-edge), 0 3px 0 rgba(62, 38, 18, .35), 0 6px 12px rgba(62, 38, 18, .18);
-  font: 700 1.25rem/1 var(--font-ui); color: var(--ink-900);
+  background: var(--v2-surface);
+  box-shadow: var(--v2-edge), var(--v2-shadow);
+  font: 700 1.1875rem/1 var(--font-ui); color: var(--v2-ink);
   font-variant-numeric: tabular-nums;
 }
-.pill > .icon { position: absolute; left: -10px; top: 50%; width: 54px; height: 54px; transform: translateY(-50%);
-                filter: drop-shadow(0 2px 0 rgba(62, 38, 18, .4)); pointer-events: none; }
-.pill > .more { margin-left: auto; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
-                font: 800 1.25rem/1 var(--font-display); color: #fff;
-                background: linear-gradient(180deg, var(--go-500), var(--go-700) 45%, var(--go-900));
-                box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 2px 0 var(--go-900);
-                text-shadow: 0 1.5px 0 var(--go-900); }
+.pill > .icon { position: absolute; left: 4px; top: 50%; width: 34px; height: 34px; transform: translateY(-50%); pointer-events: none; }
+.pill > .more { margin-left: auto; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+                font: 800 1.25rem/1 var(--font-display); color: var(--v2-honey-ink); background: var(--v2-honey); }
 .pill.bump { animation: bump var(--t-beat) var(--ease-back); }
 @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.15); } 100% { transform: scale(1); } }
 
-/* ---- XP bar --------------------------------------------------------------------------------------------- */
-.xp { position: relative; width: 200px; height: 22px; border-radius: var(--r-pill); overflow: hidden;
-      background: var(--xp-track); box-shadow: inset 0 2px 4px rgba(0, 0, 0, .4), 0 0 0 2px var(--paper-edge); }
-.xp > .fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0));
-              background: linear-gradient(180deg, #8FD3FF, var(--xp) 60%, var(--xp-shade));
-              transition: transform 600ms var(--ease-out); }
-.xp > .fill::after { content: ''; position: absolute; inset: 3px 6px auto; height: 5px; border-radius: 9px;
-                     background: rgba(255, 255, 255, .45); }
+/* ---- progress bar: one thin line that fills ---------------------------------------------------------------- */
+.xp { position: relative; width: 200px; height: 8px; border-radius: var(--r-pill); overflow: hidden; background: var(--v2-sink-2); }
+.xp > .fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0)); border-radius: inherit;
+              background: var(--xp-shade); transition: transform 600ms var(--ease-out); }   /* 3.6:1 on its track (--xp was 2; QA v2 r1 L1-12) */
 
 /* ---- counter badge -------------------------------------------------------------------------------------- */
-.badge { display: inline-block; min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-pill); text-align: center;
-         background: var(--stop-700); color: #fff; font: 700 .875rem/22px var(--font-ui);
-         box-shadow: 0 0 0 2px #fff, 0 2px 0 var(--stop-900); }
-.badge--new { background: var(--sky-700); box-shadow: 0 0 0 2px #fff, 0 2px 0 var(--sky-900); }
-.badge--gold { background: var(--sun-500); color: var(--ink-900); box-shadow: 0 0 0 2px #fff, 0 2px 0 var(--sun-900); }
+.badge { display: inline-block; min-width: 20px; height: 20px; padding: 0 5px; border-radius: var(--r-pill); text-align: center;
+         background: var(--stop-700); color: #fff; font: 700 .8125rem/20px var(--font-ui); box-shadow: 0 0 0 2px var(--v2-paper); }
+.badge--new { background: var(--sky-700); }
+.badge--gold { background: var(--v2-honey-2); color: var(--v2-ink); }
 /* a calm badge (QA2 UI-03): something can be done there, nothing is urgent. Red stays for "look now" (a partner waits,
-   the Barn spills, the week closes within a day); ink on cream is 12:1 */
-.badge--calm { min-width: 20px; height: 20px; padding: 0 5px; font: 800 .8125rem/20px var(--font-ui); color: var(--ink-900);
-  background: #FFF3C4; box-shadow: 0 0 0 2px var(--wood-700), 0 2px 0 var(--wood-900); }
+   the Barn spills, the week closes within a day); ink on honey is 9:1 */
+.badge--calm { color: var(--v2-honey-ink); background: var(--v2-honey); }
 
 /* ---- a farmer's mark (dom.js playerMark): initial in a ringed badge; farmer 2 is a rounded square (UI-05) ------ */
 .pmark { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; vertical-align: -3px;
@@ -277,19 +257,19 @@ svg.glyph { display: block; flex: none; }
 
 /* ---- tooltip bubble with tail --------------------------------------------------------------------------- */
 .tip { position: fixed; left: 0; top: 0; z-index: 200; max-width: 280px; padding: 8px 12px; border-radius: var(--r-m);
-       background: var(--paper-50); color: var(--ink-900); font: 600 .9375rem/1.25 var(--font-ui);
-       box-shadow: 0 0 0 2px var(--paper-edge), var(--drop); pointer-events: none;
+       background: var(--v2-paper); color: var(--v2-ink); font: 600 .9375rem/1.25 var(--font-ui);
+       box-shadow: 0 0 0 1px var(--v2-line-2), var(--v2-shadow); pointer-events: none;
        transform-origin: 50% 100%; animation: tip-in var(--t-micro) var(--ease-out); }
 .tip::after { content: ''; position: absolute; left: var(--tail-x, 50%); bottom: -7px; width: 14px; height: 14px;
-              transform: translateX(-50%) rotate(45deg); background: inherit; box-shadow: 2px 2px 0 var(--paper-edge); }
-.tip.below::after { bottom: auto; top: -7px; box-shadow: -2px -2px 0 var(--paper-edge); }
+              transform: translateX(-50%) rotate(45deg); background: inherit; box-shadow: 1px 1px 0 var(--v2-line-2); }
+.tip.below::after { bottom: auto; top: -7px; box-shadow: -1px -1px 0 var(--v2-line-2); }
 /* a touch player's long-press card with a button (hud.js createTips: "Pull it up"; never on a mouse) takes the finger */
 .tip.has-act { pointer-events: auto; }
 .tip .tip-act { display: block; width: 100%; min-height: 44px; margin-top: 10px; }
 /* a growing crop's "Finish now" (ui/hud.js finishRow; live requests 2026-10-04): an Acorn button, the field-level one
    under it, each with its reason when it cannot go; a mouse that only hovers reads the hint line instead */
 .tip.has-act { max-width: 300px; }
-.tip.pinned { box-shadow: 0 0 0 2px var(--sun-700), var(--drop); }
+.tip.pinned { box-shadow: 0 0 0 1.5px var(--v2-honey-line), var(--v2-shadow); }
 .tip .tip-finish { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .tip .tip-finish .btn { width: 100%; min-height: 40px; white-space: normal; line-height: 1.15; text-align: center; gap: 5px; }
 .tip .tip-finish .btn .glyph { flex: none; }
@@ -323,18 +303,17 @@ body.motion-reduced *, body.motion-reduced *::before, body.motion-reduced *::aft
    "English · Български": the loading screen, the farmer picker, the farm gate and the landing page (ui/lang-toggle.js;
    index.html has the loading screen's copy). Each language in its own words, never a flag. */
 .lang-pick { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r-pill);
-  background: rgba(255, 248, 230, .92); box-shadow: inset 0 0 0 2px var(--paper-edge), 0 3px 0 rgba(62, 38, 18, .25); }
+  background: var(--v2-sink); }
 .lang-pick .lang-opt { border: 0; min-height: 36px; padding: 6px 14px; border-radius: var(--r-pill); background: none; cursor: pointer;
-  font: 700 1rem/1.1 var(--font-ui); color: var(--ink-700); }
-.lang-pick .lang-opt[aria-pressed="true"] { color: var(--ink-900); background: #fff; box-shadow: 0 2px 0 var(--paper-edge), inset 0 0 0 2px var(--sun-700); }
+  font: 700 1rem/1.1 var(--font-ui); color: var(--v2-ink-2); }
+.lang-pick .lang-opt[aria-pressed="true"] { color: var(--v2-ink); background: var(--v2-honey); box-shadow: none; }
 .lang-pick .lang-opt:focus-visible { outline: 3px solid var(--sky-500); outline-offset: 1px; }
-.lang-pick .lang-dot { color: var(--ink-500); font-weight: 700; padding: 0 2px; }
+.lang-pick .lang-dot { display: none; }
 @media (pointer: coarse) { .lang-pick .lang-opt { min-height: 44px; padding: 8px 16px; } }
 /* the farmer picker and the farm gate: the toggle sits at the top of the paper card */
 .slot-paper > .lang-pick { margin: 0 auto 12px; }
 /* the landing page waits (a second at most, landing.html) for its Bulgarian words instead of flashing English */
 html.i18n-wait body { visibility: hidden; }
-
 
 /* wave 5: a pet's world card (its face, where it is) and its "Stay home" / "Come with me" */
 .wtip-pet .t { gap: 10px; }

@@ -197,6 +197,11 @@ test('sell placed decor: the rules\' resale share is quoted, Keep it sends nothi
 test('your look: a pick changes only the preview; Save sends setAvatar with every field, upper-case colours', () => {
   if (!ACTIONS.setAvatar) return;
   const s = farmAt(5);
+  // version 2: a festival hat is in the wardrobe once the farm has won it
+  const offers = () => mount(P.avatar.avatarPanel, s, { name: 'avatar' }).body.querySelectorAll('.av-opt').some((b) => b.dataset.v === 'hat_knitted');
+  assert.equal(offers(), false);
+  s.farm.event.hats = { hat_knitted: 1 };
+  assert.equal(offers(), true);
   const { body, acts } = mount(P.avatar.avatarPanel, s, { name: 'avatar' });
   const save = buttons(body, 'Save my look')[0];
   assert.equal(save.getAttribute('aria-disabled'), 'true', 'nothing to save yet');

@@ -144,6 +144,19 @@ function button(svg, face, rim, holes = 4) {
   svg.append(shine('M18 26 q4 -8 12 -10'));
 }
 
+function rosette(svg, face, petals) {
+  svg.append(P('M24 38 l-8 20 l8 -3 l4 6 l6 -18 z', petals[0]), P('M40 38 l8 20 l-8 -3 l-4 6 l-6 -18 z', petals[petals.length - 1]));
+  for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5;
+    svg.append(C(32 + 14 * Math.cos(a), 27 + 14 * Math.sin(a), 6, petals[i % petals.length], { 'stroke-width': 1.6 })); }
+  svg.append(C(32, 27, 12, face), shine('M25 24 q3 -5 8 -5'));
+}
+
+function coin(svg, face, rim, mark, r = 21) {
+  svg.append(C(32, 32, r, rim, { 'stroke-width': 2.4 }), C(32, 32, r - 5, face, { 'stroke-width': 1.4 }),
+    s('path', { d: mark, fill: 'none', stroke: INK, 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+    shine('M17 26 q3 -8 10 -10'));
+}
+
 /** Drawings by item id: [draw(svg)]; plain shapes, two or three colours, an ink outline and one highlight. */
 const ART = {
   // Grandma's Recipe Cards: a lined card with a small dish drawn on it
@@ -262,6 +275,38 @@ const ART = {
         s('ellipse', { cx: 45, cy: 15.5, rx: 1.4, ry: 3, transform: 'rotate(40 45 15.5)', fill: INK }),
           s('path', { d: 'M45 16 q14 6 6 18 q-8 12 4 20', fill: 'none', stroke: '#E8394A', 'stroke-width': 2.4,
             'stroke-linecap': 'round' })),
+  // Pond Treasures, Fair Rosettes, Old Coins, Love Notes: one gold medallion stood for all twenty (QA v2 r1 L1-11)
+  sea_glass: (svg) => svg.append(P('M12 38 q0 -18 18 -22 q20 -2 22 14 q0 18 -20 20 q-18 0 -20 -12 z', '#7FD0B8'),
+    P('M22 36 q2 -10 14 -11 q8 2 6 10 q-4 8 -13 7 q-6 -1 -7 -6 z', '#B6EBDA', { 'stroke-width': 0 }), shine('M18 30 q4 -8 12 -9')),
+  snail_shell: (svg) => svg.append(P('M8 50 q2 -8 12 -8 h30 q6 2 6 8 z', '#E8D5AE'), C(34, 29, 18, '#D99A5B', { 'stroke-width': 2.4 }),
+    s('path', { d: 'M34 29 m0 -3 a3 3 0 1 1 -3 3 a7 7 0 1 1 7 7 a11 11 0 1 1 -11 -11', fill: 'none', stroke: INK, 'stroke-width': 2 }), shine('M22 22 q4 -6 10 -7')),
+  old_bottle: (svg) => svg.append(P('M27 6 h10 v8 h-10 z', '#C98A4B'), P('M26 14 h12 v10 q8 4 8 12 v18 q0 4 -4 4 h-20 q-4 0 -4 -4 v-18 q0 -8 8 -12 z', '#6FAE7E'),
+    P('M18 38 h28 v11 h-28 z', '#F2E3C4', { 'stroke-width': 1.6 }), shine('M23 30 q1 -3 4 -4')),
+  frog_figurine: (svg) => svg.append(P('M12 40 q0 -18 20 -18 q20 0 20 18 q0 14 -20 14 q-20 0 -20 -14 z', '#6DBB4A'), C(21, 20, 7, '#6DBB4A'), C(43, 20, 7, '#6DBB4A'),
+    C(21, 20, 3, INK, { 'stroke-width': 0 }), C(43, 20, 3, INK, { 'stroke-width': 0 }),
+    s('path', { d: 'M22 40 q10 8 20 0', fill: 'none', stroke: INK, 'stroke-width': 2.2, 'stroke-linecap': 'round' }), shine('M17 34 q2 -5 6 -7')),
+  silver_spoon: (svg) => svg.append(P('M29 30 h6 l2 26 q-5 4 -10 0 z', '#B9C5CF'), s('ellipse', { cx: 32, cy: 19, rx: 11, ry: 14, fill: '#DCE3EA', stroke: INK, 'stroke-width': 2.2 }),
+    s('ellipse', { cx: 32, cy: 19, rx: 6.5, ry: 9, fill: '#C3CED8' }), shine('M26 14 q1 -4 5 -6')),
+  yellow_rosette: (svg) => rosette(svg, '#FFF4D6', ['#F5C542']),
+  red_rosette: (svg) => rosette(svg, '#FFF4D6', ['#E0434F']),
+  blue_rosette: (svg) => rosette(svg, '#FFF4D6', ['#4A7FE8']),
+  purple_rosette: (svg) => rosette(svg, '#FFF4D6', ['#9A5BD0']),
+  rainbow_rosette: (svg) => rosette(svg, '#FFE07A', ['#E0434F', '#F28A1E', '#F5C542', '#5DBB3F', '#4A7FE8']),
+  copper_penny: (svg) => coin(svg, '#D98F62', '#B5673B', 'M29 25 l4 -3 v20 M28 42 h10', 18),
+  silver_sixpence: (svg) => coin(svg, '#E4EAF0', '#B4C0CB', 'M37 23 q-9 2 -9 12 a5 5 0 1 0 5 -5 q-3 0 -5 3', 18),
+  old_florin: (svg) => coin(svg, '#C9D3DD', '#93A5AD', 'M32 21 v22 M21 32 h22 M25 25 l14 14 M39 25 l-14 14'),
+  gold_sovereign: (svg) => coin(svg, '#FFE58A', '#F5C542', 'M23 39 v-13 l5 6 l4 -9 l4 9 l5 -6 v13 z'),
+  lucky_coin: (svg) => { coin(svg, '#FFE58A', '#E0A92E', 'M32 34 q1 6 4 9'); svg.append(...[[32, 24], [38, 30], [32, 35], [26, 30]].map(([x, y]) => C(x, y, 4.4, '#5DBB3F', { 'stroke-width': 1.4 }))); },
+  first_note: (svg) => svg.append(P('M12 14 h32 l8 8 v30 h-40 z', '#FFF8E6'), P('M44 14 v8 h8 z', '#E8D9B8', { 'stroke-width': 1.6 }),
+    P('M32 46 q-14 -8 -11 -15 q4 -7 11 0 q7 -7 11 0 q3 7 -11 15 z', '#E8556E', { 'stroke-width': 1.8 })),
+  pressed_flower: (svg) => svg.append(P('M14 8 h36 v48 h-36 z', '#FFF8E6'), s('path', { d: 'M32 30 q-2 12 0 20 M32 42 q6 -1 8 -6 M32 45 q-6 -1 -8 -6', fill: 'none', stroke: '#3F8F2A', 'stroke-width': 2.4, 'stroke-linecap': 'round' }),
+    ...[[32, 16], [39, 21], [36, 29], [28, 29], [25, 21]].map(([x, y]) => C(x, y, 4.6, '#C9A8E8', { 'stroke-width': 1.4 })), C(32, 23, 3.4, '#FFC83D', { 'stroke-width': 1.4 })),
+  ticket_stub: (svg) => svg.append(P('M8 22 h48 v7 q-5 3 0 6 v7 h-48 v-7 q5 -3 0 -6 z', '#F2A65A'), s('path', { d: 'M42 24 v16', stroke: INK, 'stroke-width': 1.6, 'stroke-dasharray': '2.5 3' }),
+    s('path', { d: 'M17 29 h18 M17 35 h12', stroke: INK, 'stroke-width': 2, 'stroke-linecap': 'round' })),
+  polaroid: (svg) => svg.append(P('M14 8 h36 v48 h-36 z', '#FFFFFF'), P('M19 13 h26 v27 h-26 z', '#9ED8FF', { 'stroke-width': 1.6 }), P('M19 40 v-7 q7 -7 13 -1 q6 -6 13 1 v7 z', '#7CC243', { 'stroke-width': 1.4 }),
+    C(38, 20, 3.4, '#FFC83D', { 'stroke-width': 1.2 })),
+  ribbon_letter: (svg) => svg.append(P('M8 18 h48 v32 h-48 z', '#FFF1D8'), s('path', { d: 'M8 18 l24 18 l24 -18', fill: 'none', stroke: INK, 'stroke-width': 1.8 }),
+    s('path', { d: 'M32 18 v32', stroke: '#E0434F', 'stroke-width': 4 }), P('M32 32 l-10 -6 v12 z M32 32 l10 -6 v12 z', '#E0434F', { 'stroke-width': 1.8 }), C(32, 32, 3, '#B8323F', { 'stroke-width': 1.4 })),
 };
 
 /** A recipe card: cream paper with a red rule and a little drawing. */

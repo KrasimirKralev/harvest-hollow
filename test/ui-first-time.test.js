@@ -61,7 +61,8 @@ test('FT-2: the picker keeps above Grandma\'s card like the bar (the ft1 360 x 6
 test('FT-4: while the Hand holds a seed the harvest step says a drag over ripe Wheat harvests it', () => {
   const c = { step: { id: 'harvest_wheat' }, have: 0, need: 6, waiting: false };
   assert.equal(TUT.lineKeyOf(c, { id: 'hand', seeding: true, crop: 'wheat' }), 'dock.coach.harvestSeeding');
-  assert.equal(TUT.lineKeyOf(c, { id: 'hand', seeding: false, crop: 'wheat' }), null, 'the bare Hand keeps the step\'s words');
+  assert.equal(TUT.lineKeyOf(c, { id: 'hand', seeding: false, crop: 'wheat' }), 'dock.coach.harvestSeeding', 'version 2: the bare Hand sweeps too');
+  assert.equal(TUT.lineKeyOf(c, { id: 'sickle' }), null, 'a Sickle plants nothing: the step\'s own words');
   assert.equal(TUT.lineKeyOf(c), null);
   assert.equal(TUT.lineKeyOf({ ...c, waiting: true }, { id: 'hand', seeding: true }), null);
   // the first-seed line is unchanged

@@ -48,11 +48,21 @@ import { bandKeys, createBatch, mirrorBatch } from './instancing.js';
 import { LOD } from './lod.js';
 import { landTiles, cheapShadows, terminatorShadows, shadowKernelKey } from './ground.js';
 import { giantBlocks, setsOfDef, decorSetsOf, isHeirloomTree } from './world-state.js';
-import { flag, cyl, merge, modelKey, boundsOfKey, ball, cone, box, geoPart } from './world-kit.js';
+import { createSnowCaps, capMaterial } from './snowcap.js';
+import { createStringLights } from './string-lights.js';
+import { surfaced, addRoofDetail } from './roof-detail.js';
+import { FULL_FAR, dressCrop, addRipeSign } from './crop-dress.js';
+import { addBedLook, soilSign } from './soil-look.js';
+import { houseLight } from './night-field.js';
+import { createPrizeSigns, PRIZE } from './prize-sign.js';
+import { rayGeometry, toLocal, shapePicked } from './shape-pick.js';
+import { prizedAt } from '../../../shared/rules/prized.js';
+import { flag, cyl, merge, modelKey, boundsOfKey, standIn, ball, cone, box, geoPart } from './world-kit.js';
 import { greenhouseGeometry } from './restoration-view.js';
 import { isCrateDef } from './crates-view.js';
 import { WORLD, addSway, addFoliageTint } from './world-uniforms.js';
 import { lazyImport, importFailed } from '../net/lazy.js';
+import { createPressFeel, PRESS } from './press-feel.js';
 
 const N = WORLD_TILES;
 const HALF_PI = Math.PI / 2;
@@ -240,7 +250,7 @@ export function visualOf(o, def, now, { barnLevel = 0 } = {}) {
   if (isCrateDef(def) || def.kind === 'gift') return null;     // release 1.0: life-feel's gift-view draws the gift box
   if (def.kind === 'plot') {
     const c = o.crop;
-    if (!c) return { kind: 'plot', key: 'plot', crop: null, ready: false, nextAt: null, wet: false, compost: Boolean(o.compost) };
+    if (!c) return { kind: 'plot', key: 'plot', crop: null, ready: false, nextAt: null, wet: false, compost: Boolean(o.compost), soil: o.soil || 0 };
     const cdef = cropOf(c.def);
     const s = cdef ? stage(cdef, c, now) : 0;
     const ready = isReady(c, now);
@@ -253,7 +263,7 @@ export function visualOf(o, def, now, { barnLevel = 0 } = {}) {
       wet: Boolean(c.water || c.tend), compost: Boolean(o.compost || c.compost),
       // wave 4 (wish 2): a Fertilizer on the crop (rules `crop.fert` = who spread it; a plot may also carry it)
       fert: Boolean(c.fert || o.fert),
-      golden: Boolean(c.golden),
+      golden: Boolean(c.golden), soil: o.soil || 0,       // (soil: its golden soil level, 0..3)
       thirsty: waterable && c.water === undefined, tendBy: waterable && c.water !== undefined && c.tend === undefined ? c.water : null,
     };
   }
@@ -388,18 +398,18 @@ export function fenceLinks(fenceTiles, x, z) {
  * visual-ux-juice §3.6 state 0), 76 triangles instead of a ~1k-triangle mesh, so a 164-plot field costs 12k.
  */
 export function plotGeometry(tiles = 1) {
-  const half = 0.92 * tiles + (tiles - 1) * 0.08;   // 1.84 m: the 0.92 fill of a 2 m tile (a giant bed: 3 x 3 tiles)
+  const half = 0.955 * tiles + (tiles - 1) * 0.045;   // 1.91 m of a 2 m tile (v2, R5: a field reads as one; a giant bed: 3 x 3 tiles)
   const top = half - 0.18;               // plateau half-size
-  const h = 0.13 + (tiles - 1) * 0.02;
+  const h = 0.11 + (tiles - 1) * 0.02;
   const ridges = 3 * tiles - (tiles > 1 ? 2 : 0);
   const seg = 12;
   const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-  const valley = lin('#5E3820');
-  const ridge = lin('#8A5A33');
-  const rim = lin('#9B6A3E');
-  const base = lin('#6A4428');
+  const valley = lin('#573A29');
+  const ridge = lin('#7D5539');
+  const rim = lin('#86613F');
+  const base = lin('#4E3626');
   const pos = []; const col = []; const idx = [];
-  const yAt = (z) => h + 0.028 * Math.cos(((z + top) / (2 * top)) * ridges * 2 * Math.PI);
+  const yAt = (z) => h + 0.024 * Math.cos(((z + top) / (2 * top)) * ridges * 2 * Math.PI);
   const colAt = (z) => { const k = 0.5 + 0.5 * Math.cos(((z + top) / (2 * top)) * ridges * 2 * Math.PI); return valley.map((v, i) => v + (ridge[i] - v) * k); };
   // top: seg strips along z, each spanning the full width in x
   for (let j = 0; j <= seg; j++) {
@@ -450,16 +460,22 @@ export function plotGeometry(tiles = 1) {
 export function createGlows(layer) {
   const base = new THREE.PlaneGeometry(1, 1);
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    // v2 (R9): premultiplied; a halo in the air adds its light (alpha 0), a pool on the ground also takes some of the night's
+    // blue away, so lamp light on snow is warm and not pink
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     uniforms: { uNight: WORLD.uNight, uTime: WORLD.uTime },
     vertexShader: /* glsl */`
       attribute vec4 aGlow;          // xyz world, w size (metres)
-      attribute vec4 aTint;          // rgb, a = 1 billboard | 0 ground pool
+      attribute vec4 aTint;          // rgb, a = 1 billboard | 0 ground pool | -1 - yaw a window's light on the ground
       uniform float uTime;
       varying vec2 vUv;
       varying vec3 vTint;
       varying float vFlick;
+      varying float vPool;
+      varying float vSide;
       void main() {
+        vPool = aTint.a > 0.5 ? 0.0 : 1.0;
+        vSide = 0.0;
         vUv = uv;
         vTint = aTint.rgb;
         vFlick = 0.9 + 0.1 * sin( uTime * 7.0 + aGlow.x * 3.1 ) * sin( uTime * 3.3 + aGlow.z );
@@ -469,6 +485,13 @@ export function createGlows(layer) {
           gl_Position = projectionMatrix * mv;
         } else {
           vec3 p = aGlow.xyz + vec3( position.x, 0.0, -position.y ) * aGlow.w;
+          if ( aTint.a < -0.5 ) {
+            // light out of a window: it starts at the wall and widens away from it (a = -1 - the way it faces)
+            float yaw = -1.0 - aTint.a; vec2 f = vec2( sin( yaw ), cos( yaw ) );
+            vec2 o = vec2( f.y, -f.x ) * position.x * 1.05 + f * ( position.y + 0.42 );
+            p = aGlow.xyz + vec3( o.x, 0.0, o.y ) * aGlow.w;
+          }
+          vSide = aTint.a < -0.5 ? 1.0 : 0.0;
           gl_Position = projectionMatrix * modelViewMatrix * vec4( p, 1.0 );
         }
       }`,
@@ -477,11 +500,19 @@ export function createGlows(layer) {
       varying vec2 vUv;
       varying vec3 vTint;
       varying float vFlick;
+      varying float vPool;
+      varying float vSide;
       void main() {
         float r = length( vUv - 0.5 ) * 2.0;
-        float a = pow( max( 0.0, 1.0 - r ), 2.2 ) * uNight * vFlick;
+        float a = max( 0.0, 1.0 - r );
+        a = mix( pow( a, 2.2 ), a * a * ( 3.0 - 2.0 * a ), vPool ) * uNight * vFlick;        // a pool is broad and even, a halo has a core
+        if ( vSide > 0.5 ) {
+          float w = mix( 0.3, 0.92, vUv.y );
+          float s = 1.0 - smoothstep( 0.25, 1.0, abs( vUv.x - 0.5 ) * 2.0 / w );
+          a = s * smoothstep( 0.0, 0.1, vUv.y ) * pow( 1.0 - vUv.y, 1.4 ) * uNight * vFlick;
+        }
         if ( a < 0.003 ) discard;
-        gl_FragColor = vec4( vTint * a, a );
+        gl_FragColor = vec4( vTint * a, a * vPool * 0.5 );
       }`,
   });
   let cap = 0;
@@ -523,7 +554,7 @@ export function createGlows(layer) {
       for (const l of items.values()) {
         for (const it of l) {
           g.setXYZW(i, it.pos.x, it.pos.y, it.pos.z, it.size);
-          t.setXYZW(i, it.color.r, it.color.g, it.color.b, it.billboard ? 1 : 0);
+          t.setXYZW(i, it.color.r, it.color.g, it.color.b, it.billboard ? 1 : it.yaw === undefined ? 0 : -1 - it.yaw);
           i++;
         }
       }
@@ -603,7 +634,9 @@ export function createRings(layer, { color = '#FFD166', name = 'setRings', breat
 // window light, in the pane (visual-15, visual-after D4); RD-05 (QA wave 2): warmer #FFD18A, and its pool on the
 // ground 2.2 m across and brighter, so the darker blue night has warm, inhabited focal points
 const WARM = new THREE.Color('#FFD18A');
-const WARM_SPILL = new THREE.Color('#FFD18A').multiplyScalar(0.6);
+// v2 (R9): the pools on the ground are amber and soft: additive light in the lamp's own pale yellow burnt out to white on snow
+const WARM_SPILL = new THREE.Color('#FFD596').multiplyScalar(0.55);
+const LAMP_POOL = new THREE.Color('#FFD596').multiplyScalar(0.6);
 const LAMP = new THREE.Color('#FFD27A');
 
 // ---------------------------------------------------------------------------------------------------
@@ -615,6 +648,11 @@ const WET_COMPOST = new THREE.Color(0.6, 0.54, 0.5);
 const FERT = new THREE.Color(0.74, 0.8, 0.6);
 const WET_FERT = new THREE.Color(0.52, 0.58, 0.44);
 const WHITE = new THREE.Color(1, 1, 1);
+/** A weed is a job, it must be found: a little bigger than its model, and no snow lies on it (the alpha of its instance
+ *  colour says so: world-uniforms.js). */
+const WEED_SCALE = 1.35;
+const NO_SNOW = new THREE.Vector4(1, 1, 1, 0);
+const SNOW_AGAIN = new THREE.Vector4(1, 1, 1, 1);
 const READY = new THREE.Color(1.1, 1.1, 1.06);     // crops: the shader reads r - b > 0.02 as "ripe" (the pulse)
 // G11a (feel#12, release 1.0): ripe grain reads as ripe at the default zoom: warmer and richer gold (the grain's own
 // ochre multiplied: about +10 % saturation and 5+ degrees warmer, look-perf's wheat patch)
@@ -628,6 +666,10 @@ const HOVER = 1.14;
 const outBack = (t) => { const c1 = 1.70158; const c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; };
 /** G12: a placeholder becoming its model settles in (250 ms: 0.92 -> 1.03 -> 1). */
 export const SETTLE = Object.freeze({ dur: 0.25, from: 0.92, peak: 1.03, at: 0.6 });
+/** v2 S5.5: an object whose model comes after the boot's painting has gone grows in from nothing (outBack). */
+export const ARRIVE = Object.freeze({ dur: 0.25 });
+/** The arrival's scale at k = 0..1 (pure). */
+export const arriveScale = (k) => (!(k > 0) ? 0.01 : k >= 1 ? 1 : Math.max(0.01, outBack(k)));
 /** The settle's scale at k = 0..1 (pure). */
 export function settleScale(k) {
   if (!(k > 0)) return SETTLE.from;
@@ -651,26 +693,13 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   // Materials: render-life's look (wrap lighting + rim) with our sway and season tint on top.
   const soilMat = models.createMaterial();
   addShaderPatch(soilMat, 'hh-shadow2', cheapShadows, shadowKernelKey);
+  addBedLook(soilMat);
   const cropMat = models.createMaterial({ side: THREE.DoubleSide });
   // G4 (graphics#3): every receiver samples the cheap 2-tap shadow lookup (phones draw a shadow map now)
   addShaderPatch(cropMat, 'hh-shadow2', cheapShadows, shadowKernelKey);
   addSway(cropMat, { stiffness: 1, push: 1 });
-  addFoliageTint(cropMat, { autumn: 0, winter: 0.25 });
-  // ripe crops breathe: a 1 s, 4 % scale pulse on the GPU (visual-05), keyed on the READY instance colour
-  addShaderPatch(cropMat, 'hh-ripe', (shader) => {
-    shader.uniforms.uRipeTime = WORLD.uTime;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uRipeTime;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        #if defined( USE_BATCHING ) && defined( USE_BATCHING_COLOR )
-        {
-          vec3 hhBc = getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
-          float hhRipe = step( 0.02, hhBc.r - hhBc.b );
-          float hhPh = dot( batchingMatrix[ 3 ].xz, vec2( 0.37, 0.23 ) );
-          transformed *= 1.0 + hhRipe * 0.04 * ( 0.5 + 0.5 * sin( uRipeTime * 6.2832 + hhPh ) );
-        }
-        #endif`);
-  }, 'v1');
+  addFoliageTint(cropMat, { autumn: 0, winter: 0.1, night: 0.16 });       // v2 (R5): a crop keeps its own colours in the snow (was 0.25)
+  addRipeSign(cropMat);                          // v2 (R5): the ripe crop's breath, warm tips and running light (crop-dress.js)
   const treeMat = models.createMaterial({ side: THREE.DoubleSide });
   // crowns, trunks and fruit are closed shells: their BACK faces go into the shadow map, so a lit crown never
   // shadows itself (the fine orange "weave" on autumn canopies was shadow acne, visual-16)
@@ -706,27 +735,30 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   const staticMat = models.createMaterial();
   addShaderPatch(staticMat, 'hh-shadow2', cheapShadows, shadowKernelKey);
   addShaderPatch(staticMat, 'hh-terminator', terminatorShadows, 'v1');   // QA r1 R-03: no self-shadow stripes on roofs
+  addRoofDetail(staticMat);                      // v2 (R3): roof tiles and gable boards (roof-detail.js)
   addSway(staticMat, { stiffness: 1.2, push: 0.8 });
-  addFoliageTint(staticMat, { autumn: 0.35 });
+  addFoliageTint(staticMat, { autumn: 0.35, kind: 'object' });
 
-  const soil = createBatch({ name: 'soil', material: soilMat, instances: 256, vertices: 1 << 16, receiveShadow: true });
-  const crops = createBatch({ name: 'crops', material: cropMat, instances: 256, vertices: 1 << 17, receiveShadow: true });
-  const trees = createBatch({ name: 'trees', material: treeMat, instances: 64, vertices: 1 << 16, castShadow: true, receiveShadow: true });
+  const soil = createBatch({ name: 'soil', material: soilMat, instances: 256, vertices: 1 << 16, receiveShadow: true, colors: true });
+  const crops = createBatch({ name: 'crops', material: cropMat, instances: 256, vertices: 1 << 17, receiveShadow: true, colors: true, prepare: dressCrop });
+  const trees = createBatch({ name: 'trees', material: treeMat, instances: 64, vertices: 1 << 16, castShadow: true, receiveShadow: true, colors: true });
   // the statics cast through their twins: render/index.js draws the static shadow map in a pass of its own from
   // `shadowTwins` (RD-13). QA r1 R-03 (diagonal stripes on thatch and eaves): each twin is the model its building DRAWS
   // (it follows the LOD band; a far-band twin's roof never quite matched the full roof), and the statics take the
   // terminator rule (ground.js terminatorShadows: a face turned from the sun never reads its own depth). Measured: both
   // together are clean, either alone leaves stripes. Cost: +0.17 ms GPU per static shadow redraw (desktop 0.53 -> 0.70)
-  const statics = createBatch({ name: 'statics', material: staticMat, instances: 256, vertices: 1 << 18, castShadow: false, receiveShadow: true });
-  const smalls = createBatch({ name: 'smalls', material: staticMat, instances: 256, vertices: 1 << 17, castShadow: false, receiveShadow: true });
+  const statics = createBatch({ name: 'statics', material: staticMat, instances: 256, vertices: 1 << 18, castShadow: false, receiveShadow: true, colors: true, finish: surfaced });
+  const smalls = createBatch({ name: 'smalls', material: staticMat, instances: 256, vertices: 1 << 17, castShadow: false, receiveShadow: true, colors: true, finish: surfaced });
   const shadowTwins = createBatch({ name: 'shadowTwins', material: models.createMaterial(), instances: 256, vertices: 1 << 17, castShadow: true, receiveShadow: false });
   const farTwin = (key) => (models.has(`${key}:far`) ? `${key}:far` : key);
   mirrorBatch(statics, shadowTwins, (key) => key);
+  // v2 (R2): winter's snow on every roof, a batch of its own that follows the statics under the level of detail below
+  const snow = createSnowCaps({ statics, material: capMaterial(), geometryFor: (key) => models.geometryFor(key) ?? standIn(key) });
   // level of detail (wave 3): the far band draws the twins in the main pass too, and in the near and mid bands each
   // building and crop beyond LOD.far metres of the eye does (the busy L40 farm was 306-367k triangles at 65-90 m, its
   // full buildings 155k and its full crops ~100k of it)
   const staticsBand = bandKeys(statics, farTwin, { far: LOD.far });
-  const cropsBand = bandKeys(crops, farTwin, { far: LOD.far });
+  const cropsBand = bandKeys(crops, (key) => (FULL_FAR.has(key) ? key : farTwin(key)), { far: LOD.far });
   let eyeAt = null;
   // see-through glass (the Greenhouse's panes): one transparent batch, made when the first greenhouse appears
   let glass = null;
@@ -742,7 +774,13 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   soil.define('hh:giant_bed', plotGeometry(3));
   layers.ground.add(soil.mesh);
   layers.crops.add(crops.mesh);
-  layers.objects.add(trees.mesh, statics.mesh, smalls.mesh);
+  layers.objects.add(trees.mesh, statics.mesh, smalls.mesh, snow.mesh);
+  const prizes = createPrizeSigns({ batch: crops, color: new THREE.Vector4(READY.r, READY.g, READY.b, 1) });                  // v2 (`polish`): a prized crop wears its rosette
+  const strings = createStringLights(layers.fx || layers.objects);     // v2 (R9): bulbs along the snowy eaves
+  let stringsDirty = true;
+  let yardRuns = null;                                                  // the fence's string during a festival (yard-view.js)
+  snow.onChange(() => { stringsDirty = true; });
+  let viewAt = null;                             // the camera's target (metres): the nearest roofs get their snow first
   const glows = createGlows(layers.fx || layers.objects);
   const rings = createRings(layers.gridFx || layers.ground);
   let setGhost = null;                           // { sets, x, z } while a decor-set piece is being placed
@@ -756,6 +794,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   const recs = new Map();                        // id -> record
   const heap = createHeap();
   const anims = new Map();                       // id -> { kind, t0, dur }
+  const presses = createPressFeel();             // v2 (S10): what is under the finger gives
   const exits = [];                              // crop instances playing their harvest yank before removal
   const fenceTiles = new Map();                  // tile index -> id (auto-joining fences)
   const staticFns = new Set();
@@ -797,11 +836,12 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   const loadHalos = () => {
     halosLoading = true;
     // QA r4 I4-01: a failed fetch raises hh:assets-failed (main.js offers the reload)
-    lazyImport('night-glow', () => import('./night-glow.js')).then((m) => {
+    const use = (m) => {
       halos = m.createNightGlow(layers.fx || layers.objects, { glow: LOOK.uGlow, time: WORLD.uTime });
       glassAnchors = m.glassAnchors;
       halosDirty = true;
-    }, (err) => { if (!importFailed(err)) console.error('night glow unavailable', err); });
+    };
+    lazyImport('night-glow', () => import('./night-glow.js'), use).then(use, (err) => { if (!importFailed(err)) console.error('night glow unavailable', err); });
   };
   const paneCache = new WeakMap();
   function rebuildHalos() {
@@ -861,8 +901,15 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     if (vis.compost) return COMPOST;
     return WHITE;
   }
+  /** A bed's instance colour: its state, and its golden soil's level in the alpha (soil-look.js). */
+  const bedSign = new THREE.Vector4();
+  /** A crop's: ripe or not, and in the alpha whether it will win a ribbon (crop-dress.js runs a light over it). */
+  const cropColor = (vis, k = 1) => soilSign(bedSign, vis.ready ? ripeColorOf(vis.cropId) : WHITE, { soil: PRIZE[vis.prize] || 0, k });
+  const giantColor = (b) => soilSign(bedSign, b.ready ? READY : WHITE);
+  const bedColor = (vis, k = 1) => soilSign(bedSign, soilColor(vis), { soil: vis.soil, k });
 
   function removeRec(id, rec, { yank = false } = {}) {
+    prizes.set(id, null);
     if (rec.soil !== undefined) soil.remove(rec.soil);
     if (rec.gSoil !== undefined) soil.remove(rec.gSoil);
     if (rec.glass !== undefined && glass) glass.remove(rec.glass);
@@ -871,7 +918,10 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       if (yank && motion !== 'still') exits.push({ h: rec.crop, t0: clockS, rec: { ...rec } });
       else crops.remove(rec.crop);
     }
-    if (rec.main !== undefined) { rec.batch.remove(rec.main); staticChanged(); }
+    if (rec.main !== undefined) {
+      if (rec.def === 'weed') rec.batch.setColor(rec.main, SNOW_AGAIN);      // the next thing in its place in the batch would inherit it
+      rec.batch.remove(rec.main); staticChanged();
+    }
     for (const h of rec.extra || []) statics.remove(h);
     if (rec.mwH !== undefined) { statics.remove(rec.mwH); rec.mwH = undefined; }
     if (rec.poolH !== undefined) { statics.remove(rec.poolH); rec.poolH = undefined; }
@@ -929,10 +979,12 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     void def;
   }
 
+  let held = null;
   function syncOne(id, { force = false } = {}) {
     const o = state && Object.hasOwn(state.farm.objects, id) ? state.farm.objects[id] : null;
     const def = o ? defOf(o.def) : null;
     let rec = recs.get(id);
+    if (rec && o && held !== null && held(id)) return;            // v2: it changes when the machine is there (stage.js)
     const vis = o ? visualOf(o, def, now(), { barnLevel: barnLevel() }) : null;
     if (!vis || !Number.isFinite(o.x) || !Number.isFinite(o.z)) {
       if (rec) {
@@ -951,22 +1003,26 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     if (rec && rec.def !== o.def) { removeRec(id, rec); recs.delete(id); rec = null; }
     if (!rec) {
       rec = { id, def: o.def, kind: vis.kind, h: hashId(id) };
+      if (o.def === 'weed') rec.scale = WEED_SCALE;
       recs.set(id, rec);
     }
     rec.sig = sig;
     Object.assign(rec, p);
     rec.vis = vis;
+    // (asked for ripe crops only: a growing crop's roll would let a farmer uproot it for a dearer seed)
+    if (vis.ready && def.kind === 'plot' && !giantOf.has(id)) vis.prize = prizedAt(state, id);
     if (def.kind === 'plot' && giantOf.has(id)) {
+      prizes.set(id, null);
       drawGiant(id, rec, vis);
     } else if (def.kind === 'plot') {
       if (rec.gSoil !== undefined || rec.gCrop !== undefined) clearGiant(id, rec);
       // plots: the soil mound plus the crop cluster (a quarter-turn per plot so a field never looks stamped)
       rec.jitterYaw = 0;
       if (rec.soil === undefined) {
-        rec.soil = soil.add('hh:plot', composeBase(rec), soilColor(vis));
+        rec.soil = soil.add('hh:plot', composeBase(rec), bedColor(vis));
         if (!bulk && isNew) anims.set(id, { kind: 'drop', t0: clockS, dur: 0.45 });
       }
-      else { soil.setMatrix(rec.soil, composeBase(rec)); soil.setColor(rec.soil, soilColor(vis)); }
+      else { soil.setMatrix(rec.soil, composeBase(rec)); soil.setColor(rec.soil, bedColor(vis)); }
       const prevKey = rec.cropKey;
       if (vis.crop) {
         // a quarter-turn per plot so a field never looks stamped; flowers keep facing the default camera (their
@@ -975,7 +1031,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
         const cropRec = { ...rec, jitterYaw: flower ? 0 : (rec.h % 4) * HALF_PI, scale: (0.94 + ((rec.h >>> 8) % 100) / 900) * (vis.fert ? 1.06 : 1) };
         rec.cropRec = cropRec;
         if (rec.crop === undefined) {
-          rec.crop = crops.add(vis.crop, composeBase(cropRec), vis.ready ? ripeColorOf(vis.cropId) : WHITE);
+          rec.crop = crops.add(vis.crop, composeBase(cropRec), cropColor(vis));
           if (!bulk) anims.set(id, { kind: 'pop', t0: clockS, dur: 0.32 });
         } else {
           if (prevKey !== vis.crop) {
@@ -989,7 +1045,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
             }
           }
           crops.setMatrix(rec.crop, composeBase(cropRec));
-          crops.setColor(rec.crop, vis.ready ? ripeColorOf(vis.cropId) : WHITE);
+          crops.setColor(rec.crop, cropColor(vis));
         }
         rec.cropKey = vis.crop;
       } else if (rec.crop !== undefined) {
@@ -1001,6 +1057,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       }
       // ripe: three warm glints over the plot (golden seeds: a bigger, deeper gold lead)
       setGlints(id, rec, vis.ready, vis.golden);
+      prizes.set(id, vis.prize, rec.x, topOf(rec) + 0.42, rec.z);
       setWaterPin(id, rec, vis);
     } else if (def.layer === 'ground' && def.greenhouse) {
       // the farm's Greenhouse (Restoration 1): a frame on the ground layer round its own 12 plots: render-life's
@@ -1060,6 +1117,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       if (rec.main === undefined) {
         rec.batch = batch;
         rec.main = batch.add(key, composeBase(rec));
+        if (rec.def === 'weed') batch.setColor(rec.main, NO_SNOW);
         if (!bulk && isNew) anims.set(id, { kind: 'drop', t0: clockS, dur: 0.45 });
         staticChanged();
       } else if (batch.keyOf(rec.main) !== key || moved || aged || restretched || grew) {
@@ -1170,14 +1228,14 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     // the anchor's own crop says how ripe the giant is (a time-driven stage change re-syncs only the anchor)
     const b = { ...b0, ready: vis.ready, stage: vis.stage ?? b0.stage };
     const g = { ...rec, x: (b.x + 1.5) * TILE_M, z: (b.z + 1.5) * TILE_M, yaw: 0, jitterYaw: 0, scale: 1 };
-    if (rec.gSoil === undefined) rec.gSoil = soil.add('hh:giant_bed', composeBase(g), soilColor(vis));
-    else { soil.setMatrix(rec.gSoil, composeBase(g)); soil.setColor(rec.gSoil, soilColor(vis)); }
+    if (rec.gSoil === undefined) rec.gSoil = soil.add('hh:giant_bed', composeBase(g), bedColor(vis));
+    else { soil.setMatrix(rec.gSoil, composeBase(g)); soil.setColor(rec.gSoil, bedColor(vis)); }
     const k = giantKey(b);
     const cg = { ...g, scale: k.s, jitterYaw: (rec.h % 4) * HALF_PI };
     if (rec.gCrop === undefined) {
-      rec.gCrop = crops.add(k.key, composeBase(cg), b.ready ? READY : WHITE);
+      rec.gCrop = crops.add(k.key, composeBase(cg), giantColor(b));
       if (!bulk) anims.set(id, { kind: 'ripen', t0: clockS, dur: 0.5 });
-    } else { crops.setKey(rec.gCrop, k.key); crops.setMatrix(rec.gCrop, composeBase(cg)); crops.setColor(rec.gCrop, b.ready ? READY : WHITE); }
+    } else { crops.setKey(rec.gCrop, k.key); crops.setMatrix(rec.gCrop, composeBase(cg)); crops.setColor(rec.gCrop, giantColor(b)); }
     rec.giantBlock = { ...b, cx: g.x, cz: g.z, key: k.key, s: k.s };
     rec.cropKey = k.key;
     rec.cropRec = cg;
@@ -1232,7 +1290,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     const out = own ? [...own] : [];
     for (const a of lamps) {
       const p = anchorToWorld(rec, a);
-      out.push({ pos: p, size: 1.5, color: LAMP, billboard: true }, { pos: new THREE.Vector3(p.x, 0.05, p.z), size: 3.2, color: LAMP, billboard: false });
+      out.push({ pos: p, size: 1.5, color: LAMP, billboard: true }, { pos: new THREE.Vector3(p.x, 0.05, p.z), size: 4.2, color: LAMP_POOL, billboard: false });
     }
     return out;
   }
@@ -1241,7 +1299,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     const top = topOf(rec);
     if (cos === 'glow' || cos === 'night_lights' || models.info(rec.key || '')?.glow) {
       const p = new THREE.Vector3(rec.x, Math.max(0.6, top * 0.8), rec.z);
-      return [{ pos: p, size: 2.2, color: LAMP, billboard: true }, { pos: new THREE.Vector3(rec.x, 0.05, rec.z), size: 2.5, color: LAMP, billboard: false }];
+      return [{ pos: p, size: 2.2, color: LAMP, billboard: true }, { pos: new THREE.Vector3(rec.x, 0.05, rec.z), size: 3.4, color: LAMP_POOL, billboard: false }];
     }
     const lit = def.kind === 'building' || (def.kind === 'landmark' && (def.id === 'farmhouse' || def.id === 'barn' || def.id === 'market_stand'));
     if (!lit || !rec.key) return null;
@@ -1251,13 +1309,15 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     const fx0 = Math.sin(rec.yaw); const fz0 = Math.cos(rec.yaw);
     if (Array.isArray(wins) && wins.length) {
       // the light sits IN the pane (visual-after D4: no floating dots on the foundations): a warm halo at each window and,
-      // under a ground-floor window only, a faint 1.6 m spill on the ground just outside the wall
+      // under a ground-floor window only, a warm pool on the ground outside the wall (v2 R9: it widens away from the wall, so it lies on the snow)
       for (const w of wins.slice(0, 5)) {
         const p = anchorToWorld(rec, w);
         out.push({ pos: p, size: 1.15, color: WARM, billboard: true });
         if (w[1] > 2.4) continue;
-        const ox = p.x - rec.x; const oz = p.z - rec.z; const len = Math.hypot(ox, oz) || 1;
-        out.push({ pos: new THREE.Vector3(p.x + (ox / len) * 0.75, 0.05, p.z + (oz / len) * 0.75), size: 2.2, color: WARM_SPILL, billboard: false });
+        // the wall it sits in: the side of the model's box it is nearest to
+        const b = models.boundsOf(rec.key); const sides = [[b.max.x - w[0], Math.PI / 2], [w[0] - b.min.x, -Math.PI / 2], [b.max.z - w[2], 0], [w[2] - b.min.z, Math.PI]];
+        const yaw = (sides.sort((u, v) => u[0] - v[0])[0][1] + rec.yaw + Math.PI * 4) % (Math.PI * 2);
+        out.push({ pos: new THREE.Vector3(p.x, 0.05, p.z), size: 3.4, color: WARM_SPILL, yaw, billboard: false });
       }
       return out;
     }
@@ -1281,6 +1341,8 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     if (Array.isArray(lamps)) for (const a of lamps) { const p = anchorToWorld(rec, a); out.push({ x: p.x, y: p.y, z: p.z }); }
     const cos = def.effect && def.effect.cosmetic;
     if (!out.length && (cos === 'glow' || cos === 'night_lights' || models.info(rec.key || '')?.glow)) out.push({ x: rec.x, y: Math.max(0.6, topOf(rec) * 0.8), z: rec.z });
+    const house = rec.key ? houseLight(def, models.boundsOf(rec.key)) : null;
+    if (house) out.push({ x: rec.x, z: rec.z, ...house });
     const had = lampSrc.has(id);
     if (out.length) lampSrc.set(id, out); else lampSrc.delete(id);
     if (out.length || had) { lampList = null; halosDirty = true; }
@@ -1402,8 +1464,8 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   function applyHover(id, on) {
     const rec = recs.get(id);
     if (!rec) return;
-    if (rec.soil !== undefined) soil.setColor(rec.soil, on ? col.copy(soilColor(rec.vis)).multiplyScalar(HOVER) : soilColor(rec.vis));
-    if (rec.crop !== undefined) crops.setColor(rec.crop, col.copy(rec.vis.ready ? ripeColorOf(rec.vis.cropId) : WHITE).multiplyScalar(on ? HOVER : 1));
+    if (rec.soil !== undefined) soil.setColor(rec.soil, bedColor(rec.vis, on ? HOVER : 1));
+    if (rec.crop !== undefined) crops.setColor(rec.crop, cropColor(rec.vis, on ? HOVER : 1));
     if (rec.main !== undefined) rec.batch.setColor(rec.main, col.copy(rec.tint || WHITE).multiplyScalar(on ? HOVER : 1));
     for (const h of rec.extra || []) statics.setColor(h, col.copy(rec.tint || WHITE).multiplyScalar(on ? HOVER : 1));
     for (const d of rec.doors || []) statics.setColor(d.h, col.copy(rec.tint || WHITE).multiplyScalar(on ? HOVER : 1));
@@ -1476,6 +1538,9 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     } else if (a.kind === 'settle') {
       const sc = settleScale(k);
       sx = sc; sy = sc;
+    } else if (a.kind === 'arrive') {
+      const sc = arriveScale(k);
+      sx = sc; sy = sc;
     } else if (a.kind === 'ripen') {
       // G11a: the whole plant swells +8 % with an outBack overshoot and settles back (600 ms)
       const sc = ripenScale(k);
@@ -1499,7 +1564,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       tilt = Math.sin(k * Math.PI * 3) * 0.04 * (1 - k);
     }
     const sz = sx;
-    if (rec.crop !== undefined && (a.kind === 'pop' || a.kind === 'ripen' || a.kind === 'shake' || a.kind === 'settle')) crops.setMatrix(rec.crop, composeBase(rec.cropRec || rec, y, sx, sy, sz, tilt));
+    if (rec.crop !== undefined && (a.kind === 'pop' || a.kind === 'ripen' || a.kind === 'shake' || a.kind === 'settle' || a.kind === 'arrive')) crops.setMatrix(rec.crop, composeBase(rec.cropRec || rec, y, sx, sy, sz, tilt));
     if (rec.soil !== undefined && a.kind === 'shake') soil.setMatrix(rec.soil, composeBase(rec, 0, 1, 1, 1, tilt));
     if (rec.soil !== undefined && a.kind === 'drop') soil.setMatrix(rec.soil, composeBase(rec, y, sx, sy, sz));
     if (rec.main !== undefined && rec.kind !== 'plot') rec.batch.setMatrix(rec.main, composeBase(rec, y, sx, sy, sz, tilt));
@@ -1509,6 +1574,29 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       return true;
     }
     return false;
+  }
+
+  /** v2 (S10): a thing under the finger, k = 1 all the way down. A running animation (a pop, a yank) goes first. */
+  function pressed(id, k) {
+    const rec = recs.get(id);
+    if (!rec || rec.hidden) return;
+    const a = anims.get(id);
+    if (rec.kind === 'plot') {
+      const s = 1 - PRESS.plotIn * k;
+      // (a pop or a ripening moves the crop only: the soil eases back under it, it used to jump to rest at the deed)
+      if (rec.soil !== undefined && !(a && (a.kind === 'drop' || a.kind === 'shake'))) soil.setMatrix(rec.soil, composeBase(rec, 0, s, 1, s));
+      if (a) return;
+      const sy = 1 - PRESS.cropDeep * k; const sx = 1 / Math.sqrt(sy);
+      if (rec.crop !== undefined) crops.setMatrix(rec.crop, composeBase(rec.cropRec || rec, 0, sx, sy, sx));
+      return;
+    }
+    if (a) return;                                        // (its last step puts the whole thing back)
+    const top = topOf(rec);
+    if (rec.main === undefined || rec.glass !== undefined || top < 0.15) return;       // (paths and rugs lie flat)
+    const d = Math.min(PRESS.deep, PRESS.metres / top) * k;
+    const base = composeBase(rec, 0, 1 + d * PRESS.wide, 1 - d, 1 + d * PRESS.wide);
+    rec.batch.setMatrix(rec.main, base);
+    if (rec.doors) placeDoors(rec, base);
   }
 
   // ---- wave 4b: the relics' life and the Golden Barn ------------------------------------------------------------------
@@ -1734,10 +1822,12 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
   // Swapped placeholders change bounds: refresh badges/twinkles of that key's owners. G12 (feel#4): each object whose
   // placeholder just became its model settles in (0.92 -> 1.03 -> 1 in 250 ms) instead of popping
   for (const b of [soil, crops, trees, statics, smalls]) {
-    b.onSwap((key) => {
+    b.onSwap((key, { arrives = false } = {}) => {
       staticChanged();
       for (const [id, rec] of recs) {
-        if (motion !== 'still' && (rec.key === key || rec.cropKey === key) && !anims.has(id)) anims.set(id, { kind: 'settle', t0: clockS, dur: SETTLE.dur });
+        if (motion !== 'still' && (rec.key === key || rec.cropKey === key) && !anims.has(id)) {
+          anims.set(id, arrives && motion === 'full' ? { kind: 'arrive', t0: clockS, dur: ARRIVE.dur } : { kind: 'settle', t0: clockS, dur: SETTLE.dur });
+        }
         if (rec.twinkle || (badges && rec.vis && rec.vis.ready)) syncOne(id, { force: true });
       }
     });
@@ -1760,12 +1850,12 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       summaryDirty = true;
     },
     get glows() { return glows; },
-    /** G12: the model keys of the objects a predicate accepts (vis(x, z) in metres: in the first view); `all`: also
+    /** G12: the model keys of the objects a predicate accepts (vis(x, z, rec) in metres: in the first view); `all`: also
      *  keys the manifest does not name (R3-01: missing:farmhouse). */
     keysWhere(vis, { all = false } = {}) {
       const out = new Set();
       for (const rec of recs.values()) {
-        if (!vis(rec.x, rec.z)) continue;
+        if (!vis(rec.x, rec.z, rec)) continue;
         if (rec.key) out.add(rec.key);
         if (rec.cropKey) out.add(rec.cropKey);
       }
@@ -1836,7 +1926,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       raining = Boolean(on);
       for (const [id, rec] of recs) {
         if (rec.vis && (rec.vis.thirsty || rec.vis.tendBy)) setWaterPin(id, rec, rec.vis);
-        if (rec.soil !== undefined && rec.vis) soil.setColor(rec.soil, soilColor(rec.vis));
+        if (rec.soil !== undefined && rec.vis) soil.setColor(rec.soil, bedColor(rec.vis));
       }
       summaryDirty = true;
     },
@@ -1895,6 +1985,10 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       return rec ? new THREE.Vector3(rec.x, 0, rec.z) : null;
     },
     topOf(id) { const rec = recs.get(id); return rec ? topOf(rec) : 0; },
+    /** v2: held(id) -> true = this one keeps the look it has for now. */
+    setHeld(fn) { held = fn; },
+    /** v2 (S10): this object is under the finger now (null: none). */
+    press(id) { presses.press(id !== null && recs.has(id) ? id : null); },
     /** Invalid-action shake (200 ms), or the tree-harvest spring shake (600 ms) with kind 'tree'. */
     shake(id, kind = 'shake') {
       if (!recs.has(id)) return;
@@ -1904,6 +1998,15 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
     lampSources() {
       if (!lampList) { lampList = []; for (const l of lampSrc.values()) lampList.push(...l); }
       return lampList;
+    },
+    /** v2 (yard-view.js): the night lights of the things outside the fence and the festival's string of lights along it. */
+    yardLights({ glow = [], lamps = [], runs = [] }) {
+      glows.set('yard', glow);
+      if (lamps.length) lampSrc.set('yard', lamps); else lampSrc.delete('yard');
+      lampList = null;
+      halosDirty = true;
+      yardRuns = runs.length ? { key: 'yard_fence', m: new THREE.Matrix4(), runs } : null;
+      stringsDirty = true;
     },
     /** Wave 4 (owner wish 8): swing an object's doors open (the Barn's) or shut; open doors close by themselves after
      *  DOOR.holdS seconds. Returns false when the object has no doors. */
@@ -1923,6 +2026,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       rec.hidden = Boolean(hide);
       if (rec.soil !== undefined) soil.setVisible(rec.soil, !hide);
       if (rec.crop !== undefined) crops.setVisible(rec.crop, !hide);
+      prizes.hide(id, hide);
       if (rec.main !== undefined) rec.batch.setVisible(rec.main, !hide);
       if (rec.glass !== undefined && glass) glass.setVisible(rec.glass, !hide);
       for (const h of rec.extra || []) statics.setVisible(h, !hide);
@@ -1983,24 +2087,39 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
       }
       return out;
     },
+    /** v2: does the ray meet the building itself (its model as it stands), or only its box? null: don't ask (no model yet, or
+     *  a small thing: a scarecrow's or a tree's box is the friendly target a finger needs). */
+    solidAt(id, o, d) {
+      const rec = recs.get(id);
+      if (!rec || !shapePicked(rec.kind, defOf(rec.def)?.size)) return null;
+      const geo = rec && rec.key ? models.geometryFor(rec.key) : null;
+      if (!geo) return null;
+      const l = toLocal({ x: rec.x, z: rec.z, yaw: rec.yaw + (rec.jitterYaw || 0), scale: rec.scale, stretch: rec.stretch }, o, d);
+      return rayGeometry(geo, l.o, l.d) !== null;
+    },
     onStaticChange(fn) { staticFns.add(fn); return () => staticFns.delete(fn); },
     /** What the view currently shows for an object (tests, dev tools). */
     inspect(id) {
       const rec = recs.get(id);
       if (!rec) return null;
-      return { kind: rec.kind, key: rec.key ?? null, cropKey: rec.cropKey ?? null, ready: Boolean(rec.vis?.ready),
+      return { kind: rec.kind, key: rec.key ?? null, cropKey: rec.cropKey ?? null, ready: Boolean(rec.vis?.ready), prize: rec.vis?.prize ?? null, soil: rec.vis?.soil ?? 0,
         working: Boolean(rec.vis?.working), nextAt: rec.nextAt ?? null, twinkle: Boolean(rec.twinkle), extra: (rec.extra || []).length,
         x: rec.x, z: rec.z, yaw: rec.yaw,
         box: Boolean((rec.main !== undefined && rec.batch?.placeholderAt?.(rec.main)) || (rec.crop !== undefined && crops.placeholderAt?.(rec.crop))
           || (rec.key && rec.key.startsWith('missing:'))) };
     },
-    setMotion(m) { motion = m; },
+    setMotion(m) { motion = m; snow.setMotion(m); },
+    /** v2: the roofs' snow and the string lights (dev stats, tests). */
+    get snow() { return snow; },
+    get strings() { return strings; },
     /**
      * The camera's eye (world metres) and the zoom band's distance scale (index.js lodDistance): buildings and crops
      * beyond LOD.far of it draw their twins. Re-judged once the eye moved 1.5 m.
      */
-    setEye(eye, scale = 1) {
+    setEye(eye, scale = 1, target = null) {
       if (!eye) return 0;
+      if (target) viewAt = { x: target.tx, z: target.tz };
+      prizes.face(eye, viewAt);
       if (eyeAt && Math.hypot(eye.x - eyeAt.x, eye.y - eyeAt.y, eye.z - eyeAt.z) < 1.5 && eyeAt.s === scale) return 0;
       eyeAt = { x: eye.x, y: eye.y, z: eye.z, s: scale };
       return cropsBand.setEye(eye, scale) + staticsBand.setEye(eye, scale);
@@ -2032,6 +2151,7 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
         if (animate(id, a)) anims.delete(id);
         want = Math.max(want, a.ambient ? 1 : 2);
       }
+      if (presses.size && presses.step(dt, pressed, motion)) want = 2;
       for (let i = exits.length - 1; i >= 0; i--) {
         const e = exits[i];
         const k = (clockS - e.t0) / 0.18;
@@ -2041,6 +2161,10 @@ export function createObjectsView(layers, { fx = null, badges = null, now: nowFn
         crops.setMatrix(e.h, composeBase(e.rec, 0.35 * k, Math.max(0.01, 1 - k * 0.6), Math.max(0.01, sy), Math.max(0.01, 1 - k * 0.6)));
         want = 2;
       }
+      const winter = WORLD.uSeason.value > 2.5;
+      want = Math.max(want, snow.update(winter, clockS, viewAt || eyeAt));
+      if (winter && stringsDirty) { stringsDirty = false; strings.set(yardRuns ? [...snow.eaves(), yardRuns] : snow.eaves()); }
+      strings.update(winter);
       glows.update();
       if (LOOK.uGlow.value > 0.02) { if (halos) { if (halosDirty) rebuildHalos(); } else if (!halosLoading) loadHalos(); }
       if (doorAnims.size) want = Math.max(want, stepDoors(dt));

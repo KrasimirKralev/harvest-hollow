@@ -10,9 +10,9 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scratchDir } from './scratch-dir.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DIRS = ['public', 'shared'];
@@ -48,7 +48,6 @@ async function main() {
   const argv = process.argv.slice(2);
   let refRoot;
   let outRoot;
-  let tmp = null;
   let label;
   if (argv[0] === '--tree') {
     [, refRoot, outRoot] = argv;
@@ -59,32 +58,27 @@ async function main() {
       console.error('usage: node tools/check-export.mjs <sha> <exportDir> | --tree <refDir> <exportDir>');
       process.exit(2);
     }
-    tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'hh-check-export-'));
+    refRoot = scratchDir('hh-check-export-');
     // a read-only snapshot of the commit's public/ and shared/ (no checkout, no worktree)
     const tar = execFileSync('git', ['-C', REPO, 'archive', sha, ...DIRS], { maxBuffer: 1 << 30 });
-    execFileSync('tar', ['-x', '-C', tmp], { input: tar });
-    refRoot = tmp;
+    execFileSync('tar', ['-x', '-C', refRoot], { input: tar });
     outRoot = dir;
     label = `git archive ${sha}`;
   }
   if (!outRoot || !fs.existsSync(outRoot)) { console.error(`check-export: no export at ${outRoot}`); process.exit(2); }
-  try {
-    const r = compareTrees(refRoot, outRoot);
-    const { buildHash } = await import(path.join(REPO, 'server/static.js'));
-    const hashes = { ref: buildHash(path.resolve(refRoot)), export: buildHash(path.resolve(outRoot)) };
-    if (r.same) {
-      console.log(`check-export: public/ and shared/ identical to ${label} (${r.files} files; build ${hashes.export})`);
-      return;
-    }
-    const show = (k, a) => a.slice(0, 40).map((f) => `  ${k} ${f}`).join('\n') + (a.length > 40 ? `\n  … and ${a.length - 40} more` : '');
-    console.error([`check-export: the export's public/ and shared/ differ from ${label} (build ${hashes.ref} vs ${hashes.export}):`,
-      r.missing.length ? show('missing', r.missing) : null, r.extra.length ? show('extra  ', r.extra) : null,
-      r.differ.length ? show('differs', r.differ) : null,
-      'option 2 needs one build on both hosts: never rewrite or add files under public/ or shared/ in the export'].filter(Boolean).join('\n'));
-    process.exitCode = 1;
-  } finally {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  const r = compareTrees(refRoot, outRoot);
+  const { buildHash } = await import(path.join(REPO, 'server/static.js'));
+  const hashes = { ref: buildHash(path.resolve(refRoot)), export: buildHash(path.resolve(outRoot)) };
+  if (r.same) {
+    console.log(`check-export: public/ and shared/ identical to ${label} (${r.files} files; build ${hashes.export})`);
+    return;
   }
+  const show = (k, a) => a.slice(0, 40).map((f) => `  ${k} ${f}`).join('\n') + (a.length > 40 ? `\n  … and ${a.length - 40} more` : '');
+  console.error([`check-export: the export's public/ and shared/ differ from ${label} (build ${hashes.ref} vs ${hashes.export}):`,
+    r.missing.length ? show('missing', r.missing) : null, r.extra.length ? show('extra  ', r.extra) : null,
+    r.differ.length ? show('differs', r.differ) : null,
+    'option 2 needs one build on both hosts: never rewrite or add files under public/ or shared/ in the export'].filter(Boolean).join('\n'));
+  process.exitCode = 1;
 }
 
 const isMain = process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);

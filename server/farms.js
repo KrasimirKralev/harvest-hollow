@@ -138,14 +138,15 @@ export class FarmRegistry {
         meta = JSON.parse(fs.readFileSync(path.join(dir, META), 'utf8'));
         if (!meta || meta.id !== ent.name) throw new Error('not this farm\'s meta');
       } catch {
-        // No meta (a crash during the creation, or a hand-copied farm): rebuilt from what is on disk.
+        // No meta (a crash during the creation, or a hand-copied farm): rebuilt from what is on disk. "Last seen" is now
+        // (v2): a farm put back from an old copy has an old file date, and the sweep below would delete it at once.
         let at;
         try { at = fs.statSync(path.join(dir, 'farm.json')).mtimeMs; } catch { at = null; }
         if (at === null) {
           this.log.warn('a farm directory without a save or meta was skipped', { farm: farmTag(ent.name) });
           continue;
         }
-        meta = { v: 1, id: ent.name, createdAt: Math.floor(at), lastSeenAt: Math.floor(at), members: 0, tz: null, reserve: null, invite: null };
+        meta = { v: 1, id: ent.name, createdAt: Math.floor(at), lastSeenAt: this.wall(), members: 0, tz: null, reserve: null, invite: null };
         this.log.warn('farm meta rebuilt from the save', { farm: farmTag(ent.name) });
       }
       this.recs.set(ent.name, this.record(ent.name, meta));

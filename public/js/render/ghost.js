@@ -4,8 +4,8 @@
 // Owned by the render-world lane.
 //
 //   createGhost(layer, { valid = '#A8D1B2', invalid = '#E5534B', smooth = false }) -> ghost
-//     ghost.show(defId, rot = 0, { size?, key? }?) / ghost.hide()   wave 4b: a moved grown home shows its own size ([w, d]
-//                                          at rot 0) and model key (render/index.js passes them for the hidden original)
+//     ghost.show(defId, rot = 0, { size?, key?, scale? }?) / ghost.hide()   a moved object shows itself: its size ([w, d]
+//                                          at rot 0), model key and scale (render/index.js passes the hidden original's)
 //     ghost.update(tile {x, z}, valid, reason, colorOverride?)   tile = min corner; reason is shown by the UI
 //     ghost.tick(dt) -> boolean moving     glide toward the tile at 20/s (smooth ghosts only)
 //     ghost.visible / ghost.def / ghost.tile / ghost.centre ({x, z} tiles of the footprint centre, or null)
@@ -18,8 +18,9 @@ import { defOf } from '../../../shared/content/index.js';
 import { TILE_M } from '../../../shared/content/config.js';
 import { footprint } from '../../../shared/rules/grid.js';
 import { models } from './models.js';
+import { WORLD } from './world-uniforms.js';
 
-/** The model key a ghost shows for a def (a tree goes in as a sapling). */
+/** The model key a ghost shows for a def (a new tree goes in as a sapling; one being moved brings its own key). */
 export function ghostKey(defId) {
   const def = defOf(defId);
   if (!def) return null;
@@ -27,6 +28,10 @@ export function ghostKey(defId) {
   if (def.kind === 'tree') return models.treeKey(defId, 'sapling');
   return models.keyOf(defId);
 }
+
+/** On snow the pale tint and the white rim of the ghost melt into the ground: there the tint is a deeper shade of its own
+ *  colour, and the rim a darker one still. */
+const snowy = () => WORLD.uSeason.value > 2.75 && WORLD.uSeason.value < 3.6;
 
 let crossTex = null;
 function crossTexture() {
@@ -123,6 +128,7 @@ export function createGhost(layer, { valid = '#A8D1B2', invalid = '#E5534B', smo
   let rot = 0;
   let key = null;
   let size = null;                     // [w, d] at rot 0 when not the def's (a grown home being moved: wave 4b)
+  let scale = 1;                       // an old tree being moved is bigger than its model
   let height = 1;
   let tile = null;
   const goal = new THREE.Vector3();
@@ -131,7 +137,7 @@ export function createGhost(layer, { valid = '#A8D1B2', invalid = '#E5534B', smo
   function setGeometry() {
     const g = (key && models.geometryFor(key)) || (key ? models.placeholder(key) : null);
     if (g) { model.geometry = g; prepass.geometry = g; hull.geometry = g; }
-    height = key ? models.boundsOf(key).max.y : 1;
+    height = (key ? models.boundsOf(key).max.y : 1) * scale;
     if (key) models.boundsOf(key).getCenter(hull.material.uniforms.uCentre.value);
     if (key && !models.isReady(key) && models.has(key)) {
       const want = key;
@@ -146,6 +152,8 @@ export function createGhost(layer, { valid = '#A8D1B2', invalid = '#E5534B', smo
       def = d; defId = id; rot = r || 0;
       size = opts && Array.isArray(opts.size) ? opts.size : null;
       key = d ? (opts && opts.key && models.has(opts.key) ? opts.key : ghostKey(id)) : null;
+      scale = (opts && opts.scale) || 1;
+      shape.scale.setScalar(scale);
       setGeometry();
       shape.rotation.y = rot * (Math.PI / 2);
       root.visible = Boolean(def) && Boolean(tile);
@@ -163,7 +171,9 @@ export function createGhost(layer, { valid = '#A8D1B2', invalid = '#E5534B', smo
       fpU.uSize.value.set(w, d);
       const c = colorOverride || (ok ? valid : invalid);
       mat.color.set(c);
-      fpU.uColor.value.set(c);
+      const rim = hull.material.uniforms.uColor.value.set('#FFFFFF');
+      if (snowy()) { mat.color.multiply(mat.color); rim.copy(mat.color).multiplyScalar(0.6); }
+      fpU.uColor.value.copy(mat.color);
       fpU.uBad.value = ok ? 0 : 1;
       cross.visible = !ok && !colorOverride;
       cross.position.set(0, height + 0.9, 0);

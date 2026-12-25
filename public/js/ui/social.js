@@ -8,9 +8,10 @@ import { EMOTES, MARKS, MSG, LIMITS } from '../../../shared/net/protocol.js';
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { dayOf, goldenHourAllowed } from '../../../shared/rules/coop.js';
 import { giftsFor } from '../../../shared/rules/actions/coop.js';
-import { h, svgIcon, kv, touchPlayer, touchText } from './dom.js';
+import { h, icon, svgIcon, kv, touchPlayer, touchText } from './dom.js';
 import { t, tn, onLang } from '../i18n/index.js';
 import { lazyImport } from '../net/lazy.js';
+import { beat } from './beat.js';
 
 /** Protocol emote id -> [emoji, label, render-life bubble kind, feed verb]. Label and verb are read in the language in
  *  effect (catalog 'social.emote.<id>' / '.did'). */
@@ -81,7 +82,7 @@ export function createSocial(S) {
   const chatBtn = h('button.social-btn', { type: 'button', 'aria-expanded': 'false', on: { click: () => toggleChat() } }, svgIcon('chat', 30));
   // M21 (features#F1): "Leave a surprise" for the partner: features' gift sheet (ui/panels/gift.js openGiftSheet)
   const giftBtn = h('button.social-btn.gift-btn', { type: 'button', dataset: { gift: 'open' }, on: { click: () => openGift() } },
-    h('span.gift-ico', { 'aria-hidden': 'true' }, '🎁'));
+    icon('gift_box', { size: 36, cls: 'gift-ico' }));
   function openGift() {
     // the Together button takes the focus before the sheet opens, so the sheet records it as its opener and gives the
     // focus back to it on Escape, Wrap and Open (QA r3 S3-C1, ap#1: closing the menu hid the focused button, the focus
@@ -90,7 +91,7 @@ export function createSocial(S) {
     // a surprise waits for me: the camera shows the box on the porch, the sheet offers "Open it" (QA r3 S3-C2)
     const box = waitingBox();
     if (box && typeof view?.focus === 'function') view.focus(box.x + 0.5, box.z + 0.5);
-    lazyImport('gift', () => import('./panels/gift.js')).then((m) => m.openGiftSheet(ui), () => ui.panels.open('gift'));
+    lazyImport('gift', () => import('./panels/gift.js'), true).then((m) => m.openGiftSheet(ui), () => ui.panels.open('gift'));
   }
   /** The first box on the farm waiting for me to open, or null. */
   function waitingBox() {
@@ -185,14 +186,13 @@ export function createSocial(S) {
     if (!has) closeTogether();
     labelButtons();
   }
-  store.subscribe('players', refreshTogether);
+  beat.on({ store, topics: ['players'], draw: refreshTogether, priority: 2 });
   store.on('welcome', refreshTogether);
   controller.on?.('input', labelButtons);
   // the waiting surprise's dot and words follow the box (left, opened, shelved after 48 h)
   let giftShown = null;
   const giftCue = () => { const w = Boolean(waitingBox()); if (w !== giftShown) { giftShown = w; labelButtons(); } };
-  store.subscribe('gifts', giftCue);
-  store.subscribe('objects', giftCue);
+  beat.on({ store, topics: ['gifts', 'objects'], draw: giftCue, priority: 2 });
 
   // ---- D2 (features#F2): the partner sits on a two-seat bench while I am here: a chip for 2 minutes, "Join" walks me
   // over and sits me down (the controller's Hand-on-bench path: walk first, sit on arrival) --------------------------
@@ -232,8 +232,7 @@ export function createSocial(S) {
     else { if (controller.tool?.id !== 'hand') controller.setTool('hand'); controller.actOn?.({ kind: 'object', id: benchId, x: o.x, z: o.z }); }
     benchChip.hidden = true;
   }
-  store.subscribe('coop', renderBench);
-  store.subscribe('players', renderBench);
+  beat.on({ store, topics: ['coop', 'players'], draw: renderBench, priority: 2 });
   store.on('welcome', renderBench);
   onLang(renderBench);
   // the shell is built after the first welcome: draw both now
@@ -301,7 +300,7 @@ export function createSocial(S) {
     kv.set(seenKey(), Math.round(store.now ? store.now() : Date.now()));
     refreshUnread();
   });
-  store.subscribe('notes', refreshUnread);
+  beat.on({ store, topics: ['notes'], draw: refreshUnread, priority: 2 });
   store.on('welcome', refreshUnread);
 
   // ---- ping --------------------------------------------------------------------------------------------------

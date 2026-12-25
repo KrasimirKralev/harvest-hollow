@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { Engine } from '../server/engine.js';
 import { SyncStore } from '../public/js/net/sync.js';
 import { MSG, PROTOCOL_VERSION } from '../shared/net/protocol.js';
+import { dropAtExit } from '../tools/scratch-dir.mjs';
 
 export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const T0 = 1_790_000_000_000;   // a fixed epoch for deterministic tests
@@ -106,7 +107,7 @@ export function must(state, type, args, o) {
 export function tmpDataDir(name = 'data') {
   const dir = path.join(ROOT, 'test', '.tmp-data', `${name}-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
   fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  return dropAtExit(dir);
 }
 
 /**
@@ -203,7 +204,7 @@ export async function testServer(extra = {}) {
   const { startServer } = await import('../server/index.js');
   const { loadConfig } = await import('../server/config.js');
   const dataDir = extra.dataDir || tmpDataDir('srv');
-  const cfg = { ...loadConfig({}), port: 0, host: '127.0.0.1', dataDir, quiet: true, dev: true, ...extra };
+  const cfg = { ...loadConfig({}), port: 0, host: '127.0.0.1', dataDir, quiet: true, dev: true, bundle: false, ...extra };
   const s = await startServer(cfg);
   const close = async () => {
     await s.close();

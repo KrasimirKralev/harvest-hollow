@@ -1,5 +1,5 @@
 // QA r3 (life-feel half of render-look's R3-01, br#1, must): a model that failed to load once was never asked for
-// again. A 4 s offline blip after the welcome left Desi's own farmer a capsule for the session ("rig failed to load,
+// again. A 4 s offline blip after the welcome left Mia's own farmer a capsule for the session ("rig failed to load,
 // keeping the placeholder", render/avatars-view.js), and a lost manifest did the same to every farmer and pet.
 // Now the rig and the pet try again after 1, 2, 4 … 30 s (retryMs) and at once on `online`. The real avatars view is
 // built here with the shipped GLBs served from disk; the fetcher fails the first tries like a dropped link.

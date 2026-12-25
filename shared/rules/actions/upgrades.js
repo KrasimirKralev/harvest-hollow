@@ -14,7 +14,7 @@ import { ERR } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
 import { objectOf } from '../grid.js';
 import { sortedKeys } from '../order.js';
-import { available, unkept, consume, useReceipts } from '../economy.js';
+import { available, unkept, consume, useReceipts, PRICE_SEEN } from '../economy.js';
 import { UPGRADES, upgradeTargetOf, tierOf, tierRow, tierOpen, bonusOf } from '../upgrades.js';
 import { payCode, pay } from './decor.js';
 
@@ -50,7 +50,7 @@ export function upgradeView(state, id) {
 }
 
 export const upgradeObject = {
-  schema: { id: V.objId },
+  schema: { id: V.objId, max: V.opt(PRICE_SEEN) },
   check(state, a, ctx) {
     const v = upgradeView(state, a.id);
     if (!objectOf(state, a.id)) return ERR.NOT_FOUND;

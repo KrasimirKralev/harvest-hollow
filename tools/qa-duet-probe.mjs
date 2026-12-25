@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION } from '../shared/net/protocol.js';
+import { chromePath } from './chrome-path.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -66,7 +67,7 @@ try {
   if (!serverLog.includes('running at')) throw new Error(`server did not start: ${serverLog.slice(-400)}`);
   const tokens = { p1: await reclaim('p1', 'Rowan'), p2: await reclaim('p2', 'Mia') };
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,720', '--mute-audio'],
   });
   for (const pid of ['p1', 'p2']) {

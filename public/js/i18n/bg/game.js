@@ -95,6 +95,7 @@ export default {
     pl: '{name} премести закачените от теб {thing:lc}.', other: '{name} премести едно закачено от теб {thing:lc}.',
   },
   'game.moved.back': 'Върни обратно',
+  'game.moved.held': '{name} скъта това, което ти държеше: {thing:lc}.',
   'game.raceMany': { one: '{name} те изпревари ♥', other: '{name} те изпревари с {n} от тях ♥' },
   'game.golden.start': 'Златен час! Всичко, което започнеш сега, расте с 10 % по‑бързо.',
 

@@ -37,12 +37,14 @@ import * as avatar from '../shared/rules/actions/avatar.js';
 import * as crates from '../shared/rules/actions/crates.js';
 import * as relics from '../shared/rules/actions/relics.js';
 import * as pen from '../shared/rules/actions/pen.js';
-import { ECON_FUZZED, M1B_FUZZED, M2_FUZZED, W4_FUZZED, W4B_FUZZED, W5_FUZZED, fuzz, converge, reverseKeys } from
+import * as machines from '../shared/rules/actions/machines.js';
+import { ECON_FUZZED, M1B_FUZZED, M2_FUZZED, W4_FUZZED, W4B_FUZZED, W5_FUZZED, V2_FUZZED, SWEEP_FUZZED, fuzz, converge, reverseKeys } from
   './helpers/econ-fuzz.js';
 
 // rules-goals runs its own actions through the same key-reversed-twin fuzz in test/goals.fuzz.test.js and lists
 // them in test/helpers/rules-goals.js; an optional goals-fuzz.js hook (goalsAction) would also mix them in here.
 import { REL_FUZZED } from './helpers/features.js';
+import { SEASON_FUZZED } from './helpers/v2-season.js';
 const GOALS = await import('./helpers/rules-goals.js').then((m) => m.GOALS_PLAYER_ACTIONS ?? []).catch(() => []);
 let goals = null;
 try {
@@ -60,20 +62,21 @@ test('fuzz: key order, classified events, round trips, validity and the economy 
   // are refused while their milestone is not live (test/invariants.m1b.test.js accepts them)
   // (they join only on an L16+ farm: the L12 farm here keeps the M1a mix)
   // wave 4: test/invariants.w4.test.js accepts every one (Fertilizer and pet breeds need their levels)
-  // wave 4b: test/invariants.w4b.test.js accepts every one; wave 5: test/invariants.w5.test.js
+  // wave 4b: test/invariants.w4b.test.js accepts every one; wave 5: test/invariants.w5.test.js; version 2's
+  // rules lane: test/invariants.v2.test.js
   const hard = new Set(['seedBasket', 'expand', ...M1B_FUZZED, ...M2_FUZZED, ...W4_FUZZED, ...W4B_FUZZED,
-    ...W5_FUZZED]);
+    ...W5_FUZZED, ...V2_FUZZED, ...SWEEP_FUZZED]);
   assert.ok(never.filter((t) => !hard.has(t)).length <= 1, `never accepted: ${never.join(', ')}`);
 });
 
 test('every registered action is exercised by the fuzzer or is a system action', () => {
   const econ = [farming, trees, animals, crafting, market, storage, decor, boosts, expansions, beauty, restoration,
-    town, pets, upgrades, weeds, avatar, crates, relics, pen].flatMap((fam) => Object.entries(fam)
+    town, pets, upgrades, weeds, avatar, crates, relics, pen, machines].flatMap((fam) => Object.entries(fam)
     .filter(([k, v]) => v && typeof v === 'object'
     && typeof v.apply === 'function' && !k.startsWith('_')).map(([k]) => k));
-  assert.deepEqual(econ.filter((type) => !ECON_FUZZED.has(type)), [], 'add these to randomAction()');
+  assert.deepEqual(econ.filter((type) => !ECON_FUZZED.has(type) && !SEASON_FUZZED.includes(type)), [], 'add these to randomAction()');
   // release 1.0: the features lane's actions are fuzzed in test/goals.fuzz.test.js (test/helpers/features.js)
-  const fuzzed = new Set([...ECON_FUZZED, ...GOALS, ...REL_FUZZED, ...(goals ? goals.GOALS_FUZZED : [])]);
+  const fuzzed = new Set([...ECON_FUZZED, ...GOALS, ...REL_FUZZED, ...SEASON_FUZZED, ...(goals ? goals.GOALS_FUZZED : [])]);
   const missing = Object.keys(ACTIONS).filter((type) => !type.startsWith('_') && !fuzzed.has(type));
   assert.deepEqual(missing, [],
     'fuzz these (randomAction here, or rules-goals: GOALS_PLAYER_ACTIONS + test/goals.fuzz.test.js)');

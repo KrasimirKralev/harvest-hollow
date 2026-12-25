@@ -79,13 +79,10 @@ function allRules() {
   return out;
 }
 
-test('F5: every tappable card has a pressed state, and on a touch screen no hover lift sticks after a tap', () => {
+test('F5: every pressed thing has one pressed look (v2: ui/press.js sets data-down), and on a touch screen no hover lift sticks after a tap', () => {
   const rules = allRules();
-  const pressed = (cls) => rules.some((r) => !r.media && r.sel.includes(cls) && /:active/.test(r.sel) && new RegExp(`\\${cls}\\b`).test(r.sel)
-    && /transform|filter/.test(r.body));
-  for (const cls of ['.pn-card', '.pn-stack', '.pn-order', '.goal', '.chip', '.seed', '.farmer', '.hh-tab', '.gate-farm', '.pn-slot-x', '.pn-wishbtn']) {
-    assert.ok(pressed(cls), `${cls}: no :active state (feel#11)`);
-  }
+  assert.ok(rules.some((r) => !r.media && /\[data-down\]/.test(r.sel) && /scale:/.test(r.body) && /transition:/.test(r.body)), 'the press gives');
+  assert.ok(rules.some((r) => !r.media && /\[data-up\]/.test(r.sel) && /transition:\s*scale/.test(r.body)), 'and springs back');
   const unstuck = (sel) => rules.some((r) => r.media && /hover:\s*none/.test(r.media) && r.sel.includes(sel) && /transform:\s*none/.test(r.body));
   for (const cls of ['.pn-card', '.pn-stack', '.pn-order', '.pn-wishbtn']) assert.ok(unstuck(cls), `${cls}: its hover lift sticks on a touch screen`);
 });

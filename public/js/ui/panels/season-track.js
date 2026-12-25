@@ -6,7 +6,7 @@
 // every reached tier still unclaimed is paid anyway and the points left turn into coins. The panel: the season and its
 // end, the current tier as a ring, the next prizes, the whole track as a ribbon of 30 tickets (it scrolls sideways; a
 // phone swipes it), claims, the season coats to put on, and the rules. Numbers: the rules' trackView (track.js).
-import { SEASONAL_TRACK, animalOf } from '../../../../shared/content/index.js';
+import { SEASONAL_TRACK, BREEDING, WAGON, animalOf } from '../../../../shared/content/index.js';
 import { h, icon, svgIcon, fmt, fmtShort, createKit, fill } from './kit.js';
 import { banner, lockedBody, toTop } from './fair.js';
 import { trackOf, levelOf, actFor, canAct, ARGS, SEASONAL_TRACK_UNLOCK } from './league-rules.js';
@@ -135,7 +135,8 @@ export const seasonTrackPanel = {
 
     function coatsCard(st, v) {
       const coat = v.coats[0];
-      const def = v.coatDef && v.coatDef.id === coat ? v.coatDef : { id: coat, hue: null };
+      const sold = WAGON.coats.find((c) => c.id === coat);   // version 2: bought from the merchant's wagon
+      const def = sold ?? BREEDING.seasonCoats.find((c) => c.id === coat) ?? { id: coat, hue: null };
       const list = v.animals;
       const sel = coatFor && list.some((a) => a.id === coatFor) ? coatFor : null;
       const select = h('select.lg-coat-pick', { 'aria-label': t('league.track.coat.which'), on: { change: (e) => { coatFor = e.target.value || null; update(true); } } },
@@ -151,7 +152,7 @@ export const seasonTrackPanel = {
         h('span.lg-coat-swatch.big', { style: { '--coat': def.hue ?? '#C9A36A' } }, icon('saddle_rack', { size: 40, alt: '' })),
         h('div.lg-coat-text', h('b', v.coats.length > 1 ? t('league.track.coat.titleMore', { coat: lang() === 'en' ? cap(coat) : coatName(coat), n: v.coats.length - 1 })
           : t('league.track.coat.title', { coat: lang() === 'en' ? cap(coat) : coatName(coat) })),
-          h('small', t('league.track.coat.note'))),
+          h('small', t(sold ? 'v2season.wagon.coatNote' : 'league.track.coat.note'))),
         h('div.lg-coat-acts', select, wear, back));
     }
 

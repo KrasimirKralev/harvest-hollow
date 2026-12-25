@@ -51,5 +51,5 @@ test('the coach arrow steps aside while a quest card covers its plot', () => {
 
 test('on a phone the bottom-left column steps aside while a stroke chip shows (not for the Hammer hint)', () => {
   const css = noComments(read('public/css/mobile.css'));
-  assert.match(css, /#hud:has\(\.stroke-chip:not\(\.hammer-hint\):not\(\[hidden\]\)\) \.hud-bl \{ visibility: hidden; \}/);
+  assert.match(css, /#hud\.has-stroke\.has-stroke\.has-stroke \.hud-bl \{ visibility: hidden; \}/);
 });

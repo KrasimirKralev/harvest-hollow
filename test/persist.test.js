@@ -166,7 +166,7 @@ function crashedFarm(dir) {
   const snap = { schema: h.state.schema, savedAt: 0, version: h.engine.v, state: structuredClone(h.state), server: structuredClone(h.server) };
   const p1 = { pid: 'p1', cid: 'aaaaaa' };
   h.engine.act(p1, { seq: 1, type: 'plant', args: { id: 'home.0.0', crop: 'wheat' } });
-  h.clock.advance(60_000 - 200);                       // ripe only within the grace
+  h.clock.advance(10_000 - 200);                       // ripe only within the grace (a new farm's first Wheat: 10 s)
   h.engine.act(p1, { seq: 2, type: 'harvest', args: { id: 'home.0.0' } });
   h.engine.act(p1, { seq: 3, type: 'sell', args: { item: 'wheat', qty: 2 } });
   h.engine.act(p1, { seq: 4, type: 'plant', args: { id: 'home.0.1', crop: 'wheat' } });

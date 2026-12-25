@@ -11,8 +11,16 @@
 //   backups/farm-<iso>.json.gz   written at boot and then at most hourly; kept: the newest of each of the last 24
 //                                hours and the newest of each of the last 14 days (BACKUP_HOURS, BACKUP_DAYS)
 //   backups/farm.pre-migrate-v<N>.json   the save exactly as loaded, before migrating it from schema N (kept)
+//   backups/pre-rules-v<R>/      v2: the farm's files byte for byte (farm.json, every journal file, the active mod's
+//                                pointer) as they were before a build with rules R first opened them (keepPreRules).
+//                                Never overwritten, never rotated away. farm.json carries `rules`: the RULES_VERSION of
+//                                the build that wrote it (absent: a build from before v2), which is how the next boot
+//                                knows. farm-meta.json (multi mode: who may open the farm) is not part of the copy: no
+//                                rules change touches it, and an old one would bring turned-off keys back.
 //   incidents/                   corrupt saves, failed replays, stuck system actions, kept for a human; a failed
-//                                replay copies the snapshot and EVERY journal file into incidents/<ts>-replay/
+//                                replay copies the snapshot and EVERY journal file into incidents/<ts>-replay/. The small
+//                                reports of incident() are capped: one per kind and hour, the newest INCIDENTS_KEPT (and
+//                                the newest of every kind); folders and corrupt saves are never removed.
 //
 // Crash safety: the journal line is written (sync, page cache) BEFORE the delta is broadcast and is
 // fdatasync'ed within 1 s (a cut journal file too: its fd is synced and closed beside the event loop); the snapshot
@@ -23,8 +31,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { performance } from 'node:perf_hooks';
+import { RULES_VERSION } from '../shared/rules/version.js';
 
 const gzip = promisify(zlib.gzip);
 const SNAP = 'farm.json';
@@ -35,6 +45,13 @@ const BACKUP_RE = /^farm-(\d{4}-\d{2}-\d{2})T(\d{2})-\d{2}\.json\.gz$/;
 export const BACKUP_EVERY_MS = 60 * 60 * 1000;
 export const BACKUP_HOURS = 24;
 export const BACKUP_DAYS = 14;
+/** The small incident reports kept (the live farm had 149 of one kind: nobody reads the 150th). */
+export const INCIDENTS_KEPT = 50;
+const INCIDENT_EVERY_MS = 60 * 60 * 1000;
+/** A report written by incident(): `<wall ms>-<pid>-<n>-<name>.json`. Quarantine folders and corrupt saves never match. */
+const INCIDENT_RE = /^(\d{10,})-\d+-\d+-(.+\.json)$/;
+/** The folder of a farm's kept copy from before rules R (keepPreRules). */
+export const preRulesDir = (rules) => `pre-rules-v${rules}`;
 
 /**
  * Backup retention (pure): the newest backup of each of the `hours` most recent clock hours, plus the newest of
@@ -91,6 +108,28 @@ async function writeAtomic(file, data) {
   await fsp.rename(tmp, file);
   await fsyncPath(path.dirname(file));
 }
+
+/** Durable and checked, synchronously: written, fsynced, read back. Throws when any byte is missing (a full disk). */
+function writeChecked(file, buf) {
+  const fd = fs.openSync(file, 'wx');
+  try {
+    fs.writeFileSync(fd, buf);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (!fs.readFileSync(file).equals(buf)) throw Object.assign(new Error('the copy does not read back as it was written'), { code: 'EVERIFY' });
+}
+
+function fsyncDirSync(dir) {
+  try {
+    const d = fs.openSync(dir, 'r');
+    try { fs.fsyncSync(d); } finally { fs.closeSync(d); }
+  } catch { /* some filesystems refuse a directory fsync; the rename is still atomic */ }
+}
+
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const isSnapshot = (o) => Boolean(o && typeof o === 'object' && o.state);
 
 export class Persist {
   /**
@@ -200,8 +239,88 @@ export class Persist {
   /** Keep the save exactly as loaded before a migration changes it (tech §5.2). Synchronous, at boot. */
   preMigrate(snapshot) {
     const f = this.p(`backups/farm.pre-migrate-v${snapshot.state.schema}.json`);
-    if (!fs.existsSync(f)) fs.writeFileSync(f, JSON.stringify(snapshot));
+    if (fs.existsSync(f)) return f;
+    const tmp = `${f}.tmp`;                    // a half-written copy must never pass for a kept one
+    fs.rmSync(tmp, { force: true });
+    writeChecked(tmp, Buffer.from(JSON.stringify(snapshot)));
+    fs.renameSync(tmp, f);
+    fsyncDirSync(path.dirname(f));
     return f;
+  }
+
+  /**
+   * v2: before a build with other rules opens this farm for the first time, keep its files byte for byte in
+   * backups/pre-rules-v<rules>/ (see the header). Synchronous, and the first thing openFarm() does: nothing of the new
+   * build has written to the farm yet (a mod rebuilt for the new content included). Reads only, except for the copy.
+   *
+   * - no save, or a save this build's rules wrote: nothing to keep -> null
+   * - a copy of exactly this farm.json is there already (a boot that stopped before its first snapshot): it stays as it
+   *   is, the journal beside it included, because the live journal may hold lines of the new rules by now
+   * - a copy of ANOTHER farm.json is there (the old build ran again in between): a new one beside it (`-2`, `-3` ...);
+   *   a copy is never overwritten
+   * - the copy is made in a `.tmp` folder, fsynced, read back and renamed: a folder with the final name is complete
+   *
+   * Throws when the copy cannot be made (a full disk): the caller must not open the farm.
+   * @param {number} [rules]
+   * @returns {null | { dir: string, made: boolean, from: number | null }}  from: the rules that wrote the save (null:
+   *   a build from before v2)
+   */
+  keepPreRules(rules = RULES_VERSION) {
+    if (this.preRules !== undefined) return this.preRules;
+    let raw = null;
+    let snap = null;
+    try {
+      raw = fs.readFileSync(this.p(SNAP));
+      snap = JSON.parse(raw.toString('utf8'));
+    } catch (err) {
+      if (raw === null && err.code !== 'ENOENT') throw err;         // there but unreadable: load() must not go on either
+      snap = null;
+    }
+    if (!isSnapshot(snap)) {
+      // no farm.json, or a corrupt one: load() goes on from the newest readable backup, so that is what is kept
+      snap = this.newestBackup([]);
+      if (!snap) return (this.preRules = null);
+      raw = Buffer.from(JSON.stringify(snap));
+    }
+    if (snap.rules === rules) return (this.preRules = null);
+    const from = Number.isSafeInteger(snap.rules) ? snap.rules : null;
+    const backups = this.p('backups');
+    fs.mkdirSync(backups, { recursive: true });
+    const want = sha256(raw);
+    const same = (dir) => {
+      try { return sha256(fs.readFileSync(path.join(dir, SNAP))) === want; } catch { return false; }
+    };
+    let dir = null;
+    for (let n = 1; dir === null; n++) {
+      const d = path.join(backups, n === 1 ? preRulesDir(rules) : `${preRulesDir(rules)}-${n}`);
+      if (!fs.existsSync(d)) dir = d;
+      else if (same(d)) return (this.preRules = { dir: d, made: false, from });
+    }
+    const tmp = `${path.join(backups, preRulesDir(rules))}.tmp`;
+    fs.rmSync(tmp, { recursive: true, force: true });               // a boot that died while it copied
+    try {
+      fs.mkdirSync(tmp);
+      writeChecked(path.join(tmp, SNAP), raw);
+      for (const f of journalOrder(fs.readdirSync(this.dir))) writeChecked(path.join(tmp, f), fs.readFileSync(this.p(f)));
+      // a farm with a mod: which version was active (the versions themselves are never changed, only added to)
+      const active = this.p('harness/mods/active.json');
+      if (fs.existsSync(active)) writeChecked(path.join(tmp, 'mods-active.json'), fs.readFileSync(active));
+      writeChecked(path.join(tmp, 'READ-ME.txt'), Buffer.from([
+        `This farm as it was before a build with rules ${rules} opened it (rules ${from ?? '15 or older'}, farm version ${snap.version}).`,
+        `Kept on ${new Date(this.wall()).toISOString()}. The game never changes or deletes this folder.`,
+        '',
+        'To go back to it: stop the server; move farm.json and every farm.journal*.jsonl out of the data folder; copy',
+        'farm.json and the farm.journal*.jsonl files from here in their place (a farm with a mod: mods-active.json goes to',
+        'harness/mods/active.json); start the build that matches the rules above. Never put these files beside newer journals.',
+        ''].join('\n')));
+      fsyncDirSync(tmp);
+      fs.renameSync(tmp, dir);
+      fsyncDirSync(backups);
+    } catch (err) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* the error below says what is wrong */ }
+      throw err;
+    }
+    return (this.preRules = { dir, made: true, from });
   }
 
   /** Open (append) the live journal. */
@@ -305,7 +424,8 @@ export class Persist {
     // 1) synchronous cut: serialize, then rotate the journal so lines with v > version land in a new file
     const t0 = performance.now();
     const savedAt = this.wall();
-    const json = JSON.stringify({ schema: state.schema, savedAt, version, state, server });
+    // `rules`: which rules wrote this save (keepPreRules reads it; an older build drops it again, as it should)
+    const json = JSON.stringify({ schema: state.schema, savedAt, version, rules: RULES_VERSION, state, server });
     if (this.fd !== null) {
       // The cut's lines become durable beside the event loop (qa2 SV-02: an fdatasync on a busy disk can block for
       // hundreds of ms, and this cut runs every 30 s while anyone plays). The fd stays open until its sync is done; a
@@ -379,10 +499,34 @@ export class Persist {
     }
   }
 
-  /** Keep a copy of something a human must look at. */
+  /** The reports incident() wrote, oldest first: [{ f, at, name }]. Never a folder, never a corrupt save. */
+  incidentFiles() {
+    try {
+      return fs.readdirSync(this.p('incidents'), { withFileTypes: true }).filter((e) => e.isFile())
+        .map((e) => ({ f: e.name, m: INCIDENT_RE.exec(e.name) })).filter((x) => x.m)
+        .map(({ f, m }) => ({ f, at: Number(m[1]), name: m[2] })).sort((a, b) => a.at - b.at || (a.f < b.f ? -1 : 1));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Keep the newest INCIDENTS_KEPT reports, and the newest one of every kind however old it is. */
+  pruneIncidents(list = this.incidentFiles()) {
+    const last = new Map(list.map((x) => [x.name, x.f]));
+    for (const x of list.slice(0, Math.max(0, list.length - INCIDENTS_KEPT))) {
+      if (last.get(x.name) !== x.f) fs.rmSync(this.p(`incidents/${x.f}`), { force: true });
+    }
+  }
+
+  /** Keep a report of something a human must look at: one per kind (`name`) and hour, INCIDENTS_KEPT at most. */
   incident(name, data) {
     try {
+      const list = this.incidentFiles();
+      const at = this.wall();
+      // (the log has every one of them; a second file within the hour says nothing new)
+      if (list.some((x) => x.name === name && at - x.at < INCIDENT_EVERY_MS && at >= x.at)) return;
       fs.writeFileSync(this.p(`incidents/${this.stamp()}-${name}`), typeof data === 'string' ? data : JSON.stringify(data, null, 1));
+      this.pruneIncidents();
     } catch (err) {
       this.log.error('incident write failed', err);
     }

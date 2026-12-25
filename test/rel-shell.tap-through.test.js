@@ -37,6 +37,18 @@ test('createQuiet: a sheet a press closed makes the farm deaf for quietMs; nothi
   assert.equal(custom.blocks(55), false);
 });
 
+test('createQuiet: the finger\'s own time counts, not when a busy phone got to it (v2: a twin 1.3 s late pulled a weed)', () => {
+  const q = createQuiet();
+  q.press(19723);
+  q.closed(19726);                                   // the traced run: the Today tile closed the Farm book
+  assert.equal(q.blocks(20258), false, 'by the clock alone the farm had woken up');
+  assert.equal(q.blocks(20258, 18951), true, 'the finger came down before the book closed');
+  assert.equal(q.blocks(24850, 18951), true, 'and 5.9 s late, three browsers side by side');
+  assert.equal(q.blocks(20600, 20127), false, 'a finger that came down after the deaf moment acts');
+  assert.equal(q.blocks(20600, 12), false, 'an event time of another clock is not believed');
+  assert.equal(q.blocks(20600, 99999), false);
+});
+
 // ---- the controller: a fake canvas, document and panel registry (the shapes of test/mobile-input.test.js) -----------
 function target() {
   const fns = new Map();
@@ -83,8 +95,16 @@ async function setup() {
     setCursor(c) { this.cursor = c; }, setTool() {} };
   // the ui's panel registry as far as the controller listens to it
   const closes = new Set();
-  const panels = { on(ev, fn) { if (ev === 'close') closes.add(fn); return () => closes.delete(fn); }, isOpen: () => false, top: () => null, has: () => false };
+  const opens = new Set();
+  const heard = { close: closes, open: opens };
+  const panels = { on(ev, fn) { heard[ev]?.add(fn); return () => heard[ev]?.delete(fn); }, isOpen: () => false, top: () => null, has: () => false };
   const closePanel = () => { for (const fn of closes) fn('menu'); };
+  /** A tap on a chip or a tile that opens a sheet and closes none. */
+  const tileTapThatOpens = () => {
+    const tile = { id: 'tile' };
+    for (const ev of ['pointerdown', 'pointerup', 'click']) doc.dispatch(ev, { target: tile });
+    for (const fn of opens) fn('today');
+  };
   const { createController } = await import('../public/js/game/controller.js');
   const c = createController({ store, view, avatar, canvas, ui: { panels }, send() {}, toast() {} });
   const at = (x, z, type = 'touch') => ({ clientX: (x + 0.5) * PX, clientY: (z + 0.5) * PX, pointerId: 1, pointerType: type, button: 0 });
@@ -96,8 +116,10 @@ async function setup() {
     doc.dispatch('click', { target: tile });
     closePanel();
   };
-  const tap = (x, z) => { canvas.dispatch('pointerdown', { ...at(x, z), target: canvas }); canvas.dispatch('pointerup', { ...at(x, z), target: canvas }); };
-  return { store, c, canvas, avatar, pans, doc, at, tap, tileTapThatCloses, closePanel };
+  /** `late`: ms between the finger and the page getting to it. */
+  const tap = (x, z, late = 0) => { const ts = { timeStamp: performance.now() - late };
+    canvas.dispatch('pointerdown', { ...at(x, z), ...ts, target: canvas }); canvas.dispatch('pointerup', { ...at(x, z), ...ts, target: canvas }); };
+  return { store, c, canvas, avatar, pans, doc, at, tap, tileTapThatCloses, tileTapThatOpens, closePanel, opens };
 }
 
 test('a double tap on a tile that closes the book: its twin on the farm does nothing; a tap a moment later walks', async () => {
@@ -112,6 +134,30 @@ test('a double tap on a tile that closes the book: its twin on the farm does not
   await sleep(TOUCH.quietMs + 30);
   tap(21, 50);
   assert.deepEqual(avatar.goes.at(-1), [21.5, 50.5], 'the farm answers again after the quiet moment');
+});
+
+test('a busy phone gets to the twin after the deaf moment: it still does nothing; a finger that came down later walks', async () => {
+  const { avatar, tap, tileTapThatCloses } = await setup();
+  const n = avatar.goes.length;
+  tileTapThatCloses();
+  await sleep(TOUCH.quietMs + 60);                    // one long frame
+  tap(20, 50, TOUCH.quietMs + 100);
+  assert.equal(avatar.goes.length, n, 'before: the farm acted on it (e2e-mobile, three browsers side by side)');
+  await sleep(TOUCH.doubleMs + 20);
+  tap(21, 50);
+  assert.deepEqual(avatar.goes.at(-1), [21.5, 50.5]);
+});
+
+test('a double tap on a tile that opens a shorter sheet: its twin on the farm above it does nothing (v2)', async () => {
+  const { avatar, tap, tileTapThatOpens, opens } = await setup();
+  const n = avatar.goes.length;
+  tileTapThatOpens();
+  tap(20, 50);
+  assert.equal(avatar.goes.length, n, 'before: the farmer walked there, and a weed under the finger was pulled');
+  await sleep(TOUCH.quietMs + 30);
+  for (const fn of opens) fn('barn');                 // a tap on the Barn itself opens its sheet: the farm stays awake
+  tap(21, 50);
+  assert.deepEqual(avatar.goes.at(-1), [21.5, 50.5]);
 });
 
 test('the twin cannot plant or harvest either (a plot under the tile), and a sheet closed without a press changes nothing', async () => {

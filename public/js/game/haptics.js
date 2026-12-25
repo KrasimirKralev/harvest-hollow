@@ -19,9 +19,10 @@ export const PULSES = Object.freeze({
   bonk: Object.freeze([10, 30, 10]),
   coins: Object.freeze([6, 40, 6]),
   reward: Object.freeze([15, 50, 25]),
+  mark: Object.freeze([14, 34, 20]),                // v2: 10, 25, 50, 95 plots in one pull
 });
 /** Patterns that are never swallowed by the gap rule (a moment, not a stroke). */
-const ALWAYS = new Set(['levelUp', 'reward']);
+const ALWAYS = new Set(['levelUp', 'reward', 'mark']);
 
 export function createHaptics({ nav = globalThis.navigator, enabled = () => true, now = () => performance.now(), minGapMs = 90 } = {}) {
   const can = Boolean(nav && typeof nav.vibrate === 'function');

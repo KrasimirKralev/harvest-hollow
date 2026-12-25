@@ -9,7 +9,8 @@
 //          disabled + a visible reason under it ("Need 2 more Flour"); a soft code keeps it enabled (the shell
 //          asks "are you sure?" on click). `args` and `hint` may be functions (re-read on every refresh).
 //     kit.refresh()              re-probe every button (call from the panel's update())
-//     kit.timer(el, { end, start?, bar?, done?, prefix? })   ticks `el`'s text (and a bar) from ctx.now()
+//     kit.timer(el, { end, start?, bar?, done?, prefix?, say? })   ticks `el`'s text (and a bar) from ctx.now();
+//                                `say()`: the whole sentence, asked again at every tick
 //     kit.tick()                 run the timers now (after a re-render)
 //   price({ coins, acorns }, { big? }) / stars(n) / chip(item, { have, need, n }) / bar(pct, label?, cls?, name?)
 //   section(title, ...children) / empty(text, glyph?) / pill(text, cls?) / ribbonTag(text, cls?)
@@ -105,18 +106,25 @@ export function createKit(ctx) {
     if (g && g.code) { code = g.code; hint = g.hint || {}; }
     else if (b.type) { code = probe(ctx.store, val(b.type), val(b.args) || {}); hint = val(b.hint) || {}; }
     const ok = passes(code);
-    b.el.disabled = !ok;
-    b.el.classList.toggle('pn-soft', ok && code !== null);
+    b.code = code;
     const text = ok && code === null ? '' : reason(code, hint);
-    b.why.textContent = text;
     // "Need 2 more Planks" names the item: the reason opens the where-to-get-it bubble too (ui/item-hint.js)
     const miss = code === 'NO_ITEMS' && hint && Array.isArray(hint.missing) ? hint.missing.find((m) => m && itemOf(m.item)) : null;
+    const title = text || val(b.title) || '';
+    const mute = !text || (ok && !b.showSoft) || Boolean(b.quiet && b.quiet.includes(code));
+    // a hundred cards ask again after every act and almost none has a new answer: the same words written again are a new
+    // layout for each (v2, glitch 12)
+    const shown = [ok, code !== null, text, title, mute, miss?.item, miss?.n].join('\u0001');
+    if (shown === b.shown && b.el.disabled === !ok) return;
+    b.shown = shown;
+    b.el.disabled = !ok;
+    b.el.classList.toggle('pn-soft', ok && code !== null);
+    b.why.textContent = text;
     if (miss) Object.assign(b.why.dataset, { hintItem: miss.item, hintMore: String(Math.max(0, miss.n | 0)) });
     else { delete b.why.dataset.hintItem; delete b.why.dataset.hintMore; }
-    b.why.hidden = !text || (ok && !b.showSoft) || Boolean(b.quiet && b.quiet.includes(code));
-    b.el.title = text || val(b.title) || '';
+    b.why.hidden = mute;
+    b.el.title = title;
     b.el.setAttribute('aria-describedby', b.why.id);
-    b.code = code;
   }
 
   let uid = 0;
@@ -128,8 +136,10 @@ export function createKit(ctx) {
     if (!key) {
       try { key = `${val(spec.type) ?? 'btn'}:${JSON.stringify(val(spec.args) ?? spec.data ?? spec.label)}`; } catch { key = String(spec.label); }
     }
+    let act = null;                  // the action it sends: a second tap never pays for the next step (twin.js)
+    try { act = val(spec.type) ?? null; } catch { /* asked again at the press */ }
     const el = h(`button.btn${spec.cls ? `.${spec.cls.split(' ').join('.')}` : ''}`, {
-      type: 'button', dataset: { ...(spec.data || {}), key },
+      type: 'button', dataset: { ...(spec.data || {}), key, ...(act ? { does: act } : {}) },
       on: { click: (e) => {
         e.stopPropagation();
         if (el.disabled) return;
@@ -166,7 +176,7 @@ export function createKit(ctx) {
     if (!t.el.isConnected && t.mounted) { timers.delete(t); return; }
     t.mounted = true;
     const left = Math.max(0, t.end - now);
-    t.el.textContent = left > 0 ? `${t.prefix || ''}${fmtDuration(left)}` : (t.doneText ?? tr('market.kit.ready'));
+    if (t.say) { const s = t.say(); if (t.el.textContent !== s) t.el.textContent = s; } else t.el.textContent = left > 0 ? `${t.prefix || ''}${fmtDuration(left)}` : (t.doneText ?? tr('market.kit.ready'));
     if (t.bar && Number.isFinite(t.start) && t.end > t.start) {
       const p = Math.max(0, Math.min(1, (now - t.start) / (t.end - t.start)));
       t.bar.style.setProperty('--p', String(p));
@@ -182,8 +192,8 @@ export function createKit(ctx) {
     for (const t of [...timers]) tickOne(t, now);
   }
 
-  function timer(el, { end, start, bar, done, prefix, doneText }) {
-    const t = { el, end, start, bar, done, prefix, doneText, fired: false, mounted: false };
+  function timer(el, { end, start, bar, done, prefix, doneText, say }) {
+    const t = { el, end, start, bar, done, prefix, doneText, say, fired: false, mounted: false };
     timers.add(t);
     if (!ticking) { ticking = true; ctx.every(250, tick); }
     tickOne(t, ctx.now());
@@ -193,11 +203,16 @@ export function createKit(ctx) {
   /**
    * Re-run `render` only when `sig()` (a JSON-able view of what it draws) changed since the last run: store
    * changes arrive for every partner harvest, and a rebuild under the cursor would drop a slider mid-drag or the
-   * keyboard focus. Focus is restored onto the element with the same data-key when it was inside `root`.
+   * keyboard focus. Focus is restored onto the element with the same data-key when it was inside `root`. While a finger
+   * holds a slider in `root` the rebuild waits until it lets go: the partner's every deed put a new slider in place of
+   * the one in the hand, which stopped where it was (QA r2 D-4).
    */
   function memo(root, sig, render) {
     let last = null;
-    return (force = false) => {
+    let grip = null;                 // the slider in the hand
+    let late = null;                 // the rebuild that waits for it: null, false (asked), true (forced)
+    const run = (force = false) => {
+      if (grip && grip.isConnected !== false) { late = late || force; return false; }
       const key = JSON.stringify(sig());
       if (!force && key === last) return false;
       last = key;
@@ -207,6 +222,26 @@ export function createKit(ctx) {
       if (focusKey) root.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
       return true;
     };
+    root.addEventListener?.('pointerdown', (e) => {
+      const el = e.target;
+      if (el?.type !== 'range' || grip === el) return;
+      grip = el;
+      // no pointercancel: the browser sends one when a touch may become a scroll, and the slider goes on all the same
+      const ends = ['pointerup', 'touchend', 'touchcancel', 'blur'];
+      const letGo = () => {
+        for (const n of ends) { el.removeEventListener(n, letGo); globalThis.removeEventListener?.(n, letGo); }
+        // after the `change` that follows
+        setTimeout(() => {
+          if (grip !== el) return;
+          grip = null;
+          const f = late;
+          late = null;
+          if (f !== null && root.isConnected !== false) run(f);
+        }, 0);
+      };
+      for (const n of ends) { el.addEventListener(n, letGo); globalThis.addEventListener?.(n, letGo); }
+    });
+    return run;
   }
 
   /**

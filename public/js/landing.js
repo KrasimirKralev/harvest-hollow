@@ -6,7 +6,7 @@
 // farm?" (paste your personal link or scan its QR code, ui/link-open.js; on the page itself, before the actions, in a
 // home-screen app that knows no farm yet: its storage is apart from the browser's on iOS), "Suggest an idea" (the
 // ideas form, front/ideas.js) and the screenshots (front/gallery.js), each in a sheet.
-// The first view is the page, css/landing.css, one font, the logo and the orb's still. After the first paint: the
+// The first view is the page, css/landing.css, one font, the logo and the globe's still. After the first paint: the
 // orbiting farm video (never under reduced motion or Save-Data), the star count, and the sheets' code and styles.
 // Words: the 'front' catalog area (i18n/front.js; the title and description are 'multi.ld.*'), English or Bulgarian, with
 // the English · Български toggle in the top corner (remembered on this device, i18n/core.js); a Bulgarian page waits
@@ -14,7 +14,7 @@
 import { createFarmScope, farmsOnDevice, forgetFarm, rememberFarm, startFarm, farmLinkPath, isStandalone } from './net/farm.js';
 import { t, ready, loaded, onLang, applyStatic, retell } from './i18n/front.js';
 import { langToggle } from './ui/lang-toggle.js';
-import { assetUrl } from './net/asset-base.js';
+import { assetUrl, sheetUrl } from './net/asset-base.js';
 
 const $ = (id) => document.getElementById(id);
 const st = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
@@ -147,7 +147,7 @@ function stylesheet(href) {
   return sheets.get(href);
 }
 /** The game's tokens, buttons and the way-back block's styles: what the sheets' insides are drawn with. */
-const sheetStyles = () => Promise.all([stylesheet(assetUrl('/css/style.css')), stylesheet(assetUrl('/css/farm.css'))]);
+const sheetStyles = () => Promise.all([stylesheet(sheetUrl('/css/style.css')), stylesheet(sheetUrl('/css/farm.css'))]);
 
 // ---- the sheets ----------------------------------------------------------------------------------------------------
 function wireSheet(dialog) {
@@ -194,15 +194,16 @@ function paintIdeas() {
 }
 /** "Suggest an idea": the ideas form, built once. */
 function buildIdeas() {
-  ideasReady ??= Promise.all([import('./front/ideas.js'), sheetStyles(), stylesheet(assetUrl('/css/ideas.css'))]).then(([{ ideaForm }]) => {
+  ideasReady ??= Promise.all([import('./front/ideas.js'), sheetStyles(), stylesheet(sheetUrl('/css/ideas.css'))]).then(([{ ideaForm }]) => {
     ideaFormOf = ideaForm;
     paintIdeas();
   }).catch((err) => { ideasReady = null; throw err; });
   return ideasReady;
 }
 
-const SHOTS = [['1-farm', 'front.shot.farm'], ['2-together', 'front.shot.together'], ['3-animals', 'front.shot.animals'],
-  ['4-bakery', 'front.shot.bakery'], ['5-phone', 'front.shot.phone']];
+/** Made by tools/landing-assets.mjs (the same order and names there). */
+const SHOTS = [['1-farm', 'front.shot.farm'], ['2-together', 'front.shot.together'], ['3-night', 'front.shot.night'],
+  ['4-machines', 'front.shot.machines'], ['5-phone', 'front.shot.phone']];
 let gallery = null;
 async function openShots(from) {
   if (!gallery) {
@@ -217,7 +218,7 @@ async function openShots(from) {
 // ---- after the first paint: the living farm and the star count -----------------------------------------------------
 const VIDEO = [[assetUrl('/assets/landing/farm-orbit.webm'), 'video/webm; codecs="vp9"'], [assetUrl('/assets/landing/farm-orbit.mp4'), 'video/mp4; codecs="avc1.4D401F"']];
 
-/** The orbiting farm over the orb's still: muted, looping, only while the orb is on screen; never under reduced motion
+/** The orbiting farm over the globe's still: muted, looping, only while the globe is on screen; never under reduced motion
  *  or Save-Data (the still stays). */
 function startVideo() {
   const still = media('(prefers-reduced-motion: reduce)');

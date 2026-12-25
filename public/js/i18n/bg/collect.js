@@ -81,7 +81,7 @@ export default {
   'collect.find.title': 'Находка за албума!',
   'collect.find.text': '{lead} „{set}“: {found} от {total}.',
   'collect.set.ribbon': 'Колекцията е пълна!',
-  'collect.set.text': '„{set}“: {n} жълъда, {display:lc} чака в менюто за строеж, а завинаги: {perk}.',
+  'collect.set.text': '„{set}“: {n} жълъда, {display:lc} чака в менюто за строеж. Завинаги: {perk:lc}.',
   'collect.set.see': 'Виж страницата',
   // ---- panels/ribbon-wall.js ----
   'collect.wall.tier.1': 'Бронз',

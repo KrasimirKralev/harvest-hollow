@@ -49,6 +49,14 @@ crops, computes every price, seed and XP. You only pick `value`: `humble` (-10 %
   orders). Orders, quests, the Journal, ribbons, collections, the Fair and the Barge are the game's; a mod cannot add,
   change or reward them.
 
+## What the game does by itself (never a mod's)
+- **Machines** pay exactly what the hands get; tiers 1 to 3 only reach further (Tractor 24, 48, then every plot).
+- **Golden soil**: 4, 8 or 12 % (a layer each) that a harvest gives its base yield once more; 4,000, 12,000 and 36,000
+  coins a plot and layer.
+- **Barn**: feed, Compost, Fertilizer, Wood, Planks and Wooden Crates take no room.
+- **Winter Lights**: at most 20 snowflakes a farmer a day; 225 for all 8 prizes.
+- **Balloon crates** fall only while a farmer is there, or was within the last 4 hours.
+
 ## What would break the game (never, even when asked)
 - Coins, XP, prices or rewards; anything past the guards above; moving the game's own unlocks earlier.
 - Removing, renaming or replacing the game's own things (orders, quests and saves depend on them).

@@ -14,11 +14,16 @@
 //   pb           M2 partner bottle: when the last partner bottle cut its extra 20 % (once per baby per hour)
 //   nurse/pers/spec, coat, name   M2 Nursery card and picks, Breeding Barn coat, the couple's name (breeding.js)
 //
+// Version 2 (gameplay M4): `tend` / `feed` { buy: true } buys the feed the Barn lacks at its store price, straight to the
+//   animal (it never passes through the Barn). Barn feed goes first, feed under Keep N is left alone (so nothing asks
+//   RESERVED), the whole price is one BIG_SPEND question, and an animal the coins do not reach is skipped.
+//   feedEverybody(state, ctx) is the same plan for every home: the "Feed all, 934 coins" button.
+//
 // M2 perks (GDD §4.7, rules-goals' picks, economy.playerPerk; only the acting player's own): Rancher babies grow 15 %
 // faster (bought by them), 5 % double product and 10 % free feed on their tends, the blue-ribbon good 20 % sooner on
 // their collections. Nursery specialties: Bountiful +5 % bonus product, Tidy +1 Compost Bin point a collection.
 import {
-  animalOf, defOf, cropOf, isLive, CONTENT, GROWTH, COOP, MARKET, SAFETY, BARGE, NURSERY, HOME_GROWTH,
+  animalOf, defOf, cropOf, itemOf, isLive, CONTENT, GROWTH, COOP, SAFETY, BARGE, NURSERY, HOME_GROWTH,
 } from '../../content/index.js';
 import { ERR, SOFT } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
@@ -32,10 +37,11 @@ import { sortedKeys } from '../order.js';
 import { isReady } from '../time.js';
 import { dayIndex } from '../calendar.js';
 import {
-  grow, intake, consume, available, unkept, stockOf, overflowOf, barnCap, mulBp, levelOf, starsOf, masteryEffects,
+  grow, intake, consume, available, unkept, mulBp, levelOf, starsOf, masteryEffects, spend, isBigSpend,
   startCutBp, cutMs, planBatch, targetsOf, oneTarget, MAX_BATCH, proofDeed, PRICE_SEEN, ERR_PRICE, collectionPerk,
   projectDone, setPerkSource, setPlayerPerkSource, useReceipts, playerPerk,
 } from '../economy.js';
+import { strokeRoom, autoSell } from '../auto-sale.js';
 import { restoreDeed } from './restoration.js';
 import { perkOf } from './album.js';
 import { perkValue } from './perks.js';
@@ -455,13 +461,19 @@ const freeFeed = (state, ctx, id, cycle) => rolled(ctx, playerPerk(state, ctx.pi
 
 /**
  * Plan a tend / feed / collect stroke over `animalsOf(ids)`. Each animal: collect a waiting product (when the
- * Barn is below 2 x capacity), then feed it if hungry (its feed in the Barn; below Keep N asks RESERVED once).
- * @returns {{ ok: string[], code, how: { [id]: { collect: boolean, feed: boolean } } }}
+ * Barn is below 2 x capacity), then feed it if hungry (its feed in the Barn; below Keep N asks RESERVED once; with
+ * `a.buy` what the Barn lacks is bought, header).
+ * `gift` (the Farmhand, version 2): he brings the feed himself, so every hungry animal is fed and no feed is used.
+ * `short` = the feed units missing for the animals that stay hungry, { feedId: n } ("why is the button grey").
+ * @returns {{ ok: string[], code, how: { [id]: { collect, feed, free?, own? } }, buy: { [feedId]: units }, coins,
+ *   own: { [feedId]: units }, short: { [feedId]: units } }}   own = feed taken from the Barn
  */
-function planTend(state, a, ctx, mode) {
-  const room = mulBp(barnCap(state), MARKET.barn.overflowMulBp);
-  let held = stockOf(state) + overflowOf(state);
+export function planTend(state, a, ctx, mode, { gift = false } = {}) {
+  const room = strokeRoom(state);
   const used = new Map();
+  const buy = {};
+  const short = {};
+  let coins = 0;
   const how = {};
   const ids = animalsOf(state, targetsOf(a));
   const r = planBatch(ids, (id) => {
@@ -473,8 +485,7 @@ function planTend(state, a, ctx, mode) {
       // a colony eats nothing: collecting its honey starts the next cycle at once (like a tree)
       if (mode === 'feed') return ERR.NOT_HUNGRY;
       if (o.readyAt === null || !isReady(o, ctx.now, ctx.grace)) return ERR.NOT_READY;
-      if (held >= room) return ERR.STORAGE_FULL;
-      held += collectOf(state, id, ctx).units;
+      if (!takeProduct(state, id, ctx, room)) return ERR.STORAGE_FULL;
       how[id] = { collect: true, feed: false, colony: true };
       return null;
     }
@@ -482,29 +493,78 @@ function planTend(state, a, ctx, mode) {
     let hungry = o.readyAt === null;
     if (!hungry && mode !== 'feed') {
       if (!isReady(o, ctx.now, ctx.grace)) return ERR.NOT_READY;
-      if (held >= room) return ERR.STORAGE_FULL;                   // the product waits on the animal (§9 #5)
-      held += collectOf(state, id, ctx).units;
+      if (!takeProduct(state, id, ctx, room)) return ERR.STORAGE_FULL;   // the product waits on the animal (§9 #5)
       collect = true;
       hungry = true;
     }
     let feed = false;
-    if (hungry && mode !== 'collect' && freeFeed(state, ctx, id, collect ? o.cycle + 1 : o.cycle)) {
+    if (hungry && mode !== 'collect' && (gift || freeFeed(state, ctx, id, collect ? o.cycle + 1 : o.cycle))) {
       how[id] = { collect, feed: true, free: true };
       return null;
     }
     if (hungry && mode !== 'collect') {
       const u = used.get(def.feed) ?? 0;
-      if (available(state, def.feed) - u >= def.feedQty) {
+      const price = a.buy === true ? itemOf(def.feed)?.storePrice ?? 0 : 0;
+      if (price > 0) {
+        const own = Math.min(def.feedQty, Math.max(0, unkept(state, def.feed) - u));
+        const cost = (def.feedQty - own) * price;
+        if (coins + cost <= state.farm.wallet.coins) {
+          if (own > 0) used.set(def.feed, u + own);
+          if (own < def.feedQty) buy[def.feed] = (buy[def.feed] ?? 0) + def.feedQty - own;
+          coins += cost;
+          how[id] = { collect, feed: true, own };
+          return null;
+        }
+        short[def.feed] = (short[def.feed] ?? 0) + def.feedQty;
+        if (!collect) return ERR.NO_COINS;
+      } else if (available(state, def.feed) - u >= def.feedQty) {
         if (unkept(state, def.feed) - u < def.feedQty && !confirmed(a, ERR.RESERVED)) return ERR.RESERVED;
         used.set(def.feed, u + def.feedQty);
         feed = true;
-      } else if (!collect) return ERR.NO_ITEMS;
+      } else {
+        short[def.feed] = (short[def.feed] ?? 0) + def.feedQty;
+        if (!collect) return ERR.NO_ITEMS;
+      }
     }
     if (!collect && !feed) return mode === 'feed' ? ERR.NOT_HUNGRY : ERR.NOT_READY;
     how[id] = { collect, feed };
     return null;
   }, SOFT);
-  return { ...r, how };
+  // hungry animals come before the eggs a full Barn leaves waiting: "need 2 more coins" is what helps them now
+  const code = r.code === ERR.STORAGE_FULL && Object.keys(short).length ? (a.buy === true ? ERR.NO_COINS : ERR.NO_ITEMS) : r.code;
+  return { ...r, code, how, buy, coins, own: Object.fromEntries(used), short };
+}
+
+/** True when animal `id`'s waiting product (and its blue-ribbon good) has room; it is then counted in `room`. */
+function takeProduct(state, id, ctx, room) {
+  const c = collectOf(state, id, ctx);
+  if (room.full(c.item)) return false;
+  room.add(c.item, c.qty);
+  if (c.good) room.add(c.good, 1);
+  return true;
+}
+
+/** Why the plan `p` of a stroke cannot run now (null = it can): its own code, or the BIG_SPEND question of its feed. */
+function tendCode(state, a, ctx, p) {
+  if (p.code) return p.code;
+  return isBigSpend(state, ctx.pid, ctx.now, p.coins) && !confirmed(a, ERR.BIG_SPEND) ? ERR.BIG_SPEND : null;
+}
+
+/**
+ * "Feed all, 934 coins" (version 2): tending every home at once, feed bought where the Barn lacks it. Pure; the action
+ * is `tend { ids: homes, buy: true }`, which does exactly this.
+ * -> { homes: [id], collect, feed (animals of each), own / buy / short: { feedId: units }, coins, big, code }
+ *   big   the price needs a BIG_SPEND confirm; code: why nobody can be tended now (null = the button works)
+ */
+export function feedEverybody(state, ctx) {
+  const homes = sortedKeys(state.farm.objects).filter((id) => isHome(state.farm.objects[id])
+    && occupantsOf(state, id).length > 0);
+  const p = planTend(state, { ids: homes, buy: true }, ctx, 'both');
+  const rows = p.ok.map((id) => p.how[id]);
+  const at = new Set(p.ok.map((id) => state.farm.objects[id].home));
+  return { homes: homes.filter((id) => at.has(id)), collect: rows.filter((h) => h.collect).length,
+    feed: rows.filter((h) => h.feed).length, own: p.own, buy: p.buy, short: p.short, coins: p.coins,
+    big: isBigSpend(state, ctx.pid, ctx.now, p.coins), code: homes.length ? p.code : ERR.EMPTY };
 }
 
 /**
@@ -513,10 +573,12 @@ function planTend(state, a, ctx, mode) {
  * bin's queue slots are for its recipes (Fertilizer from L10, Manure in M2), not for this tray.
  */
 function binPoint(tx) {
-  for (const id of sortedKeys(tx.state.farm.objects)) {
-    const b = tx.state.farm.objects[id];
+  // the bins first, then sorted: this runs once per collected animal, and a big farm has hundreds of other objects
+  const objs = tx.state.farm.objects;
+  for (const id of Object.keys(objs).filter((x) => Number.isSafeInteger(objs[x].pts)).sort()) {
+    const b = objs[id];
     const c = defOf(b.def)?.collector;
-    if (!c || !Number.isSafeInteger(b.pts)) continue;
+    if (!c) continue;
     if (b.ready + c.out > c.maxBatches * c.out) continue;       // full: points stop until it is emptied
     const pts = b.pts + 1;
     if (pts >= c.every) {
@@ -528,8 +590,19 @@ function binPoint(tx) {
   }
 }
 
-function applyTend(tx, a, ctx, mode) {
-  const { ok, how } = planTend(tx.state, a, ctx, mode);
+function applyTend(tx, a, ctx, mode, opts) {
+  const from = tx.events.length;
+  const { ok, how, buy, coins } = planTend(tx.state, a, ctx, mode, opts);
+  if (coins > 0) {
+    const big = isBigSpend(tx.state, ctx.pid, ctx.now, coins);      // read before the coins move
+    const feeds = sortedKeys(buy);
+    for (const f of feeds) {
+      const cost = buy[f] * itemOf(f).storePrice;
+      spend(tx, ctx, cost, `store:${f}`);
+      tx.emit({ e: 'purchased', item: f, qty: buy[f], coins: cost, acorns: 0, by: ctx.pid, fed: true });
+    }
+    if (big) tx.emit({ e: 'bigSpend', by: ctx.pid, coins, acorns: 0, what: feeds[0] });
+  }
   for (const id of ok) {
     const o = tx.get(['farm', 'objects', id]);
     const def = animalOf(o.def);
@@ -556,7 +629,8 @@ function applyTend(tx, a, ctx, mode) {
       if (how[id].colony) startColony(tx, ctx, id);
     }
     if (how[id].feed) {
-      if (!how[id].free) consume(tx, def.feed, def.feedQty);
+      const own = how[id].free ? 0 : how[id].own ?? def.feedQty;      // the rest was bought for it just now
+      if (own > 0) consume(tx, def.feed, own);
       const cut = startCutBp(tx.state, o.def, ctx.now);
       tx.set(['farm', 'objects', id, 'fedAt'], ctx.now);
       tx.set(['farm', 'objects', id, 'readyAt'], ctx.now + cutMs(def.cycleMs, cut));
@@ -572,13 +646,15 @@ function applyTend(tx, a, ctx, mode) {
       tx.emit(fed);
     }
   }
+  autoSell(tx, ctx, from);
+  return ok.length;
 }
 
 const tendAction = (mode) => ({
-  schema: STROKE,
+  schema: mode === 'collect' ? STROKE : { ...STROKE, buy: V.opt(V.bool) },
   check(state, a, ctx) {
     if (!oneTarget(a)) return ERR.BAD_ARGS;
-    return planTend(state, a, ctx, mode).code;
+    return tendCode(state, a, ctx, planTend(state, a, ctx, mode));
   },
   apply(tx, a, ctx) { applyTend(tx, a, ctx, mode); },
 });
@@ -688,7 +764,7 @@ export const pet = {
  * footprint tier grows the home around itself, BLOCKED when something is in the way: homeGrowth names it).
  */
 export const upgradeHome = {
-  schema: { id: V.objId },
+  schema: { id: V.objId, max: V.opt(PRICE_SEEN) },
   check(state, a, ctx) {
     const g = homeGrowth(state, a.id);
     if (g.code) return g.code;
@@ -706,24 +782,17 @@ export const upgradeHome = {
   },
 };
 
+/** Every animal of the farm (sorted ids). */
+const allAnimals = (state) => sortedKeys(state.farm.objects).filter((id) => isAnimal(state.farm.objects[id]));
+
 /**
- * One animal tended by the Farmhand (wave 4b relic): collect its waiting good and feed it when hungry, exactly as a
- * player's tend stroke over it alone would; skipped (false) when that stroke would be refused (a baby, nothing
- * ready, no feed, or feed only under Keep N: the Farmhand never touches kept feed).
+ * The Farmhand's round now (wave 4b relic): { ok: the animals he would tend, sorted, code: why there is nobody (a full Barn
+ * is not "nothing to tend") }. It is one tend stroke over every animal with his own feed (version 2: "Feed all" is there
+ * for everybody now, so his gift is the feed). Babies, animals still busy and goods the full Barn has no room for wait, as
+ * in any stroke.
  */
-export function tendOne(tx, ctx, id) {
-  const mode = farmhandMode(tx.state, ctx, id);
-  if (!mode) return false;
-  applyTend(tx, { id }, ctx, mode);
-  return true;
-}
+export const farmhandPlan = (state, ctx) => planTend(state, { ids: allAnimals(state) }, ctx, 'both', { gift: true });
+export const farmhandRound = (state, ctx) => farmhandPlan(state, ctx).ok;
 
-/** How the Farmhand tends animal `id` now: 'both', 'collect' (its only feed is kept: the good comes in), or null. */
-function farmhandMode(state, ctx, id) {
-  const code = planTend(state, { id }, ctx, 'both').code;
-  if (code === null) return 'both';
-  return code === ERR.RESERVED && planTend(state, { id }, ctx, 'collect').code === null ? 'collect' : null;
-}
-
-/** True when the Farmhand would tend animal `id` now (the same test as tendOne, without the writes). */
-export const tendable = (state, ctx, id) => farmhandMode(state, ctx, id) !== null;
+/** His round (the caller checked farmhandRound is not empty). Returns the number of animals tended. */
+export const sendFarmhand = (tx, ctx) => applyTend(tx, { ids: allAnimals(tx.state) }, ctx, 'both', { gift: true });

@@ -42,6 +42,8 @@ import * as grid from '../../../shared/rules/grid.js';
 import { models, addShaderPatch, LOOK, LAMPS_PARS, LAMPS_FRAG } from './models.js';
 import { WORLD, addSway, addFoliageTint } from './world-uniforms.js';
 import { gradeUniforms } from './renderer.js';
+import { createGrass, composeGrass } from './grass.js';
+import { createLawnLife, addLawnNight } from './lawn-life.js';
 import { rewardLandRects, liveNow, isLandRow, ownedLand } from './world-state.js';
 
 export const WATER_Y = -0.45;
@@ -193,11 +195,12 @@ export function padDist(x, z, p) {
   return (ox || oz ? Math.sqrt(ox * ox + oz * oz) : 0) + Math.min(qx > qz ? qx : qz, 0) - r;
 }
 
+const PLACE_PADS = Object.values(PLACES).map((p) => p.pad);
 /** 1 on a place's flat pad, easing to 0 over `feather` metres outside it (pure). */
 export function padMask(x, z, feather = 9) {
   let m = 0;
-  for (const p of Object.values(PLACES)) {
-    const d = padDist(x, z, p.pad);
+  for (let i = 0; i < PLACE_PADS.length; i++) {
+    const d = padDist(x, z, PLACE_PADS[i]);
     if (d < feather) m = Math.max(m, d <= 0 ? 1 : smoothstep(feather, 0, d));
   }
   return m;
@@ -216,10 +219,12 @@ export function heightAt(x, z) {
   const south = smoothstep(0, 20, dzS);
   // the bank rises right behind the forest edge: depth in every direction (visual-01)
   const hillMask = smoothstep(0, 40, out) * (1 - south * smoothstep(20, 0, dx)) + smoothstep(70, 140, dzS) * 0.8;
-  const hills = (0.35 + 0.65 * fbm(x * 0.011, z * 0.011)) * 26 * hillMask;
-  const bumps = (fbm(x * 0.06, z * 0.06, 2) - 0.5) * 1.2 * smoothstep(2, 20, Math.max(out, dzS));
+  // (version 2, S5: no noise for land that is flat anyway: the farm, its margin and most of the south)
+  const bumpMask = smoothstep(2, 20, Math.max(out, dzS));
+  const hills = hillMask === 0 ? 0 : (0.35 + 0.65 * fbm(x * 0.011, z * 0.011)) * 26 * hillMask;
+  const bumps = bumpMask === 0 ? 0 : (fbm(x * 0.06, z * 0.06, 2) - 0.5) * 1.2 * bumpMask;
   // the world places stand on flat ground (the river and the lake are carved after this)
-  let h = (hills + bumps) * (1 - padMask(x, z));
+  let h = hills === 0 && bumps === 0 ? 0 : (hills + bumps) * (1 - padMask(x, z));
   // wave 3 (M2): the Olive Terrace's bands, Sunset Hill's crest, the Willow Pond and the Orchard Pond
   if (z < 10) {
     h = terraceAt(h, x, z);
@@ -442,18 +447,21 @@ export function makeDetailTexture() {
   const lum = new Float32Array(S * S).fill(128);
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const at = (x, y) => (((y % S) + S) % S) * S + (((x % S) + S) % S);
   // soft wear patches 0.5-2 m across (73 px a metre): mown and lush, low contrast (a radial falloff, alpha 0.5 -> 0)
   for (let i = 0; i < 46; i++) {
     const cx = rnd() * S; const cy = rnd() * S; const r = 36 + rnd() * 70;
     const v = 128 + (rnd() - 0.5) * 22;
     const r2 = r * r;
     for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
-      for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
-        const d2 = (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2;
+      const row = (y & (S - 1)) * S; const ey = (y + 0.5 - cy) * (y + 0.5 - cy);
+      if (ey >= r2) continue;
+      const half = Math.sqrt(r2 - ey) + 1;
+      for (let x = Math.floor(cx - half); x <= cx + half; x++) {
+        const ex = x + 0.5 - cx;
+        const d2 = ex * ex + ey;
         if (d2 >= r2) continue;
         const a = 0.5 * (1 - Math.sqrt(d2) / r);
-        const k = at(x, y);
+        const k = row + (x & (S - 1));
         lum[k] += (v - lum[k]) * a;
       }
     }
@@ -471,14 +479,19 @@ export function makeDetailTexture() {
     const l2 = dx * dx + dy * dy;
     const minx = Math.floor(Math.min(x0, x0 + dx) - hw - 1); const maxx = Math.ceil(Math.max(x0, x0 + dx) + hw + 1);
     const miny = Math.floor(Math.min(y0, y0 + dy) - hw - 1); const maxy = Math.ceil(Math.max(y0, y0 + dy) + hw + 1);
+    const far = (hw + 0.5) * (hw + 0.5);
     for (let y = miny; y <= maxy; y++) {
+      const row = (y & (S - 1)) * S; const py = y + 0.5 - y0;
       for (let x = minx; x <= maxx; x++) {
-        const px = x + 0.5 - x0; const py = y + 0.5 - y0;
-        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / l2));
+        const px = x + 0.5 - x0;
+        let t = (px * dx + py * dy) / l2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
         const ex = px - dx * t; const ey = py - dy * t;
-        const cover = Math.min(1, Math.max(0, hw + 0.5 - Math.sqrt(ex * ex + ey * ey)));
+        const e2 = ex * ex + ey * ey;
+        if (e2 >= far) continue;
+        const cover = Math.min(1, hw + 0.5 - Math.sqrt(e2));
         if (cover <= 0) continue;
-        const k = at(x, y);
+        const k = row + (x & (S - 1));
         lum[k] += (v - lum[k]) * alpha * cover;
       }
     }
@@ -496,14 +509,18 @@ export function makeDetailTexture() {
       peb[jj * P + i] = peb[jj * P + i] * d + v * (1 - d);
     }
   }
+  const grit = new Uint8Array(P * P);
+  for (let k = 0; k < P * P; k++) grit[k] = Math.round(255 * peb[k]);
   const data = new Uint8Array(S * S * 4);
-  for (let j = 0; j < S; j++) {
-    for (let i = 0; i < S; i++) {
-      const k = (j * S + i) * 4;
-      data[k] = Math.round(Math.min(255, Math.max(0, lum[j * S + i])));
-      data[k + 1] = Math.round(255 * peb[(j % P) * P + (i % P)]);
+  for (let j = 0, k = 0, n = 0; j < S; j++) {
+    const row = (j % P) * P;
+    for (let i = 0, q = 0; i < S; i++, k += 4, n++) {
+      const l = lum[n];
+      data[k] = l <= 0 ? 0 : l >= 255 ? 255 : (l + 0.5) | 0;
+      data[k + 1] = grit[row + q];
       data[k + 2] = 128;
       data[k + 3] = 255;
+      if (++q === P) q = 0;
     }
   }
   const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
@@ -518,33 +535,40 @@ export function makeDetailTexture() {
   return t;
 }
 
-/** Tileable multi-scale value noise: R low, G mid, B high frequency, A cloud field. */
-function makeNoiseTexture() {
+/** Tileable multi-scale value noise: R low, G mid, B high frequency, A cloud field. Version 2 (S5): the lattice and the
+ *  column weights of an octave are worked out once, not per pixel (the same bytes in about a fifth of the time). */
+export function makeNoiseTexture() {
   const S = 256;
   const data = new Uint8Array(S * S * 4);
-  const per = (x, z, p) => {
-    // periodic value noise over a p x p lattice
-    const ix = Math.floor(x); const iz = Math.floor(z);
-    const fx = fade(x - ix); const fz = fade(z - iz);
-    const h = (a, b) => hash2(((a % p) + p) % p, ((b % p) + p) % p);
-    const a = h(ix, iz); const b = h(ix + 1, iz); const c = h(ix, iz + 1); const d = h(ix + 1, iz + 1);
-    return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
-  };
-  const oct = (u, v, base, n) => {
-    let s = 0; let a = 0.5; let f = base; let tot = 0;
-    for (let i = 0; i < n; i++) { s += a * per(u * f, v * f, f); tot += a; a *= 0.5; f *= 2; }
-    return s / tot;
-  };
-  for (let j = 0; j < S; j++) {
-    for (let i = 0; i < S; i++) {
-      const u = i / S; const v = j / S;
-      const k = (j * S + i) * 4;
-      data[k] = Math.round(255 * oct(u, v, 4, 3));
-      data[k + 1] = Math.round(255 * oct(u + 0.37, v + 0.11, 12, 3));
-      data[k + 2] = Math.round(255 * oct(u + 0.71, v + 0.53, 40, 2));
-      data[k + 3] = Math.round(255 * oct(u + 0.19, v + 0.83, 3, 4));
+  const sum = new Float64Array(S * S);
+  const channel = (c, du, dv, base, n) => {
+    sum.fill(0);
+    let a = 0.5; let p = base; let tot = 0;
+    const ia = new Int32Array(S); const ib = new Int32Array(S); const wx = new Float64Array(S);
+    for (let o = 0; o < n; o++, a *= 0.5, p *= 2) {
+      const lat = new Float64Array(p * p);
+      for (let z = 0; z < p; z++) for (let x = 0; x < p; x++) lat[z * p + x] = hash2(x, z);
+      for (let i = 0; i < S; i++) {
+        const x = (i / S + du) * p; const ix = Math.floor(x);
+        ia[i] = ix % p; ib[i] = (ix + 1) % p; wx[i] = fade(x - ix);
+      }
+      for (let j = 0; j < S; j++) {
+        const z = (j / S + dv) * p; const iz = Math.floor(z); const fz = fade(z - iz);
+        const r0 = (iz % p) * p; const r1 = ((iz + 1) % p) * p; const row = j * S;
+        for (let i = 0; i < S; i++) {
+          const fx = wx[i];
+          const A = lat[r0 + ia[i]]; const B = lat[r0 + ib[i]]; const C = lat[r1 + ia[i]]; const D = lat[r1 + ib[i]];
+          sum[row + i] += a * (A + (B - A) * fx + (C - A) * fz + (A - B - C + D) * fx * fz);
+        }
+      }
+      tot += a;
     }
-  }
+    for (let k = 0; k < S * S; k++) data[k * 4 + c] = Math.round(255 * (sum[k] / tot));
+  };
+  channel(0, 0, 0, 4, 3);
+  channel(1, 0.37, 0.11, 12, 3);
+  channel(2, 0.71, 0.53, 40, 2);
+  channel(3, 0.19, 0.83, 3, 4);
   const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -582,7 +606,7 @@ export function findPuddles(noise, gm, GMS, low, owned, max = 6, gap = 8) {
       let qx = x; let qz = z;
       if (!low) {
         const wu = x * 0.0066 + 0.57; const wv = z * 0.0071 + 0.57;
-        qx += (texel(noise, NS, wu, wv, 1, true) - 0.5) * 18; qz += (texel(noise, NS, wu, wv, 3, true) - 0.5) * 18;
+        qx += (texel(noise, NS, wu, wv, 0, true) - 0.5) * 18; qz += (texel(noise, NS, wu, wv, 3, true) - 0.5) * 18;
       }
       // mat2( a, b, c, d ) is column-major in GLSL: M * v = ( a vx + c vy, b vx + d vy )
       const nu = (0.891 * qx - 0.454 * qz) / 72; const nv = (0.454 * qx + 0.891 * qz) / 72;
@@ -668,14 +692,22 @@ const glslLin = (hex) => {
  *  R-02: a gentle swing behind a soft edge (HEAD-era 0.56-0.62 / 1.08-1.16, a 2x swing, read as camouflage). */
 export const LAWN_CLUMP = Object.freeze({ dark: Object.freeze([0.82, 0.85, 0.83]), light: Object.freeze([1.06, 1.07, 1.04]), size: 9, near: 50, far: 100 });
 /** G6: autumn on the lawn: the colour shift, the ochre drifts and the straw margins (HEAD 1.1/1.0/0.78, 0.6, 0.6): the
- *  lawn stays a fresh autumn green (a measured 15 degrees greener than HEAD's mustard), the trees carry the season. */
+ *  lawn stays a green, the trees carry the season. Version 2: a warmer green with straw at its edges; autumn, spring and
+ *  summer had one and the same lawn. */
 /** G5/G6: how much the lawn is quietened before the grade (HEAD 0.93; the grade's vibrance adds back). */
 export const LAWN_DESAT = 0.8;
 /** G6: the share of the 6-12 m tone regions in the lawn colour (HEAD 0.38). */
 export const LAWN_PATCH_K = 0.42;
-export const AUTUMN = Object.freeze({ warm: Object.freeze([0.88, 1.0, 1.06]), drift: 0.08, margin: 0.1 });
+export const AUTUMN = Object.freeze({ warm: Object.freeze([1.06, 0.98, 0.87]), drift: 0.18, margin: 0.22 });
 export const LAWN = Object.freeze({ grassLit: '#84B452', grassVar: '#6EA044', meadow: '#5A8C3A', shade: '#3F6B2E',
-  path: '#D8B98A', sand: '#EED9A6', snow: '#F2F6FB', snowShade: '#B8C8E6' });
+  path: '#D8B98A', sand: '#EED9A6' });
+/** Version 2 (R1): snow on the ground. Linear colours: they are what the surface is, the blue and the gold come from the
+ *  light (daynight.js WINTER). `lit` is open snow (the snow on roofs and trees uses it too: world-uniforms.js), `shade`
+ *  the hollows and the foot of things, `packed` a trodden road (a sixth darker, a touch warmer), `earth` the bits of
+ *  frozen ground that show through it, `bank` how much a road's far edge catches the sun and its near edge falls in shade. */
+export const SNOW = Object.freeze({ lit: Object.freeze([0.93, 0.955, 1.0]), shade: Object.freeze([0.62, 0.74, 0.96]),
+  packed: Object.freeze([0.5, 0.48, 0.555]), earth: Object.freeze([0.43, 0.335, 0.26]), bankShade: Object.freeze([0.5, 0.64, 0.92]) });
+const glsl3 = (c) => `vec3( ${c.map((v) => v.toFixed(4)).join(', ')} )`;
 
 const GROUND_PARS_V = /* glsl */`
 uniform sampler2D uNoise;
@@ -702,6 +734,7 @@ uniform vec3 uHaze;
 uniform vec4 uPads[ 10 ];
 uniform float uPadR[ 10 ];
 uniform float uPadOn[ 10 ];
+uniform vec2 uSunXZ;
 uniform vec4 uPondA;
 uniform vec4 uPondB;
 uniform vec4 uMeadow;
@@ -744,7 +777,9 @@ const GROUND_FRAG = /* glsl */`
   #ifdef HH_GROUND_LOW
     vec2 wq = wxz;
   #else
-    vec2 wq = wxz + ( texture2D( uNoise, wxz * vec2( 0.0066, 0.0071 ) + 0.57 ).ga - 0.5 ) * 18.0;
+    // version 2: warped by the two SLOW channels. The g channel's 3 m octave, times 18 m, folded the lookups over
+    // themselves: the brown and white brush strokes in front of doors and by the fences
+    vec2 wq = wxz + ( texture2D( uNoise, wxz * vec2( 0.0066, 0.0071 ) + 0.57 ).ra - 0.5 ) * 18.0;
   #endif
   vec4 nz = texture2D( uNoise, mat2( 0.891, 0.454, -0.454, 0.891 ) * wq / 72.0 );
   vec2 dd = texture2D( uDetail, mat2( -0.391, 0.921, -0.921, -0.391 ) * wxz / 7.0 ).rg;
@@ -783,10 +818,13 @@ const GROUND_FRAG = /* glsl */`
     // G6 (graphics#7): 0.5-1.5 m clumps of shadowed and sunny grass that survive at play distance (55-90 m), where the
     // blade detail is sub-pixel: the lawn reads as grass, not a flat sheet. One more noise fetch, not on Low.
     // unwarped (the warp stretched them into marbled streaks), three octaves of value noise: round soft clumps
+    // (not under snow, which has its own drifts: the fetch pays for them)
+    if ( uSeason < 2.75 ) {
     float clump = smoothstep( 0.2, 0.8, texture2D( uNoise, mat2( -0.276, 0.961, -0.961, -0.276 ) * wxz * uClumpScale + 0.13 ).g );
     // near the camera the blade detail is the texture and the clumps stay soft; they carry the lawn where the blades are
     // sub-pixel (past ~60 m: the far view), and quieten at night (on a dark lawn they read as blotches)
     lawn *= mix( vec3( 1.0 ), mix( uClumpDark, uClumpLight, clump ), ( 0.3 + 0.7 * smoothstep( uClumpNear, uClumpFar, length( vViewPosition ) ) ) * ( 1.0 - 0.6 * uNight ) );
+    }
   #endif
   #ifndef HH_GROUND_LOW
     float st = smoothstep( 0.18, 0.32, abs( fract( wxz.x / 4.0 + 0.25 ) - 0.5 ) );
@@ -796,6 +834,8 @@ const GROUND_FRAG = /* glsl */`
   vec3 col = lawn;
   // feathered 0.3-0.6 m edges, the width wandering +-15 % along the path (visual-after A8)
   float pathAll = smoothstep( 0.3, 0.7, gm.g + ( nz2.b - 0.5 ) * 0.42 + ( nz.g - 0.5 ) * 0.3 );
+  // version 2: a door's apron (half a path) is grass worn thin, not a brown smudge on the lawn
+  pathAll *= 0.5 + 0.5 * smoothstep( 0.5, 0.8, gm.g );
   if ( gm.b < 0.995 || gm.a > 0.005 ) {
     // the farmable square's edge (forest floor inside, open ring outside) feathers over ~8 m behind a noisy line: a
     // hard step drew a long straight diagonal across every view from the farm's edge
@@ -872,15 +912,12 @@ const GROUND_FRAG = /* glsl */`
   col *= mix( ( 0.85 + 0.3 * det ) * ( 0.92 + 0.16 * det3 ), 1.0, pathAll );
   // Soft contact AO under every placed object.
   col *= 1.0 - 0.42 * gm.r;
-  // Drifting cloud shadows (per vertex: they are 80 m wide and move slowly).
-  #ifndef HH_GROUND_LOW
-    col *= mix( 1.0, 0.8, smoothstep( 0.52, 0.74, vCloud ) * uCloudAmt );
-  #endif
   // Seasons: spring's fresh light green starred with daisies, autumn ochre grass, winter snow; rain darkens and
   // quietens; the moonlight grade; Golden Hour.
   float spring = 1.0 - smoothstep( 0.4, 0.9, uSeason );
   if ( spring > 0.0 ) {
-    vec3 fresh = hhDesat( col * vec3( 1.05, 1.08, 0.88 ) + vec3( 0.01, 0.014, 0.0 ), 0.94 );
+    // version 2: brighter and yellower than summer's lawn, which it could not be told from
+    vec3 fresh = hhDesat( col * vec3( 1.3, 1.24, 0.95 ) + vec3( 0.012, 0.016, 0.002 ), 0.94 );
     float daisy = smoothstep( 0.74, 0.8, det ) * smoothstep( 0.45, 0.7, nz2.g ) * ( 1.0 - pathAll );
     fresh = mix( fresh, mix( vec3( 0.95, 0.95, 0.9 ), vec3( 1.0, 0.72, 0.82 ), step( 0.6, det3 ) ), daisy * 0.55 );
     col = mix( col, fresh, spring * ( 1.0 - pathAll * 0.8 ) );
@@ -900,11 +937,49 @@ const GROUND_FRAG = /* glsl */`
   }
   float winter = smoothstep( 2.5, 3.0, uSeason ) * ( 1.0 - smoothstep( 3.6, 4.0, uSeason ) );
   if ( winter > 0.0 ) {
-    // snow, not cement (visual-24): bright snow, blue in the hollows and under things, paths still show at 50 %
-    float hollow = clamp( gm.r * 1.4 + ( 0.5 - det ) * 0.5 + ( 0.5 - nz2.g ) * 0.35, 0.0, 1.0 );
-    vec3 snowC = mix( ${glslLin(LAWN.snow)}, ${glslLin(LAWN.snowShade)}, hollow ) * ( 0.95 + 0.06 * det );
-    col = mix( col, snowC, winter * mix( 0.92, 0.5, pathAll ) );
+    // Version 2 (R1): snow is bright and clean everywhere; only its shape is drawn: soft drifts lit from the sun's side,
+    // blue in the hollows and right at the foot of things (never a blue mat round every object), sparkles. Roads are
+    // trodden: packed snow a sixth darker with frozen earth in it, sunk a little, so one bank catches the sun and the
+    // other lies in shade. That edge is what makes a road read at noon, at night and in snowfall
+    float foot = smoothstep( 0.35, 1.0, gm.r ) * 0.5;
+    float drift = nz2.g * 0.55 + nz.r * 0.45;
+    vec3 snowC = ${glsl3(SNOW.lit)};
+    #ifdef HH_GROUND_LOW
+      float shadeK = foot + ( 0.5 - drift ) * 0.5 + ( 0.5 - det ) * 0.2;
+      float bankK = 0.0;
+    #else
+      float driftS = texture2D( uNoise, mat2( 0.485, 0.875, -0.875, 0.485 ) * ( wq + uSunXZ * 0.9 ) / 23.0 + 0.31 ).g * 0.55 + nz.r * 0.45;
+      float shadeK = foot + ( 0.5 - drift ) * 0.35 + clamp( ( driftS - drift ) * 3.6, -0.45, 0.45 ) + ( 0.5 - det ) * 0.22;
+      float bankK = clamp( ( gm.g - texture2D( uGroundMap, guv + uSunXZ * ${(0.8 / W).toFixed(6)} ).g ) * 1.5, -1.0, 1.0 ) * inW;
+    #endif
+    snowC = mix( snowC, ${glsl3(SNOW.shade)}, clamp( shadeK, 0.0, 1.0 ) * 0.7 );
+    // the trodden surface: its own crisper edge (the summer one feathers over a metre: on snow that was a grey smudge)
+    float roadW = max( smoothstep( 0.4, 0.6, gm.g + ( nz2.b - 0.5 ) * 0.3 + ( nz.g - 0.5 ) * 0.14 ), pathAll * ( 1.0 - owned ) );
+    float trod = smoothstep( 0.34, 0.72, det2 * 0.42 + nz2.b * 0.4 + nz.b * 0.18 );
+    vec3 packed = mix( ${glsl3(SNOW.packed)}, ${glsl3(SNOW.earth)}, trod * 0.34 * smoothstep( 0.55, 0.95, max( gm.g, 1.0 - owned ) ) ) * ( 0.85 + 0.14 * det + 0.16 * det2 );
+    // the narrow snow between two beds is trodden too: bright seams outshone the crops
+    snowC = mix( snowC, vec3( 0.62, 0.69, 0.86 ), smoothstep( 0.5, 0.74, gm.r ) * owned * 0.7 );
+    snowC = mix( snowC, packed, roadW );
+    snowC *= mix( vec3( 1.0 ), ${glsl3(SNOW.bankShade)}, max( bankK, 0.0 ) );
+    snowC += max( -bankK, 0.0 ) * vec3( 0.16, 0.14, 0.1 ) * ( 1.0 - uNight * 0.6 );
+    #ifndef HH_GROUND_LOW
+      // sparkle: one grain in 80 flashes as the light wanders over it; gone once a cell is under two pixels
+      vec2 sc = floor( wxz * 6.0 );
+      float sh = fract( sin( dot( sc, vec2( 41.3, 289.1 ) ) ) * 45758.5 );
+      if ( sh > 0.9875 ) {
+        float sv = fract( sh * 5701.0 + dot( cameraPosition.xz, vec2( 0.13, 0.11 ) ) + uTime * 0.11 );
+        vec2 sf = abs( fract( wxz * 6.0 ) - 0.5 );
+        float star = smoothstep( 0.5, 0.05, ( sf.x + sf.y ) + min( sf.x, sf.y ) * 2.0 );
+        snowC += star * smoothstep( 0.2, 0.0, abs( sv - 0.5 ) ) * smoothstep( 0.13, 0.05, fwidth( wxz.x ) + fwidth( wxz.y ) ) * ( 1.0 - roadW ) * ( 1.2 - 0.5 * uNight );
+      }
+    #endif
+    col = mix( col, snowC, winter * 0.985 );
   }
+  // Drifting cloud shadows (per vertex: they are 80 m wide and move slowly), over every season's ground (version 2, R11:
+  // they lay under the snow, so winter had none); a cloud takes the warm light first
+  #ifndef HH_GROUND_LOW
+    col *= mix( vec3( 1.0 ), vec3( 0.74, 0.79, 0.88 ), smoothstep( 0.5, 0.72, vCloud ) * uCloudAmt );
+  #endif
   if ( uWet > 0.0 ) {
     col = mix( col, hhDesat( col, 0.8 ) * 0.7, uWet );                                   // rain reads as rain (visual-13)
     // wave 4 (owner wish 12): puddles fill the low spots of the lawn (more on the paths) while it rains and dry after;
@@ -956,7 +1031,10 @@ const GROUND_FRAG = /* glsl */`
 // and the spread stops at `maxRadius` (3.5: no band over 4 px on the porch at dusk; 4 left some, 4 taps at 3 left teeth).
 export const SHADOW_KERNEL = { taps: 2, wideAbove: 0, maxRadius: Infinity };
 export const SHADOW_WIDE = Object.freeze({ wideAbove: 3.05, maxRadius: 3.5 });
-export const shadowKernelKey = () => `t${SHADOW_KERNEL.taps === 4 ? 4 : 2}${SHADOW_KERNEL.taps === 4 && SHADOW_KERNEL.wideAbove > 0 ? `w${SHADOW_KERNEL.wideAbove}` : ''}`;
+// v2 (`polish`): a phone's top look (radius 3 and more) blurs over up to 5 texels: its second grid lies inside the first
+// (`ring`), so eight taps spread evenly and no band shows; the boot look keeps its four taps
+export const SHADOW_SOFT = Object.freeze({ wideAbove: 3.05, maxRadius: 5, ring: 0.55 });
+export const shadowKernelKey = () => `t${SHADOW_KERNEL.taps === 4 ? 4 : 2}${SHADOW_KERNEL.taps === 4 && SHADOW_KERNEL.wideAbove > 0 ? `w${SHADOW_KERNEL.wideAbove}${SHADOW_KERNEL.ring ? `r${SHADOW_KERNEL.ring}` : ''}` : ''}`;
 export const SHADOW_TAPS = Object.freeze({
   2: [[0.45, 0.28], [-0.45, -0.28]],
   4: [[-0.25, -0.75], [0.75, -0.25], [0.25, 0.75], [-0.75, 0.25]],
@@ -966,8 +1044,8 @@ const tapSum = (list) => list.map(([x, y]) => `texture( shadowMap, vec3( shadowC
 const LOOKUP = {
   2: `shadow = ( ${tapSum(SHADOW_TAPS[2])} ) * 0.5;`,
   4: `shadow = ( ${tapSum(SHADOW_TAPS[4])} ) * 0.25;`,
-  wide: (above) => `shadow = ${tapSum(SHADOW_TAPS[4])};\n`
-    + `\t\t\tif ( shadowRadius > ${Number(above).toFixed(2)} ) shadow = ( shadow + ${tapSum(SHADOW_TAPS.wide)} ) * 0.125;\n`
+  wide: (above, ring = 1) => `shadow = ${tapSum(SHADOW_TAPS[4])};\n`
+    + `\t\t\tif ( shadowRadius > ${Number(above).toFixed(2)} ) shadow = ( shadow + ${tapSum(ring === 1 ? SHADOW_TAPS.wide : SHADOW_TAPS.wide.map((t) => t.map((v) => +(v * ring).toFixed(4))))} ) * 0.125;\n`
     + '\t\t\telse shadow *= 0.25;',
 };
 const cheapChunks = new Map();          // taps -> the chunk ('' when three's changed)
@@ -991,7 +1069,7 @@ export function cheapShadows(shader) {
   let chunk = cheapChunks.get(key);
   if (chunk === undefined) {
     const src = THREE.ShaderChunk.shadowmap_pars_fragment;
-    const look = SHADOW_KERNEL.taps !== 4 ? LOOKUP[2] : SHADOW_KERNEL.wideAbove > 0 ? LOOKUP.wide(SHADOW_KERNEL.wideAbove) : LOOKUP[4];
+    const look = SHADOW_KERNEL.taps !== 4 ? LOOKUP[2] : SHADOW_KERNEL.wideAbove > 0 ? LOOKUP.wide(SHADOW_KERNEL.wideAbove, SHADOW_KERNEL.ring) : LOOKUP[4];
     const out = src.replace(/float phi = interleavedGradientNoise[\s\S]*?\) \* 0\.2;/, look);
     chunk = out === src ? '' : out;
     cheapChunks.set(key, chunk);
@@ -1314,6 +1392,7 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
 
   const U = {
     uDetail: { value: tex.detail }, uNoise: { value: tex.noise }, uGroundMap: { value: groundMap },
+    uSunXZ: { value: new THREE.Vector2(-0.93, 0.37) },               // the way to the sun over the ground (setSun)
     uGrid: { value: 0 }, uCloudAmt: { value: 0.35 }, uWaterY: { value: WATER_Y },
     uHaze: { value: new THREE.Color('#D6F1FF') }, uGhost: { value: new THREE.Vector3(0, 0, 0) },
     uPuddle: { value: 0 }, uRainNow: { value: 0 },                     // wave 4: the rain's puddles and rings (setRain)
@@ -1351,7 +1430,7 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
       .replace('#include <opaque_fragment>', `${LAMPS_FRAG}\n#include <opaque_fragment>`);
     cheapShadows(shader);
   };
-  mat.customProgramCacheKey = () => `hh-ground-v15-${mat.defines && 'HH_GROUND_LOW' in mat.defines ? 'low' : 'full'}-${shadowKernelKey()}`;
+  mat.customProgramCacheKey = () => `hh-ground-v20-${mat.defines && 'HH_GROUND_LOW' in mat.defines ? 'low' : 'full'}-${shadowKernelKey()}`;
   const groundTier = (qt) => {
     mat.defines = qt === 'low' ? { HH_GROUND_LOW: '' } : {};
     mat.needsUpdate = true;
@@ -1367,11 +1446,12 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
   layers.terrain.add(terrain);
 
   const water = createWater(layers.terrain);
+  const grass = createGrass({ layer: layers.ground, noise: tex.noise, lawn: LAWN, uCloudAmt: U.uCloudAmt, shadows: cheapShadows, shadowKey: shadowKernelKey });
 
   // Grass tufts and wild flowers (instanced, swaying, cursor-parted).
   const tuftMat = models.createMaterial({ side: THREE.DoubleSide });
   addSway(tuftMat, { stiffness: 0.8, push: 1.3 });
-  addFoliageTint(tuftMat, { autumn: 0.75 });   // RD-05: the grass turns with the trees
+  addFoliageTint(tuftMat, { autumn: 0.75, kind: 'grass' });   // RD-05: the grass turns with the trees
   addShaderPatch(tuftMat, 'hh-shadow2', cheapShadows, shadowKernelKey);
   // grass in the lawn's own palette (visual-02), one flower (cream or butter yellow) per ~6 tufts
   // (the flower kinds have room for Farm Beauty's extra wild flowers and the Hollow Meadow: `room`)
@@ -1401,6 +1481,12 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
     layers.ground.add(m);
     return m;
   });
+  // version 2: flowers, clover and molehills on the free lawn (lawn-life.js)
+  const lifeMat = models.createMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  addShaderPatch(lifeMat, 'hh-shadow2', cheapShadows, shadowKernelKey);
+  addLawnNight(lifeMat);
+  const lawnLife = createLawnLife({ layer: layers.ground, material: lifeMat, n: N, tile: TILE_M });
+  lawnLife.setOn(quality !== 'low');
   // Candidate spots: deterministic, over the farm and the near ring (never on water or the lane).
   const candidates = [];
   for (let i = 0; candidates.length < 9000 && i < 40000; i++) {
@@ -1427,12 +1513,17 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
   let fx = null;
   let ghostAt = null;
   let built = { fence: [], signs: [] };
+  // v2 (yard-view.js): spots outside the fence where the yard's things stand: the overgrown land for sale leaves them free
+  let keepOut = [];
+  let keepDirty = false;
+  let landIds = [];
   let gridGoal = 0;
   let bandK = 1;                                  // tuft density per zoom band (tech §10.12: 100 / 60 / 45 %)
   let flowerBoost = 0;                            // Farm Beauty: the share of lawn tufts that flower (0 .. 0.22)
   let state = null;
   let dirtyMap = false;
   let dirtyTufts = false;
+  let dirtyGrass = true;
   const occupied = new Uint8Array(N * N);       // tiles holding an object or ground piece (tufts avoid them)
   // wave 4 (owner wish F): wild tufts on the farm's own land are weeds the Hand pulls for good (rules farm.weeds.t
   // {'x,z': 1}); a cleared tile draws none, and `weedAt` tells the pick which owned tiles still have some
@@ -1475,10 +1566,13 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
     groundMap.needsUpdate = true;
     if (scenery) rebuildFenceAndSigns(expansions);
     dirtyTufts = true;
+    dirtyGrass = true;
     return true;
   }
 
   function rebuildFenceAndSigns(expansions) {
+    landIds = expansions;
+    keepDirty = false;
     for (const h of built.fence) scenery.remove(h);
     for (const h of built.signs) scenery.remove(h);
     for (const h of built.wild || []) scenery.remove(h);
@@ -1532,7 +1626,7 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
     }
     // Land for sale is overgrown: young pines, round trees, bushes and the odd rock at ~0.6 of the forest's
     // density (FV2's unbought land). Buying the parcel clears it with a puff of dust per tree (visual-01).
-    const list = wildOnSale(land, signs, (tx, tz) => expansionOfTile(tx, tz));
+    const list = wildOnSale(land, keepOut.length ? [...signs, ...keepOut] : signs, (tx, tz) => expansionOfTile(tx, tz));
     const sc = new THREE.Vector3();
     for (const w of list) {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw);
@@ -1656,6 +1750,48 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
     gmStamp++;
     groundMap.needsUpdate = true;
     dirtyTufts = true;
+    dirtyGrass = true;
+  }
+
+  // version 2 (R4): where the short grass grows (grass.js): not under anything with a floor or a base; it does grow
+  // round thin things (a fence, a lantern post, a tree's trunk), and in winter only beside fences and walls
+  let flatAt = null;
+  const flatTiles = () => {
+    if (flatAt) return flatAt;
+    flatAt = new Uint8Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) flatAt[j * N + i] = Math.abs(heightAt((i + 0.5) * TILE_M, (j + 0.5) * TILE_M)) < 0.06 && Math.abs((j + 0.5) * TILE_M - ROAD_Z) > 4.5 ? 1 : 0;
+    return flatAt;
+  };
+  const thinDef = (def) => {
+    if (def.kind === 'tree' || (def.effect && def.effect.autojoin)) return true;
+    if (def.kind !== 'decor' || def.size[0] * def.size[1] !== 1) return false;
+    const key = models.keyOf(def.id);
+    const b = key ? models.boundsOf(key) : null;
+    return Boolean(b && Math.max(b.max.x - b.min.x, b.max.z - b.min.z) < 1.1);
+  };
+  function rebuildGrass() {
+    dirtyGrass = false;
+    const bare = new Uint8Array(N * N);
+    const rim = new Uint8Array(N * N);
+    for (const o of Object.values(state ? state.farm.objects : {})) {
+      const def = defOf(o.def);
+      if (!def || def.layer === 'none' || !Number.isFinite(o.x)) continue;
+      const [w, d] = footOf(o, def);
+      const thin = def.layer !== 'ground' && thinDef(def);
+      const edge = def.layer !== 'ground' && (def.kind === 'building' || def.kind === 'home' || def.kind === 'landmark' || Boolean(def.effect && def.effect.autojoin));
+      for (let j = o.z - 1; j < o.z + d + 1; j++) for (let i = o.x - 1; i < o.x + w + 1; i++) {
+        if (i < 0 || j < 0 || i >= N || j >= N) continue;
+        const inside = i >= o.x && i < o.x + w && j >= o.z && j < o.z + d;
+        if (inside && !thin) bare[j * N + i] = 1;
+        if (edge && (thin ? inside : !inside)) rim[j * N + i] = 1;
+      }
+    }
+    if (land) for (const [x0, z0, x1, z1] of boundaryEdges(land)) {       // the farm's outer fence
+      for (const [i, j] of z0 === z1 ? [[Math.min(x0, x1), z0], [Math.min(x0, x1), z0 - 1]] : [[x0, Math.min(z0, z1)], [x0 - 1, Math.min(z0, z1)]]) if (i >= 0 && j >= 0 && i < N && j < N) rim[j * N + i] = 1;
+    }
+    const tile = (list) => (i, j) => list[(j >> 2) * N + (i >> 2)];
+    const isRim = tile(rim);
+    grass.setMap((out) => composeGrass(out, { gm: gmData, GM, blocked: tile(bare), flat: tile(flatTiles()), rim: (i, j) => (isRim(i, j) ? 1 : 0) }));
   }
 
   const m4 = new THREE.Matrix4();
@@ -1824,6 +1960,7 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
       const big = lt === 1 ? 1.0 : lt === 0 ? 1.15 : 1.25;
       put(kind, c.x, c.y, c.z, c.s * big, c.a, c.c);
     }
+    lawnLife.sync(ownedFree);
     tuftMeshes.forEach((m, i) => {
       m.visible = counts[i] > 0;
       m.userData.full = counts[i];
@@ -1840,6 +1977,7 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
   return {
     terrain,
     water,
+    grass,
     uniforms: U,
     setState(s) {
       state = s;
@@ -1874,6 +2012,12 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
       hl.set(hlTiles, hlColors[style] || (typeof style === 'string' && /^#[0-9a-fA-F]{6}$/.test(style) ? style : '#FFFFFF'));
     },
     setHaze(rgb) { U.uHaze.value.setRGB(rgb[0], rgb[1], rgb[2]); },
+    /** v2: the yard's spots [{ x, z }] (tiles): nothing wild grows on them (redrawn once, with the next land change or frame). */
+    setKeepOut(list) {
+      if (list.length === keepOut.length && list.every((p, i) => p.x === keepOut[i].x && p.z === keepOut[i].z)) return;
+      keepOut = list;
+      keepDirty = true;
+    },
     /** Wave 3 (M2): which land features are the farm's: `owners` = a Set of expansion ids and 'restore:<id>' keys.
      *  Their pads are mown, their paths painted, the Stable Paddock's riding track raked. */
     setFeatures(owners) {
@@ -1883,11 +2027,14 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
       if (sig !== mownSig) { mownSig = sig; mown = Object.keys(MOWN_PADS).filter((k) => has(PAD_OWNER[k])).map((k) => MOWN_PADS[k]); dirtyTufts = true; }
       FEATURE_TRACKS.forEach((t, i) => { U.uTrackOn.value[TRACKS.length + i] = has(t[4]) ? 1 : 0; });
       U.uOvalOn.value = has('stable_paddock') ? 1 : 0;
+      water.setHole(has('willow_pond'));
     },
     setCloud(amount) { U.uCloudAmt.value = amount; },
+    /** Version 2: the direction to the sun or moon, for the snow's drifts and the roads' banks. */
+    setSun(dir) { const l = Math.hypot(dir[0], dir[2]); if (l > 1e-3) U.uSunXZ.value.set(dir[0] / l, dir[2] / l); },
     /** Wave 4 (owner wish 12): puddles (0..1, fill and dry with the weather) and the rain on them (0..1: rings). */
     setRain(puddle, rain) { U.uPuddle.value = Math.max(0, Math.min(1, puddle || 0)); U.uRainNow.value = Math.max(0, Math.min(1, rain || 0)); },
-    setQuality(qt) { tuftCap = TUFTS[qt] || TUFTS.high; dirtyTufts = true; groundTier(qt); },
+    setQuality(qt) { tuftCap = TUFTS[qt] || TUFTS.high; dirtyTufts = true; lawnLife.setOn(qt !== 'low'); groundTier(qt); },
     setBlobShadows(dir) {
       let next = null;
       if (Array.isArray(dir) && dir.length === 3 && dir.every(Number.isFinite)) {
@@ -1953,6 +2100,9 @@ export function createGround(layers, { scenery = null, quality = 'high' } = {}) 
       let want = 0;
       if (dirtyMap) rebuildMap();
       if (dirtyTufts) rebuildTufts();
+      if (dirtyGrass && grass.on) rebuildGrass();
+      if (keepDirty && land && scenery) rebuildFenceAndSigns(landIds);
+      if (land && lawnLife.step(WORLD.uSeason.value)) want = 1;
       const g = U.uGrid.value;
       if (g !== gridGoal) {
         U.uGrid.value = gridGoal > g ? Math.min(gridGoal, g + dt * 4) : Math.max(gridGoal, g - dt * 4);
@@ -2076,6 +2226,11 @@ function createWater(layer) {
   }]);
   uniforms.uTime = WORLD.uTime;
   uniforms.uWet = WORLD.uWet;
+  uniforms.uSeason = WORLD.uSeason;
+  // version 2 (R1): the two ponds freeze over; the ice keeps one hole open where the fishing dock's floats land
+  uniforms.uPondA = { value: new THREE.Vector4(POND.x, POND.z, POND.rx, POND.rz) };
+  uniforms.uPondB = { value: new THREE.Vector4(ORCHARD_POND.x, ORCHARD_POND.z, ORCHARD_POND.rx, ORCHARD_POND.rz) };
+  uniforms.uHole = { value: new THREE.Vector4(POND_DOCK.x - POND_DOCK.len - 1.9, POND_DOCK.z, 0.01, 0.01) };   // setHole
   gradeUniforms(uniforms);                         // G5: the water is graded like the land
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -2112,10 +2267,19 @@ function createWater(layer) {
       uniform float uGlints;
       uniform float uWaveSpeed;
       uniform float uWaterFx;
+      uniform float uSeason;
+      uniform vec4 uPondA;
+      uniform vec4 uPondB;
+      uniform vec4 uHole;
       varying float vDepth;
       varying vec3 vWorld;
       #include <common>
       #include <fog_pars_fragment>
+      float hhN2( vec2 p ) {
+        vec2 i = floor( p ); vec2 f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+        vec4 h = fract( sin( vec4( dot( i, vec2( 127.1, 311.7 ) ), dot( i + vec2( 1.0, 0.0 ), vec2( 127.1, 311.7 ) ), dot( i + vec2( 0.0, 1.0 ), vec2( 127.1, 311.7 ) ), dot( i + 1.0, vec2( 127.1, 311.7 ) ) ) ) * 43758.5453 );
+        return mix( mix( h.x, h.y, f.x ), mix( h.z, h.w, f.x ), f.y );
+      }
       void main() {
         float d = clamp( vDepth, 0.0, 1.0 );
         vec3 col = mix( uShallow, uDeep, smoothstep( 0.05, 0.9, d ) );
@@ -2136,6 +2300,8 @@ function createWater(layer) {
         float hhF = min( 0.25, 0.02 + 0.98 * pow( 1.0 - max( dot( hhN, hhV ), 0.0 ), 5.0 ) );
         col = mix( col, uSkyCol, hhF );
         }
+        // version 2: broad, slow patches of lighter and darker water (one flat blue read as plastic)
+        col *= 1.0 + 0.09 * sin( vWorld.x * 0.21 + 1.9 * sin( vWorld.z * 0.17 + uTime * 0.05 ) ) * sin( vWorld.z * 0.33 + 1.6 * sin( vWorld.x * 0.13 - uTime * 0.04 ) );
         // a broken foam line: the lip comes and goes along the bank
         float brk = 0.5 + 0.5 * sin( vWorld.x * 0.83 + sin( vWorld.z * 0.57 + vWorld.x * 0.21 ) * 2.4 );
         float lip = ( 1.0 - smoothstep( 0.0, 0.05 + 0.05 * brk, d ) ) * ( 0.45 + 0.55 * brk );
@@ -2151,7 +2317,26 @@ function createWater(layer) {
           if ( e > 0.0 && e < 1.8 ) rip = max( rip, smoothstep( 0.78, 0.93, sin( e * 7.0 - uTime * 2.2 ) ) * ( 1.0 - e / 1.8 ) );
         }
         float hhFoam = max( max( lip, rings ) * 0.75, rip * 0.45 );
-        col = mix( col, uFoam, hhFoam );
+        // version 2 (R1): winter water. Ice grows from the banks (the river stays open in the middle, darker and colder),
+        // the ponds are frozen over: pale blue ice, white at the snowy edge, long thin cracks, a bright broken rim
+        float hhIce = 0.0;
+        if ( uSeason > 2.75 ) {
+          vec2 p = vWorld.xz;
+          float w1 = sin( p.x * 0.41 + 1.7 * sin( p.y * 0.29 ) ) + sin( p.y * 0.47 + 1.3 * sin( p.x * 0.23 + 2.0 ) );
+          vec2 q = mat2( 0.8, 0.6, -0.6, 0.8 ) * p;
+          float w2 = ( hhN2( q * 0.55 ) * 0.6 + hhN2( q * 1.4 + 7.0 ) * 0.4 ) * 2.0 - 1.0;
+          float pond = step( min( length( ( p - uPondA.xy ) / uPondA.zw ), length( ( p - uPondB.xy ) / uPondB.zw ) ), 1.6 );
+          float e = mix( 0.42 + 0.1 * w1 + 0.05 * w2 - d, ( length( ( p - uHole.xy ) / uHole.zw ) - 1.0 ) * 0.6 + 0.07 * w1 + 0.05 * w2, pond );
+          hhIce = smoothstep( 0.0, 0.03, e );
+          float cr = min( abs( sin( p.x * 0.62 + 2.1 * sin( p.y * 0.43 + 0.7 ) ) ), abs( sin( p.y * 0.71 + 1.9 * sin( p.x * 0.37 + 1.0 ) ) ) );
+          vec3 iceC = mix( vec3( 0.40, 0.62, 0.80 ), vec3( 0.62, 0.80, 0.93 ), 0.5 + 0.25 * w1 );
+          iceC += ( 1.0 - smoothstep( 0.0, 0.03, cr ) ) * 0.2;
+          iceC = mix( iceC, vec3( 0.93, 0.955, 1.0 ), max( smoothstep( 0.2, 0.02, d + 0.03 * w1 + 0.02 * w2 ), smoothstep( 0.1, 0.42, w2 ) * 0.7 ) );
+          iceC = mix( iceC, vec3( 0.97, 0.985, 1.0 ), ( 1.0 - smoothstep( 0.02, 0.1, e ) ) * 0.8 );
+          col = mix( mix( col, mix( vec3( 0.105, 0.43, 0.52 ), vec3( 0.03, 0.17, 0.3 ), smoothstep( 0.3, 0.95, d ) ), 0.7 ), uFoam, hhFoam * 0.4 );
+          col = mix( col, iceC, hhIce );
+          hhFoam = max( hhFoam, hhIce );
+        } else col = mix( col, uFoam, hhFoam );
         col *= uLight;
         // G7: sun glints only where a facet faces the half vector (dot(N, H) > 0.995): sparse, sharp, sun-coloured
         if ( uWaterFx > 0.5 && uGlints > 0.5 ) {
@@ -2182,6 +2367,8 @@ function createWater(layer) {
       uniforms.uWarm.value = warm;
       uniforms.uGlints.value = glints ? 1 : 0;
     },
+    /** The hole in the pond's winter ice in front of the fishing dock (only where there is a dock). */
+    setHole(on) { uniforms.uHole.value.z = on ? 2.3 : 0.01; uniforms.uHole.value.w = on ? 1.7 : 0.01; },
     /** Ripple sources (metres): [[ax, az, bx, bz, r], ...] capsules (a pile: a = b), at most 8. */
     setRipples(list) {
       for (let i = 0; i < 8; i++) {

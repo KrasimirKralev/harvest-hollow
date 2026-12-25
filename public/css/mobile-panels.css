@@ -69,16 +69,25 @@
 
   /* ---- the Market's sell slip (ux-phone#7, astra#4, release P2): three whole stacks above it and Sell in view ---- */
   .pn-chalk-lead { display: inline; font-size: .875rem; }
-  .pn-slip { gap: 4px 6px; padding: 6px 10px 8px; }
+  .pn-slip { gap: 4px 6px; padding: 8px 14px calc(8px + var(--sab)); }
   .pn-slip-head .ic, .pn-slip-have, .pn-slip-note { display: none; }
-  .pn-slip-qty { flex: 1 1 55%; }
-  .pn-slip > .pn-quick { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  /* version 2 (playui): what and how much on one line, the slider, the amounts, Sell: four short rows, one more shelf of
+     goods over them. "Wanted today" is the ribbon on the stack itself */
+  .pn-slip > .pn-slip-head { order: 0; flex: 1 1 0; min-width: 30%; }
+  .pn-slip > .pn-slip-sum { order: 1; flex: 0 1 auto; flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; padding: 0; border: 0; }
+  .pn-slip > .pn-slip-qty { order: 2; flex: 1 1 100%; }
+  .pn-slip > .pn-quick { order: 3; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pn-slip > .pn-act { order: 4; }
   .pn-slip > .pn-quick::-webkit-scrollbar { display: none; }
   .pn-quick .pn-chipbtn { flex: none; }
-  .pn-slip > .pn-slip-sum { flex: 1 1 100%; flex-direction: row; align-items: baseline; justify-content: flex-end; gap: 6px; }
   .pn-slip-each { font-size: .875rem; }
-  .pn-slip-total { font-size: 1.25rem; }
-  .pn-slip-wanted { margin: 0; flex: 1 1 100%; }
+  .pn-slip-total { font-size: 1.25rem; align-items: center; }
+  .pn-slip > .pn-slip-wanted { display: none; }
+  .pn-store-head.seasoned .pn-intro, .pn-store-intro.seasoned > .pn-intro { display: none; }
+  .pn-store-intro.seasoned { justify-content: flex-end; }
+  .pn-store-head.seasoned .pn-store-intro { justify-content: flex-end; margin-bottom: 8px; }
+  /* the wish list's chip alone on a line: it stands with the sets, on Decor and Acorns */
+  .pn-store-head.seasoned:not(.wide) .pn-store-intro { display: none; }
   .pn-sell-btn { min-height: 46px; }
 
   /* ---- workshops (ux-phone#9, astra#6, release P3): the queue is one row of 52 px slots, Make on the first screen ---- */
@@ -107,7 +116,7 @@
   .pn-slot.running > .pn-slot-state { grid-row: 2; }
   .pn-slot.running > .pn-bar { grid-column: 2; grid-row: 3; align-self: start; width: auto; margin: 3px 0 0; }
   .pn-slot > .pn-act { grid-column: 3; grid-row: 1 / -1; width: auto; }
-  .pn-slot .pn-act > .btn { min-height: 40px; }
+  .pn-slot .pn-act > .btn { min-height: 44px; }
   .pn-slot .pn-act > .pn-why { display: none; }
   .pn-slot.queued.picked > .pn-slot-move { grid-column: 4; grid-row: 1 / -1; width: auto; margin: 0; }
   .pn-slot > .pn-slot-x, .pn-slot.queued > .pn-slot-x { grid-column: 5; grid-row: 1 / -1; position: relative; top: auto; right: auto; }
@@ -120,6 +129,31 @@
      card with one Make is 129 px and four Bulgarian names need three lines there („Подаръчна кошница за закуска“ read
      "Подаръчна / кошница за..."); every recipe name of the content fits in three (i18n-shots' recipe-name scan) */
   .pn-recipe-name { -webkit-line-clamp: 3; }
+  /* version 2 (playui): three recipes on a 360 px phone. The name and Make on the first line, the facts under the name,
+     what it takes across the card; the stars stand under the picture */
+  .pn-recipe:not(.duet) { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 0 8px; padding: 8px 10px 8px 8px; }
+  .pn-recipe:not(.duet) > .pn-recipe-main { display: contents; }
+  .pn-recipe:not(.duet) .pn-recipe-art { grid-area: 1 / 1 / span 2; width: 56px; height: 56px; align-self: start; place-items: start center; }
+  .pn-recipe:not(.duet) .pn-recipe-art .ic { width: 42px; height: 42px; }
+  .pn-recipe:not(.duet) .pn-recipe-out { bottom: auto; top: 26px; right: 0; }
+  .pn-recipe:not(.duet) .pn-recipe-name { grid-column: 2; grid-row: 1; padding: 0; align-self: end; }
+  .pn-recipe:not(.duet) .pn-recipe-facts { grid-column: 2; grid-row: 2; align-self: start; gap: 2px 7px; margin-top: 3px; }
+  .pn-recipe:not(.duet) > .pn-recipe-acts { grid-column: 3; grid-row: 1 / span 2; }
+  .pn-recipe:not(.duet) .pn-recipe-top { grid-column: 1; grid-row: 2; align-self: end; justify-content: center; }
+  .pn-recipe:not(.duet) .pn-ins { grid-column: 1 / -1; grid-row: 3; margin-top: 5px; }
+  .pn-recipe:not(.duet) .pn-recipe-top > .pn-ribbon { display: none; }
+  .pn-recipe:not(.duet) .pn-newtag { display: block; padding: 1px 6px; border-radius: var(--r-pill); font: 700 .8125rem/1.2 var(--font-ui); color: var(--sky-900); background: var(--v2-sky-soft, #DCEBFA); }
+  .pn-recipe-stars .pn-stars { font-size: .8125rem; letter-spacing: 0; }
+  /* a time shortened by your stars is green; the word stays in its tooltip */
+  .pn-recipe-facts > span:has(> em) { color: var(--go-900); }
+  .pn-recipe-facts em { display: none; }
+  /* the head of a workshop: a line, not a portrait */
+  .pn-bhead-art { width: 48px; height: 48px; }
+  .pn-bhead-art .ic { width: 42px; height: 42px; }
+  .pn-bhead { gap: 6px 10px; }
+  .pn-tendgo { font-size: 1.05rem; }
+  .pn-bhead-acts > .pn-act:has(.pn-tendgo) { flex: 1 1 100%; }
+  .pn-bhead-acts > .pn-act:not(:has(.pn-tendgo)) { flex: 1 1 auto; min-width: max-content; }
 
   /* ---- heroes and speeches (ux-phone#15, release P4): the hero is a 56 px strip with its countdown, the line under
      the title waits behind "?", a host's speech is one line that opens with a tap ---- */
@@ -142,28 +176,49 @@
   .wk-good > .wk-good-acts { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
   .wk-host { gap: 8px; }
   .hh-panel-body > .wk-host { margin: 8px 0 12px; }
+  .wk-host > .wk-speech[role="button"] { min-height: 44px; }   /* it opens on a tap (QA v2 r1 L1-13) */
+  .hh-panel-body :is(.lg-hub-tab, .pn-feedswitch) { min-height: 44px; }
   /* the small "?", "ⓘ" and "⋯" chips are finger targets too */
   .pn-order-tools .pn-chipbtn, .pn-info, .wk-banner-more { min-height: 44px; min-width: 44px; }
   .wk-host .pn-portrait { width: 40px; height: 40px; }
   .wk-speech { padding: 6px 10px; min-width: 0; flex: 1 1 auto; }
   .wk-speech::before { top: 12px; }
   .wk-speech[data-fold] { cursor: pointer; }
-  .wk-speech[aria-expanded="false"] { display: flex; align-items: baseline; gap: 6px; }
+  .wk-speech[aria-expanded="false"] { display: flex; align-items: center; gap: 6px; }
   .wk-speech[aria-expanded="false"] b { flex: none; }
   .wk-speech[aria-expanded="false"] p { flex: 1 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wk-speech[aria-expanded="false"] small { display: none; }
   .wk-speech[aria-expanded="false"]::after { content: '▾'; flex: none; color: var(--ink-500); font-weight: 800; }
 
-  /* the Barn's head: the upgrade card folds to one line of text, its cost and its button (ux-phone#15) */
-  .pn-cap > .ic { width: 44px; height: 44px; }
-  .pn-cap-n { font-size: 1.3rem; }
-  .pn-upgrade { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 10px; gap: 4px 8px; }
-  .pn-upgrade-text { grid-column: 1; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  /* the Barn's head: the upgrade is its title, one row of what it costs, one button */
+  .pn-cap-n { font-size: 1.5rem; }
+  .pn-upgrade { grid-template-columns: minmax(0, 1fr); padding: 10px 12px; gap: 8px; }
+  .pn-upgrade-text { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
   .pn-upgrade-text > span { display: none; }
-  .pn-upgrade-cost { grid-column: 1; flex-wrap: wrap; gap: 4px; }
+  .pn-upgrade-text > b { min-width: 0; }
+  .pn-upgrade-text > .pn-chipbtn { flex: none; }
+  .pn-upgrade-cost { flex-wrap: nowrap; gap: 6px; }
   .pn-upgrade-cost .pn-chip .ic { width: 24px; height: 24px; }
-  .pn-upgrade > .pn-act { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
-  .pn-surplus-list { display: none; }
+  .pn-make small { max-width: none; }
+  .pn-barnrow { gap: 8px 10px; }
+  .pn-barnrow-acts .pn-chipbtn { min-height: 44px; min-width: 44px; padding: 5px 12px; }
+  /* a long name keeps its line: the lock says "Keep" alone (its name is in the label) */
+  html[lang="bg"] .pn-keep-open > span { display: none; }
+  .pn-keep-open { justify-content: center; }
+  /* the kinds in one row that slides (three rows of chips pushed the goods off the screen) */
+  .pn-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -14px 10px; padding: 0 14px; }
+  .pn-filters::-webkit-scrollbar { display: none; }
+  .pn-filters .pn-chipbtn { flex: none; }
+  .pn-tidy-n { min-height: 44px; }
+  .pn-tidyfoot { flex-direction: column; align-items: stretch; margin: 14px -14px calc(-16px - var(--sab)); padding: 10px 14px calc(12px + var(--sab)); }
+  .pn-tidygo { min-height: 48px; }
+  .pn-rulerow { grid-template-columns: 40px minmax(0, 1fr); }
+  .pn-rulerow-a { grid-column: 2; }
+  .pn-rulerow-a .pn-chipbtn { min-height: 44px; }
+  /* an animal's name is a button (tap to name it): a full finger tall, and its state never squeezes it onto two lines */
+  .pn-ani-top { flex-wrap: wrap; gap: 0 8px; }
+  .pn-ani-top .pn-name { min-height: 44px; margin: -10px -4px; align-items: center; }
+  .pn-titlepick select { min-height: 44px; }
   .pn-surplus-text span { font-size: .8125rem; }
 
   /* a shop card's one button takes the card's width and may wrap ("Купи и сложи · 7105") */
@@ -182,7 +237,6 @@
   .pc-luck small { white-space: normal; text-align: right; }
   .pc-set-body { grid-template-columns: minmax(0, 1fr); }
   .pc-page { grid-template-columns: minmax(0, 1fr); }
-  .wk-rung-pay { flex-wrap: wrap; white-space: normal; }
   /* the Masterwork rows: six columns do not fit 360 px ("Upgrade" was cut): the price, "where" and the button wrap */
   .pc-mw-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
   .pc-mw-copy .pc-mw-now { flex: 1 1 120px; }
@@ -194,17 +248,20 @@
   .pn-ledger-phone td:first-child, .pn-ledger-phone th:first-child { white-space: nowrap; width: 1%; padding-right: 4px; }
   .pn-ledger-phone td:first-child { color: var(--ink-900); }
   .pn-ledger-phone td:nth-child(2) { overflow-wrap: break-word; }
-  .pn-ledger-when { display: block; margin-top: 2px; font: 600 .8125rem/1.2 var(--font-ui); color: var(--ink-500); }
+  .pn-ledger-when { display: block; margin-top: 2px; font: 500 .8125rem/1.2 var(--font-ui); color: var(--ink-500); }
   /* P-13: Market › Animals: each row as tall as its own cards (every card was stretched to the tallest, 388 px) */
   .pn-cards.pn-cards-animals { grid-auto-rows: auto; }
   /* P-14: the album's "COMPLETE!" stamp gets a row of its own above the title (it lay over the subtitle) */
-  .pc-page .pc-stamp { position: static; order: -1; justify-self: end; margin: -2px 6px -6px 0; }
+  .pc-page .pc-stamp { position: static; order: -1; justify-self: start; margin: 0; }
   /* P-15: a recipe's chips stack one per line on a narrow card: no separators to strand */
   .pn-ins .pn-chip.pn-input .ic { width: 22px; height: 22px; }
 
   /* ---- S9b (ux-phone#16): what opens a "where to get it" bubble is a 44 px target on a touch screen ---- */
   .pn-task[data-hint-item], .pn-task-line[data-hint-item], [data-hint-item].pn-task-line { min-height: 44px; display: flex; align-items: center; }
   .pn-chip[data-item] { min-height: 44px; }
+  /* a recipe's chip is 32 px tall and answers 44 px (the margin around it is its own) */
+  .pn-ins .pn-chip.pn-input[data-item] { min-height: 32px; }
+  .pn-ins .pn-chip.pn-input[data-item]::before { content: ''; position: absolute; inset: -6px -2px; }
 }
 
 /* ---- a phone on its side (ux-phone#7, release P2): the goods first, the slip beside them, nothing cut ----
@@ -236,7 +293,7 @@
   .pn-sell-main { display: flex; flex-direction: column; }
   .pn-sell-main > .pn-chalk-wrap { order: 2; margin-top: 8px; }
   .pn-chalk-title { display: none; }
-  .pn-chalk { margin: 0 0 6px; padding: 6px 8px 8px; }
+  .pn-chalk { margin: 3px 3px 9px; padding: 6px 8px 8px; }
   .pn-chalk-body { margin-top: 0; gap: 4px 8px; }
   .pn-chalk-item { flex-wrap: wrap; max-width: 100%; font-size: .875rem; }
   .pn-slip > .pn-quick { flex-wrap: wrap; overflow: visible; }
@@ -244,8 +301,38 @@
   /* QA r2 P2-02: a tree's buttons sit at the sheet's foot on their own paper, over the "more below" fade (shell.css
      .scroll-fade, z-index 2), never washed out by it (Harvest, Water and Compost looked disabled at 390 px tall) */
   .pn-tree-acts { position: sticky; bottom: 0; z-index: 3; margin: 10px -16px 0; padding: 8px 16px 10px;
-    background: var(--paper-100); box-shadow: 0 -8px 10px -8px rgba(62, 38, 18, .28); }
+    background: var(--v2-paper); box-shadow: var(--v2-shadow-card); }
   /* the Seeds tab's plot strip: the button keeps its words ("Сложи леха" ran 4 px out at 640x360), the count wraps */
   .pn-plotstrip > .pn-act { flex: none; }
   .pn-plotstrip-text { min-width: 0; }
+}
+@media (max-width: 380px) {
+  .pn-keep-open > span { display: none; }
+  /* three recipes on the screen: the XP is in the recipe's bubble; time and price stay */
+  .pn-recipe-facts > :is(.pn-xp, .pn-upkeep) { display: none; }
+  .pn-ins { gap: 4px; }
+  .pn-ins .pn-chip.pn-input { padding: 2px 7px 2px 1px; gap: 2px; }
+}
+/* a small phone (360 x 640, an iPhone in Safari with its bars): a workshop shows three whole recipes and the next one's
+   name under them (QA round 0, 0-13: in Bulgarian the Feed Mill, the Bakery and the Kitchen ended two and a bit down). Its
+   rows stand closer; Make, the queue's row and the chips a finger presses keep their size */
+@media (max-width: 600px) and (max-height: 760px) {
+  .hh-panel[data-panel="building"] .hh-panel-body { padding-top: 2px; }
+  .hh-panel[data-panel="building"] .pn-bhead { margin-bottom: 6px; }
+  .pn-slots { padding: 4px; margin-bottom: 7px; }
+  .pn-again { margin-bottom: 7px; }
+  .pn-recipes { gap: 7px; }
+  .pn-recipe:not(.duet) { grid-template-columns: 48px minmax(0, 1fr) auto; padding: 6px 8px 6px 7px; }
+  .pn-recipe:not(.duet) .pn-recipe-art { width: 48px; height: 48px; }
+  .pn-recipe:not(.duet) .pn-recipe-art .ic { width: 38px; height: 38px; }
+  .pn-recipe:not(.duet) .pn-recipe-out { top: 22px; }
+  .pn-recipe:not(.duet) .pn-ins { margin-top: 4px; }
+}
+
+/* a decor card's picture is seen whole: the heart is a small disc in the corner (its touch area stays 44 px), the "2 in your
+   tray" pill one line at the foot, the picture above it (QA v2 r1 L1-14) */
+@media (pointer: coarse) {
+  .pn-card-art > .pn-wishbtn { top: -7px; right: -9px; box-shadow: none; background: radial-gradient(circle, var(--v2-card) 14px, #FFC3CF 14.5px, #FFC3CF 15.5px, transparent 16px); }
+  .pn-card-art:has(> .pn-wishbtn) > .pn-ribbon.pn-free-tag { left: 50%; right: auto; bottom: 0; transform: translateX(-50%); padding: 4px 7px; white-space: nowrap; }
+  .pn-card-art:has(> .pn-wishbtn):has(> .pn-free-tag) > .ic { width: 60px; height: 60px; margin-bottom: 26px; }
 }

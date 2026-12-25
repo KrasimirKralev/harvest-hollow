@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import * as I from '../public/js/i18n/index.js';
 import { ledgerText } from '../public/js/ui/panels/goals-model.js';
-import { CONTENT, PLACEABLES, RELICS, relicOf, itemOf } from '../shared/content/index.js';
+import { CONTENT, PLACEABLES, RELICS, MACHINES, machineOf, relicOf, itemOf } from '../shared/content/index.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 
@@ -93,11 +93,13 @@ const REF_SAMPLES = {
   'town:': () => [...CONTENT.townProjects.keys()],
   'furnish:': () => [...CONTENT.furniture.keys()],
   'relic:': () => RELICS.map((r) => r.id),
+  'machine:': () => MACHINES.map((m) => m.id),
 };
 
 /** The English name a ref reason must say. */
 function englishName(kind, id) {
   if (kind === 'relic:') return relicOf(id).name;
+  if (kind === 'machine:') return machineOf(id).name;
   if (kind === 'land:') return CONTENT.expansions.get(id).name;
   if (kind === 'tool:') return CONTENT.tools.get(id).name;
   if (kind === 'town:') return CONTENT.townProjects.get(id).name;

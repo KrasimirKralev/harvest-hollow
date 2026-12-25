@@ -43,6 +43,8 @@
 // power-ups at work (powerups.js); {} on a fresh farm, and on an older save through the boot's backfill.
 // Wave 4 object fields: landmark / decor `up` = upgrade tiers bought (upgrades.js); crop `fert` = who spread
 // Fertilizer; trash entries may be a tray copy { tray, paid, until, by, coins, acorns } (decor.js sellStored).
+// Version 2: farm.event, the festival of the season (event-view.js header); farm.wagon, who bought which of the
+// merchant's last deals (wagon-view.js).
 //
 // The key sets below are the whole shape: validateState reports any other key, so a lane adding a field adds
 // it to the set, to createFarm, to validateState and (for existing saves) to server/migrations.js.
@@ -50,7 +52,7 @@
 // The server-private sidecar ({ clock, clients, auth }) is NOT part of this object (see server/persist.js).
 import {
   CONTENT, CONTENT_HASH, defOf, cropOf, itemOf, animalOf, PETS, NURSERY, BREEDING, FISHING, INTERIOR,
-  TOWN_PROJECT_RULES, CRATES, relicOf,
+  TOWN_PROJECT_RULES, CRATES, relicOf, machineOf, GROWTH,
 } from '../content/index.js';
 import { START, PLAYER_SLOTS, WORLD_TILES, LEDGER_MAX } from '../content/config.js';
 import { objTiles, inLand, capacityOf, greenhousePlotTiles } from './grid.js';
@@ -61,6 +63,9 @@ import { UPGRADES, upgradeTargetOf } from './upgrades.js';
 import { avatarOk } from './actions/avatar.js';
 import { breedOk } from './actions/pets.js';
 import { powerupsOk } from './powerups.js';
+import { autoOk } from './auto-sale.js';
+import { initialEvent, eventOk } from './event-view.js';
+import { initialWagon, wagonOk } from './wagon-view.js';
 
 export const SCHEMA = 2;
 /** The farm's zone when the server passes none (server/config.js HH_TZ defaults to it too). */
@@ -80,7 +85,10 @@ const ECON_FARM_KEYS = ['barn', 'storage', 'keep', 'trash', 'demand', 'tools', '
   // wave 4b: the Acorn shop's relics (relics.js) and the balloon's crates (actions/crates.js)
   'relics', 'crates',
   // release 1.0 (owner request 2026-10-19): the crates' rare power-ups at work (powerups.js)
-  'powerups'];
+  'powerups',
+  // version 2: the "keep N, sell the rest" rules (auto-sale.js), the Machine Shed (actions/machines.js), the festival of
+  // the season (event-view.js) and the merchant's wagon (wagon-view.js)
+  'auto', 'machines', 'event', 'wagon'];
 /**
  * Player-level economy keys: `acornDay` = { day, n } Acorns spent on the farm-calendar day (BIG_SPEND); `pet` = the
  * player's pet or null (actions/pets.js; M1b); `fish` = { cast: null | { spot, at, bite, done? }, at, day } the Fishing
@@ -167,6 +175,10 @@ export function createFarm(farmSeed, now, tz = DEFAULT_TZ) {
     // its creation, so it never catches up crates for the time before it existed
     crates: { k: Math.floor((now - CRATES.dropAtMs) / CRATES.everyMs), n: 0 },
     powerups: {},       // 1.0: { kind: { at, until, by, n? } } (powerups.js); an older save gets {} from the backfill
+    auto: {},           // version 2: { item: { n, by } } "keep N, sell the rest" (auto-sale.js): starts empty
+    machines: {},       // version 2: { id: { tier: 1..3, by, at, layout? } } (actions/machines.js)
+    wagon: initialWagon(),   // version 2: who bought which of the merchant's last deals (wagon-view.js)
+    event: initialEvent(),   // version 2: Winter Lights (event-view.js); `_event` opens it on an older save too
   };
   // >>> goals state (rules-goals): add the goals fields to `farm` here (farm.orders = ..., etc.)
   Object.assign(farm, createGoalsFarm(now, tz));
@@ -335,12 +347,12 @@ const isPid = (v) => PLAYER_SLOTS.includes(v);
 const optCount = (v) => v === undefined || isCount(v);
 const COMMON = ['def', 'x', 'z', 'rot', 'placedAt', 'by', 'paid', 'rcpt', 'prev', 'pin', 'free'];
 const FIELDS = {
-  plot: new Set([...COMMON, 'cycle', 'crop', 'compost', 'gh', 'giantTried']),
+  plot: new Set([...COMMON, 'cycle', 'crop', 'compost', 'gh', 'giantTried', 'last', 'soil']),
   tree: new Set([...COMMON, 'cycle', 'matureAt', 'startedAt', 'readyAt', 'cut', 'water', 'tend', 'compost']),
   animal: new Set(['def', 'home', 'placedAt', 'by', 'paid', 'rcpt', 'free', 'adultAt', 'fedAt', 'readyAt', 'cycle',
     'cut', 'pet', 'baby', 'bot', 'pb', 'nurse', 'pers', 'spec', 'coat', 'bcoat', 'cardBy']),
   home: new Set([...COMMON, 'up', 'pair']),
-  building: new Set([...COMMON, 'slots', 'queue', 'made', 'qn', 'joint', 'pts', 'ready', 'xs']),
+  building: new Set([...COMMON, 'slots', 'queue', 'made', 'qn', 'joint', 'pts', 'ready', 'xs', 'last']),
   decor: new Set([...COMMON, 'mw', 'up']),
   landmark: new Set([...COMMON, 'up']),
   debris: new Set([...COMMON, 'origin', 'hp', 'lastChop', 'team']),
@@ -376,18 +388,26 @@ const isMoney = (v) => isObj(v) && isCount(v.coins) && isCount(v.acorns) && Obje
  *             happened)
  * Wave 2 (M1b):
  *   plot      gh? objId: one of a Greenhouse's plots (never moved, sold or counted against the plot cap)
+ *             last? cropId: the last crop harvested here (v2: `sweep` 'same' plants it again; a crop of a mod that has
+ *             gone stays named here and is simply not planted)
  *             giantTried? cycle: this plot was part of a block that rolled for a Giant in that cycle (wave-2 QA RC-06)
  *   crop      forced? true (in season only thanks to a Greenhouse / Cold Frame: its +10 % sell is paid as a bonus
  *             unit chance), giant? anchorPlotId (one of the nine plots of a Giant; the anchor holds the timers that
  *             count), hp? (the anchor: what is left to chop), chop? {by: [pids], last: {by, at}, hits?: {pid: n}}
  *             (the anchor; hits = chops per farmer, RC-09)
  *   decor     mw? 1 | 2 Masterwork level
+ * Version 2:
+ *   plot      soil? 1..3: golden soil (GROWTH.soil), for good; none = plain soil. Its coins are in `paid`
  * Wave 3 (M2):
  *   animal    pb? at (the last partner bottle), nurse? { n: 1..3, at, by: [pids] } (Nursery card), pers? / spec? (the
  *             Nursery picks), coat? (a Breeding Barn or season coat id; names live in rules-goals' farm.names),
  *             bcoat? (the bred coat kept under a season coat), cardBy? (a Bloom-grown baby may start its Nursery card
  *             until then)
  *   building  xs? n: slots added by a reward (Grandma's duet table: +1 Kitchen slot), on top of def.slots
+ * Version 2:
+ *   plot      last? cropId: what was harvested here last ("the same again" on the empty plot: the sweep, the Tractor)
+ *   building  last? recipe or feed id queued here last ("Same again": actions/machines.js refill)
+ *             (both are memories: a crop or recipe of a mod that has gone stays named and is simply not used)
  */
 export function objectProblems(o, def, horizon = Infinity) {
   const out = [];
@@ -408,6 +428,8 @@ export function objectProblems(o, def, horizon = Infinity) {
       if (o.gh !== undefined && !(typeof o.gh === 'string' && o.gh.length > 0)) bad('.gh');
       if (o.compost !== undefined && !isTrue(o.compost)) bad('.compost');
       if (o.giantTried !== undefined && !isCount(o.giantTried)) bad('.giantTried');
+      if (o.last !== undefined && !(typeof o.last === 'string' && o.last.length > 0)) bad('.last');
+      if (o.soil !== undefined && !(isCount(o.soil) && o.soil >= 1 && o.soil <= GROWTH.soil.tiers.length)) bad('.soil');
       const c = o.crop;
       if (c === null) break;
       if (!isObj(c) || !cropOf(c.def)) { bad('.crop: unknown crop'); break; }
@@ -498,6 +520,7 @@ export function objectProblems(o, def, horizon = Infinity) {
       if (o.joint !== undefined && !(isObj(o.joint) && isPid(o.joint.by) && isCount(o.joint.at)
         && CONTENT.recipes.has(o.joint.r))) bad('.joint');
       if (!optCount(o.pts) || !optCount(o.ready)) bad('.pts/ready');
+      if (o.last !== undefined && !(typeof o.last === 'string' && o.last.length > 0)) bad('.last');
       break;
     }
     case 'debris':
@@ -603,6 +626,24 @@ function validateEconomy(f, bad) {
   }
   validateM1b(f, bad);
   validateW4b(f, bad);
+  validateV2(f, bad);
+}
+
+/**
+ * The version 2 farm fields (absent in older saves until the boot's backfill adds them; both start empty):
+ *   auto      { item: { n, by } }   the "keep N, sell the rest" rules (auto-sale.js)
+ *   machines  { id: { tier, by, at, layout? } }   the machines bought: tier 1..3, who bought the last tier and when;
+ *             layout { plotId: cropId } (the Tractor): what each plot carried at "Remember this layout"
+ */
+function validateV2(f, bad) {
+  if (f.auto !== undefined && !autoOk(f.auto, isPid)) bad('farm.auto');
+  if (f.machines !== undefined && !(isObj(f.machines) && Object.entries(f.machines).every(([k, r]) => {
+    const d = machineOf(k);
+    return d && isObj(r) && isCount(r.tier) && r.tier >= 1 && r.tier <= d.tiers.length && isPid(r.by) && isCount(r.at)
+      && Object.keys(r).every((x) => ['tier', 'by', 'at', 'layout'].includes(x))
+      && (r.layout === undefined || (d.layoutTier && isObj(r.layout)
+        && Object.entries(r.layout).every(([id, c]) => /^[a-z0-9.]{1,40}$/.test(id) && typeof c === 'string' && c.length > 0)));
+  }))) bad('farm.machines');
 }
 
 /**
@@ -619,6 +660,8 @@ function validateW4b(f, bad) {
   if (f.crates !== undefined && !(isObj(f.crates) && Number.isSafeInteger(f.crates.k) && isCount(f.crates.n)
     && Object.keys(f.crates).length === 2)) bad('farm.crates');
   if (!powerupsOk(f.powerups, isPid)) bad('farm.powerups');
+  if (!eventOk(f.event, isPid)) bad('farm.event');
+  if (!wagonOk(f.wagon, isPid)) bad('farm.wagon');
 }
 
 /**

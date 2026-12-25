@@ -167,7 +167,7 @@ export const bargePanel = {
       const rungs = v.tiers.map((t2) => h(`li.wk-rung-t${t2.t === v.tier ? '.on' : ''}${t2.t < v.tier ? '.past' : ''}`, {
         title: t(t2.decor ? 'weekly.barge.tierTipDecor' : 'weekly.barge.tierTip', { tier: t2.t, acorns: t2.acorns, compost: t2.compost }) },
       h('span.wk-rung-n', String(t2.t)), chest(30, { gold: t2.t >= 4, open: t2.t === v.tier }),
-      h('small.wk-rung-pay', svgIcon('acorn', 14), String(t2.acorns), icon('compost', { size: 16 }), String(t2.compost))));
+      h('small.wk-rung-pay', h('span', svgIcon('acorn', 14), String(t2.acorns)), h('span', icon('compost', { size: 16 }), String(t2.compost)))));
       const up = Math.min(BARGE.chest.tiers, v.tier + 1);
       const rule = v.docked && v.allDone ? t('weekly.barge.rule.allDone', { n: up })
         : v.tier >= BARGE.chest.tiers ? t('weekly.barge.rule.top')

@@ -14,7 +14,7 @@ test('every economy event is an FX event; the celebrations are the closed set', 
   for (const e of ECON_EVENT_NAMES) assert.ok(FX_EVENTS.has(e), e);
   for (const e of CELEBRATIONS) assert.ok(!FX_EVENTS.has(e), `${e} is both`);
   assert.deepEqual([...CELEBRATIONS].sort(), ['achievement', 'albumFind', 'albumSet', 'bargeRow', 'bloomed', 'duelEnded',
-    'duet', 'fairCeremony', 'friendship', 'levelUp', 'mastery', 'questDone', 'together', 'trackTier']);
+    'duet', 'eventStep', 'fairCeremony', 'friendship', 'levelUp', 'mastery', 'questDone', 'together', 'trackTier']);
 });
 
 test('a harvest credits stats, farm XP, the 40/60 personal split and the mastery count', () => {

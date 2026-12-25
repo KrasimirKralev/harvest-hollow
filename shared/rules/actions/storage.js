@@ -19,8 +19,10 @@ import { CONTENT, defOf, itemOf, isLive, levelFromXp, SAFETY } from '../../conte
 import { ERR } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
 import { sortedKeys } from '../order.js';
-import { available, consume, normalize, keptOf, wishMove, stash, isBigSpend } from '../economy.js';
+import { available, consume, normalize, keptOf, wishMove, stash, isBigSpend, PRICE_SEEN } from '../economy.js';
+import { objectOf } from '../grid.js';
 import { buyPrice, payCode, pay } from './decor.js';
+import { inputsFor, recipeDef } from './crafting.js';
 
 const PLANKS = 'planks';
 const CRATES = 'wooden_crate';
@@ -31,8 +33,62 @@ export function nextBarnUpgrade(state) {
   return row && isLive(row) ? row : null;
 }
 
+/**
+ * The next Barn upgrade with what it still misses and where that is made (version 2, gameplay M4: the "Make 2" button
+ * beside "2 Wooden Crates missing"), or null at the top. Pure.
+ *   { n, capacity, coins, unlock, code, goods: [{ item, need, have, missing, coming, make }] }
+ *   coming  units already being made or waiting in a tray (so a second tap does not order them twice)
+ *   code  why it cannot be bought now, the coins included (LOCKED, NO_ITEMS, NO_COINS), or null
+ *   make  null (enough is there or coming, or no workshop for it on the farm) or { id (the workshop with the most free slots),
+ *         recipe, runs (queue items it takes), can (how many of them it takes right now: free slots and goods),
+ *         inputs: { item: units a run }, short: { item: units missing for all runs }, code (LOCKED, QUEUE_FULL,
+ *         NO_ITEMS or null: at least one can start) }: the button sends `can` times craft { id, recipe }
+ */
+export function barnUpgradePlan(state) {
+  const row = nextBarnUpgrade(state);
+  if (!row) return null;
+  const goods = [[PLANKS, row.planks], [CRATES, row.crates]].filter(([, n]) => n > 0).map(([item, need]) => {
+    const have = available(state, item);
+    const missing = Math.max(0, need - have);
+    const coming = missing > 0 ? comingOf(state, item) : 0;
+    return { item, need, have, missing, coming, make: missing > coming ? makePlan(state, item, missing - coming) : null };
+  });
+  const code = levelFromXp(state.farm.xp) < row.unlock ? ERR.LOCKED : goods.some((g) => g.missing > 0) ? ERR.NO_ITEMS
+    : state.farm.wallet.coins < row.cost ? ERR.NO_COINS : null;
+  return { n: row.n, capacity: row.capacity, coins: row.cost, unlock: row.unlock, code, goods };
+}
+
+/** Units of recipe good `item` in the farm's queues and trays (a double output is not counted on). */
+function comingOf(state, item) {
+  const out = recipeDef(item)?.out ?? 0;
+  let n = 0;
+  for (const o of Object.values(state.farm.objects)) for (const q of o.queue ?? []) if (q.r === item) n += out;
+  return n;
+}
+
+/** How to make `units` of the recipe good `item` now (barnUpgradePlan's `make`), or null without its workshop. */
+export function makePlan(state, item, units) {
+  const r = recipeDef(item);
+  if (!r?.inputs) return null;
+  const free = (id) => objectOf(state, id).slots - objectOf(state, id).queue.length;
+  const [id] = sortedKeys(state.farm.objects).filter((x) => state.farm.objects[x].def === r.building).sort((a, b) => free(b) - free(a) || (a < b ? -1 : 1));
+  if (!id) return null;
+  const runs = Math.ceil(units / r.out);
+  const short = {};
+  let stock = runs;
+  for (const [k, n] of Object.entries(r.inputs)) {
+    const have = available(state, k);
+    stock = Math.min(stock, Math.floor(have / n));
+    if (have < n * runs) short[k] = n * runs - have;
+  }
+  const locked = r.retired || levelFromXp(state.farm.xp) < r.unlock;
+  const can = locked ? 0 : Math.max(0, Math.min(runs, free(id), stock));
+  const code = locked ? ERR.LOCKED : free(id) <= 0 ? ERR.QUEUE_FULL : inputsFor(state, r) ? null : ERR.NO_ITEMS;
+  return { id, recipe: r.id, runs, can, inputs: { ...r.inputs }, short, code };
+}
+
 export const upgradeBarn = {
-  schema: {},
+  schema: { max: V.opt(PRICE_SEEN) },
   check(state, a, ctx) {
     const row = nextBarnUpgrade(state);
     if (!row) return ERR.CAP;

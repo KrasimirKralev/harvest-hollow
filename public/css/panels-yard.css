@@ -1,0 +1,140 @@
+/* The yard's panels (version 2, yard lane; ui/panels/yard-panels.js), linked when the farm is idle or on the first open:
+   Winter Lights, the merchant's wagon, Today. Built on the kit (.pn-box cards, .btn) and the paper skin; the painted
+   winter sky is the one dark thing. Only transform and opacity move. */
+.yd-body { position: relative; display: flex; flex-direction: column; gap: 12px; }
+.yd-main, .yd-rows { display: flex; flex-direction: column; gap: 12px; }
+.yd-body .pn-box { margin: 0; }
+.yd-ok { display: inline-flex; align-items: center; gap: 5px; color: var(--go-900); font: 700 .9375rem/1.2 var(--font-ui); }
+.yd-ok .glyph { flex: none; }
+.yd-bar { display: block; position: relative; height: 9px; border-radius: 9px; background: var(--v2-sink-2); overflow: hidden; }
+.yd-bar::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--who, #4AA8E8); transform-origin: 0 50%;
+  transform: scaleX(var(--p, 0)); transition: transform .5s var(--ease-out); }
+.yd-x { position: absolute; right: -4px; bottom: -2px; padding: 1px 6px; border-radius: 99px; background: var(--v2-card); box-shadow: var(--v2-edge);
+  color: var(--v2-ink); font: normal 800 .8125rem/1.3 var(--font-ui); }
+
+/* ---- the winter sky ---- */
+.yd-sky { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; min-height: 164px; padding: 44px 10px 12px 18px;
+  border-radius: var(--v2-r-card); overflow: hidden; isolation: isolate; color: #fff; background: linear-gradient(180deg, #223056 0%, #3A4C82 52%, #7F8FC4 100%); }
+.yd-sky-art { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; }
+/* the words stand on the dusk, never on the white hills */
+.yd-sky::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(26, 38, 72, .82) 0%, rgba(26, 38, 72, .66) 40%, rgba(26, 38, 72, 0) 66%); }
+.yd-hero-text { min-width: 0; display: grid; gap: 3px; }
+.yd-hero-text p { margin: 0; }
+.yd-count { display: flex; align-items: center; gap: 8px; }
+.yd-count b { font: 800 2.75rem/.95 var(--font-display); font-variant-numeric: tabular-nums; }
+.yd-hero-line { font: 700 1.0625rem/1.25 var(--font-ui); }
+.yd-hero-days { display: flex; flex-direction: column; font: 500 .9375rem/1.3 var(--font-ui); color: #DCE7FF; }
+.yd-hero-man { flex: none; margin: 0 6px -4px 0; filter: drop-shadow(0 6px 8px rgba(20, 30, 60, .35)); }
+/* it falls behind the dusk the words stand on: a flake on their first letter read as an accent (QA v2 r1 L1-15) */
+.yd-snowfall { position: absolute; inset: 0; z-index: -2; pointer-events: none; }
+.yd-snowfall i { position: absolute; left: var(--x); top: -8px; width: 6px; height: 6px; border-radius: 50%; background: #fff; opacity: .85; scale: var(--s);
+  animation: yd-fall 9s linear calc(-1 * var(--d)) infinite; }
+@keyframes yd-fall { to { transform: translate(18px, 190px); opacity: .5; } }
+body.motion-reduced .yd-snowfall i { animation: none; opacity: 0; }
+
+/* ---- the prize looked at, and the eight ---- */
+.yd-focus { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 14px; min-height: 116px; }
+.yd-focus-pic { position: relative; display: grid; place-items: center; width: 96px; height: 96px; border-radius: 20px; background: #E8F1FC; }
+.yd-focus-text { display: grid; gap: 7px; justify-items: start; }
+.yd-focus-text > b { font: 800 1.1875rem/1.15 var(--font-display); color: var(--v2-ink); }
+.yd-focus-text small, .yd-row-text small, .yd-row-act small { font: 500 .875rem/1.3 var(--font-ui); color: var(--v2-ink-2); }
+.yd-focus-text .yd-bar { width: 100%; }
+.yd-prizes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.yd-prize { position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 92px; padding: 8px 2px 7px; border: 0; border-radius: 16px;
+  background: var(--v2-card); box-shadow: var(--v2-edge); color: var(--v2-ink); cursor: pointer; }
+.yd-prize .yd-x { right: 8px; bottom: 26px; }
+.yd-prize.s-later { background: var(--v2-sink); }
+.yd-prize.s-got { background: var(--v2-leaf-soft); }
+.yd-prize.s-ready { background: var(--v2-honey); box-shadow: inset 0 0 0 2px var(--v2-honey-line); }
+.yd-prize[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--sky-700); }
+.yd-prize.s-ready > .ic { animation: yd-hop 2.4s var(--ease-inout) infinite; }
+@keyframes yd-hop { 0%, 70%, 100% { transform: none; } 78% { transform: rotate(-7deg) scale(1.08); } 86% { transform: rotate(7deg) scale(1.08); } 94% { transform: rotate(-3deg); } }
+body.motion-reduced .yd-prize.s-ready > .ic { animation: none; }
+.yd-at { display: inline-flex; align-items: center; gap: 3px; font: 700 .875rem/1 var(--font-ui); font-variant-numeric: tabular-nums; }
+.yd-stamp { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: var(--v2-edge); }
+
+/* ---- rows: a picture, words, one thing to do ---- */
+.yd-row { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 80px; }
+.yd-row > .ic, .yd-row > .glyph, .yd-row > .yd-deal-pic { justify-self: center; }
+.yd-row-text { display: grid; gap: 4px; min-width: 0; }
+.yd-row-text b { font: 700 1.0625rem/1.2 var(--font-ui); color: var(--v2-ink); overflow-wrap: anywhere; }
+.yd-row-act { display: grid; justify-items: end; gap: 6px; max-width: 150px; text-align: right; }
+.yd-row-act .btn { min-height: 44px; }
+.yd-two { display: flex; flex-wrap: wrap; justify-content: inherit; align-items: center; gap: 8px; }
+.yd-row.done { background: var(--v2-leaf-soft); }
+.yd-row.done > .ic, .yd-row.done > .yd-deal-pic { opacity: .75; }
+.yd-balls { display: flex; gap: 5px; margin-top: 2px; }
+.yd-ball { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--v2-sink); box-shadow: inset 0 0 0 1.5px var(--v2-line-2); }
+.yd-ball.on { background: none; box-shadow: none; }
+.yd-who { display: grid; grid-template-columns: auto minmax(48px, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-bottom: 8px; font: 600 .9375rem/1.2 var(--font-ui); color: var(--v2-ink); }
+.yd-who-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yd-who-n { font-variant-numeric: tabular-nums; }
+.yd-today-flakes .pn-hint { margin: 2px 0 0; font-size: .875rem; color: var(--v2-ink-2); }
+.yd-day { margin: 0 2px; font: 700 1.0625rem/1.3 var(--font-ui); color: var(--v2-ink); }
+.yd-day.done { color: var(--go-900); }
+
+/* ---- the merchant's wagon ---- */
+.yd-wagon { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 124px; padding: 4px 12px 4px 18px; border-radius: var(--v2-r-card);
+  background: linear-gradient(100deg, #F6E7F0, #E4F1EC); }
+.yd-wagon p { margin: 0; font: 800 1.1875rem/1.25 var(--font-display); color: #57234A; }
+.yd-wagon .ic { flex: none; }
+.yd-deal { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.yd-deal--today { grid-template-columns: 104px minmax(0, 1fr); }
+.yd-deal--today > .pn-act, .yd-deal--today > .yd-ok { grid-column: 1 / -1; justify-self: stretch; }
+.yd-deal--today > .pn-act .btn { width: 100%; min-height: 50px; }
+.yd-deal--today > .yd-ok { justify-content: center; min-height: 44px; }
+.yd-deal .btn { min-height: 44px; }
+.yd-deal.got { background: var(--v2-leaf-soft); }
+.yd-deal-pic { position: relative; display: grid; place-items: center; }
+.yd-deal--today .yd-deal-pic { width: 104px; height: 104px; border-radius: 20px; background: var(--v2-sink); }
+.yd-deal-pic.two { grid-template-columns: 1fr 1fr; gap: 2px; }
+.yd-deal-pic.two > span { position: relative; }
+.yd-deal-pic.two .yd-x { right: -2px; bottom: -8px; padding: 0 5px; }
+.yd-deal-text { display: grid; gap: 4px; min-width: 0; }
+.yd-deal-text b { font: 700 1.0625rem/1.2 var(--font-ui); color: var(--v2-ink); overflow-wrap: anywhere; }
+.yd-deal--today .yd-deal-text b { font: 800 1.25rem/1.15 var(--font-display); }
+.yd-when { font: 700 .8125rem/1.2 var(--font-ui); color: var(--v2-ink-2); }
+.yd-note { font: 500 .9375rem/1.35 var(--font-ui); color: var(--v2-ink-2); }
+.yd-has { display: inline-flex; align-items: center; gap: 5px; font: 600 .875rem/1.2 var(--font-ui); color: var(--v2-ink-2); }
+.yd-btn-in { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.yd-btn-in .pn-price, .yd-btn-in .pn-price b { font: inherit; color: inherit; }
+.yd-foot { text-align: center; }
+
+/* ---- a present ---- */
+.yd-present { position: absolute; inset: 0 0 auto; height: 100%; box-sizing: border-box; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow: auto; gap: 14px; padding: 12px 16px calc(24px + var(--sab));
+  border-radius: var(--v2-r-card); background: radial-gradient(120% 70% at 50% 36%, #FFFDF6 0%, #EAF2FD 62%, #DCE8F9 100%); }
+.yd-pr-stage { position: relative; display: grid; place-items: center; width: 240px; height: 210px; }
+.yd-pr-stage > * { grid-area: 1 / 1; }
+.yd-pr-rays { width: 236px; height: 236px; border-radius: 50%; background: repeating-conic-gradient(from 0deg, rgba(255, 210, 94, .55) 0 12deg, rgba(255, 210, 94, 0) 12deg 30deg);
+  -webkit-mask: radial-gradient(closest-side, #000 30%, transparent 100%); mask: radial-gradient(closest-side, #000 30%, transparent 100%); }
+.yd-pr-thing { filter: drop-shadow(0 10px 12px rgba(60, 70, 110, .28)); }
+.yd-pr-flake { position: absolute; }
+.yd-pr-words { display: grid; gap: 4px; text-align: center; }
+.yd-pr-words b { font: 800 1.625rem/1.1 var(--font-display); color: var(--v2-ink); }
+.yd-pr-words span { font: 500 1rem/1.35 var(--font-ui); color: var(--v2-ink-2); }
+.yd-pr-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.yd-pr-acts .btn { min-height: 48px; min-width: 128px; }
+/* a phone on its side: the whole present, its buttons too, without a scroll */
+@media (max-height: 480px) {
+  .yd-present { gap: 6px; padding: 4px 16px calc(12px + var(--sab)); }
+  .yd-pr-stage { flex: none; width: 200px; height: 118px; }
+  .yd-pr-rays { width: 168px; height: 168px; }
+  .yd-pr-thing, .yd-pr-box { width: 108px; height: 108px; }
+  .yd-pr-words { flex: none; gap: 2px; }
+  .yd-pr-words b { font-size: 1.375rem; }
+}
+
+/* a phone: a price stands under its words, never beside a column of broken ones */
+@media (max-width: 480px) {
+  .yd-deal:not(.yd-deal--today) { grid-template-columns: 78px minmax(0, 1fr); gap: 8px 12px; }
+  .yd-deal:not(.yd-deal--today) > :is(.pn-act, .yd-ok) { grid-column: 2; justify-self: start; }
+  .yd-row[data-today="wagon"]:not(.done) { grid-template-columns: 60px minmax(0, 1fr); gap: 8px 12px; }
+  .yd-row[data-today="wagon"]:not(.done) > .yd-row-act { grid-column: 2; justify-self: start; justify-items: start; max-width: none; text-align: left; }
+}
+@media (max-width: 380px) {
+  .yd-row { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 10px; }
+  .yd-row > .ic { width: 50px; height: 50px; }
+  .yd-focus { grid-template-columns: 84px minmax(0, 1fr); }
+  .yd-focus-pic { width: 84px; height: 84px; }
+  .yd-hero-man { width: 96px; height: 96px; }
+}

@@ -287,8 +287,8 @@ test('I-02 (patch request): typed texts lose the invisible bidi controls; plain 
   assert.deepEqual(parseArgs({ note: V.text(80) }, { note: 'سلام' }), { note: 'سلام' }, 'Arabic letters are text');
   assert.equal(parseArgs({ note: V.text(80) }, { note: RLO.repeat(40) }), null, 'nothing left: refused like a blank note');
   const s = farmAt(3);
-  actOk(s, 'nameFarm', { name: `${RLO}Honeybee Acres` }, { pid: 'p1', now: T0 });
-  assert.equal(s.farm.name, 'Honeybee Acres');
+  actOk(s, 'nameFarm', { name: `${RLO}Willow Meadow` }, { pid: 'p1', now: T0 });
+  assert.equal(s.farm.name, 'Willow Meadow');
   give(s, 'wheat', 5);
   assert.equal(act(s, 'keepsake', { item: 'wheat', note: RLO.repeat(40) }, { pid: 'p1', now: T0 }).code, ERR.BAD_ARGS);
 });

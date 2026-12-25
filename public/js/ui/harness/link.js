@@ -2,9 +2,10 @@
 // `content` event, public/js/harness/bus.js, mods lane), the installed overlay (shared/mod/install.js, mods lane; the
 // letters of a change) and the farmer's key for the REST calls.
 //
-//   inImportMap(url, doc?) -> bool         the server lists in the page's import map every module that exists (and only
-//                                          those: server/static.js), so this asks "is the harness installed?" without a
-//                                          request (a 404 would be a console error on every page of a build without it)
+//   helperInstalled(url, doc?) -> bool     the server says so in <meta name="hh-helper"> (server/static.js), so this asks
+//                                          "is the harness installed?" without a request (a 404 would be a console error
+//                                          on every page of a build without it); without the meta (an older page), by
+//   inImportMap(url, doc?) -> bool         the page's import map, which lists every separate module that exists
 //   loadBus() -> Promise<bus | null>       { onHarness(fn) -> off, harnessAuth() } when the build has it
 //   loadOverlayApi() -> Promise<{ installedOverlay } | null>
 //   farmerKey({ bus, scope, session, pid, storage }) -> token | null
@@ -24,8 +25,13 @@ export function inImportMap(url, doc = globalThis.document) {
   }
 }
 
+export function helperInstalled(url, doc = globalThis.document) {
+  try { if (doc?.querySelector?.('meta[name="hh-helper"]')?.getAttribute?.('content') === '1') return true; } catch { /* no DOM */ }
+  return inImportMap(url, doc);
+}
+
 export async function loadBus(doc) {
-  if (!inImportMap('/js/harness/bus.js', doc)) return null;
+  if (!helperInstalled('/js/harness/bus.js', doc)) return null;
   try {
     const m = await lazyImport('harvey-bus', () => import('../../harness/bus.js'));
     return typeof m.onHarness === 'function' ? m : null;
@@ -36,7 +42,7 @@ export async function loadBus(doc) {
 }
 
 export async function loadOverlayApi(doc) {
-  if (!inImportMap('/shared/mod/install.js', doc)) return null;
+  if (!helperInstalled('/shared/mod/install.js', doc)) return null;
   try {
     const m = await lazyImport('mod-install', () => import('../../../../shared/mod/install.js'));
     return typeof m.installedOverlay === 'function' ? m : null;

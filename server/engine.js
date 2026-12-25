@@ -6,10 +6,12 @@
 // Rejections go back to the sender only. Nothing changes the replicated state outside this pipeline.
 // A failed append rolls the action back and answers INTERNAL (review-m0 M6): never half-committed.
 //
-// Journal line: { v, now, pid, cid, seq, type, args, ext, grace, h, srv? }
+// Journal line: { v, now, pid, cid, seq, type, args, ext, grace, h, r, srv? }
 //   ext    the server-observed facts the action was decided with (server/together.js documents the shape)
 //   grace  the readiness grace the action was decided with (replay uses it, not today's config)
 //   h      CONTENT_HASH (content + config + RULES_VERSION) the action was accepted under (review-m0 #10)
+//   r      RULES_VERSION it was accepted under: the replay decides by it what a rule of a later version would change
+//          (ctx.rules; a line without it is from rules 15 or before)
 //   srv    server-private facts that must survive a crash with the action (the token hash of a `_join`,
 //          review-m0 H1). Journaled, never broadcast.
 //   mh     (additive, Harness Hollow) the hash of the farm's mod overlay the action was accepted under, when the farm
@@ -19,7 +21,7 @@
 // at boot (catch-up after downtime) and from the scheduler's timer. A due action that is REJECTED (a rules bug)
 // would otherwise be retried before every player action and make the scheduler spin at 0 ms: it is logged once,
 // written to incidents/, and backed off for STUCK_MS before the next attempt.
-import { runAction, makeCtx, SERVER_GRACE_MS } from '../shared/rules/index.js';
+import { runAction, makeCtx, SERVER_GRACE_MS, RULES_VERSION } from '../shared/rules/index.js';
 import { dueSystemActions, nextSystemDueAt } from '../shared/rules/system.js';
 import { validateState } from '../shared/rules/state.js';
 import { CONTENT_HASH } from '../shared/content/index.js';
@@ -178,9 +180,9 @@ export class Engine {
    * Run a server-only action ('_join', '_seen', ...). Returns { ok, code? }.
    * @param {string} type @param {object} args @param {object} [ext]
    * @param {{ auth?: object } | null} [srv]  server-private facts journaled with the line (never broadcast)
+   * @param {number} [now]  the moment to decide at (runDue: the one moment of its whole call)
    */
-  system(type, args, ext = {}, srv = null) {
-    const now = this.clock.now();
+  system(type, args, ext = {}, srv = null, now = this.clock.now()) {
     const seq = this.v + 1;              // system ids are sys.<v>.<i>
     const ctx = makeCtx(this.state, { now, pid: 'sys', cid: 'sys', seq, ext, grace: SERVER_GRACE_MS });
     const r = runAction(this.state, { type, args }, ctx);
@@ -206,8 +208,12 @@ export class Engine {
     let committed = 0;
     try {
       const doneThisCall = new Set();
+      // ONE moment for the whole call. Asking the clock again on every pass made "still due" compare an action that ran
+      // at t with a list asked for at t + 1 ms: a crate (or an order slot) coming due in between was called stuck and
+      // the type slept for a minute (149 incidents on the live farm). What comes due after `now` is the next call's:
+      // the scheduler arms for it right away.
+      const now = this.clock.now();
       for (let pass = 0; pass < MAX_DUE_PASSES; pass++) {
-        const now = this.clock.now();
         const due = this.dueList(now);
         if (!due.length) return committed;
         let progressed = false;
@@ -218,7 +224,7 @@ export class Engine {
             this.markStuck(a, { code: 'STILL_DUE' }, now);
             continue;
           }
-          const r = this.system(a.type, a.args || {}, this.facts.system(now));
+          const r = this.system(a.type, a.args || {}, this.facts.system(now), null, now);
           if (r.ok) {
             committed++;
             progressed = true;
@@ -286,7 +292,7 @@ export class Engine {
   commit(tx, { now, pid, cid, seq, type, args, ext, grace, srv = null }) {
     const v = this.v + 1;
     if (this.journal) {
-      const line = { v, now, pid, cid, seq, type, args, ext, grace, h: CONTENT_HASH };
+      const line = { v, now, pid, cid, seq, type, args, ext, grace, h: CONTENT_HASH, r: RULES_VERSION };
       if (srv) line.srv = srv;
       if (this.modHash) line.mh = this.modHash;
       try {
@@ -375,7 +381,7 @@ export class Engine {
   replay(line) {
     if (line.v !== this.v + 1) throw new Error(`journal gap: expected v${this.v + 1}, got v${line.v}`);
     const grace = Number.isSafeInteger(line.grace) ? line.grace : SERVER_GRACE_MS;   // lines before review-m0
-    const ctx = makeCtx(this.state, { now: line.now, pid: line.pid, cid: line.cid, seq: line.seq, ext: line.ext || {}, grace });
+    const ctx = makeCtx(this.state, { now: line.now, pid: line.pid, cid: line.cid, seq: line.seq, ext: line.ext || {}, grace, rules: line.r ?? 15 });
     const r = runAction(this.state, { type: line.type, args: line.args }, ctx);
     if (!r.ok) throw new Error(`journal v${line.v} (${line.type}) failed on replay: ${r.code}${r.err ? ` ${r.err.message}` : ''}`);
     this.state.meta.version = line.v;

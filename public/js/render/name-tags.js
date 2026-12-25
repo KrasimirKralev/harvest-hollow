@@ -34,6 +34,16 @@ export const NAME_TAGS = Object.freeze({ max: 24, near: 35, lingerMs: 6000, h: 1
 /** ui/layout.js LAYOUT_Q.touch (every non-desktop layout), repeated here: render/ imports nothing from ui/. */
 const TOUCH_LAYOUT = '(max-width: 1180px), (max-height: 500px)';
 
+/**
+ * Where a tag `half` px to each side of `x` stands so that it is whole (version 2): inside a screen `w` wide and, at the
+ * height of the HUD's button column (`bars`: ui/layout.js insets(), { right, side: [top, bottom] }), left of the column,
+ * since a name under Harvey's button read "ra". `y` is the tag's lower edge. Pure.
+ */
+export function keepWhole(x, y, half, w, bars = null) {
+  const beside = bars && bars.side && y > bars.side[0] && y - NAME_TAGS.h < bars.side[1] ? bars.right : 0;
+  return Math.max(half + 2, Math.min(x, w - beside - half - 4));
+}
+
 /** Does a named animal's tag show? Pure. */
 export function tagWanted({ desktop = true, dist = 60, hoverId = null, openHome = null, id, home = null }) {
   return wanted(Boolean(desktop && dist < NAME_TAGS.near), hoverId, openHome, id, home);
@@ -218,6 +228,7 @@ export function createNameTags({ toScreenM, parent = null, desktop = null } = {}
 
   // the common case costs nothing: a desktop out of the near band with nothing hovered and no card open
   const active = (home, near) => Boolean(names.size && (hoverId || home || near));
+  let bars = null;
   const hideAll = () => { if (shown) { hideFrom(0); shown = 0; } };
 
   globalThis.addEventListener?.('resize', readViewport);
@@ -271,8 +282,8 @@ export function createNameTags({ toScreenM, parent = null, desktop = null } = {}
       for (let k = 0; k < nc; k++) {
         const c = cands[k];
         c.half = c.n.half;
-        c.x = Math.round(Math.min(Math.max(c.sx, c.half), 2 * cx - c.half));
         c.y = Math.round(c.sy);
+        c.x = Math.round(keepWhole(c.sx, c.y, c.half, 2 * cx, bars));
       }
       // L-12: names that would overlap (a herd round its barn on a phone) stack upward instead of piling up
       declutter(cands, nc);
@@ -301,6 +312,8 @@ export function createNameTags({ toScreenM, parent = null, desktop = null } = {}
       lastMs = now() - t0;
       return on;
     },
+    /** The HUD's bars (ui/layout.js insets()) or null: the names keep clear of the button column. */
+    setBars(b) { bars = b ?? null; },
     hover(id) { hoverId = id ?? null; },
     open(home) { if (home) openHome = home; else closeHome(); },
     stats() { return { named: names.size, shown, moved, ms: lastMs }; },

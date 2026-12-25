@@ -27,7 +27,7 @@ import { box, ball, merge, geoPart } from './world-kit.js';
 
 export const AV_PART = Object.freeze({ skin: 1, top: 2, bottom: 3, hair: 4, hat: 5, brows: 6 });
 export const HAIR_STYLES = Object.freeze(['short', 'long', 'ponytail', 'bun', 'curly', 'braid', 'buzz']);
-export const HATS = Object.freeze(['none', 'straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat', 'flower_crown']);
+export const HATS = Object.freeze(['none', 'straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat', 'flower_crown', 'hat_knitted']);
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const id = (v, list) => (typeof v === 'string' && list.includes(v) ? v : null);
@@ -106,8 +106,9 @@ export const HAT_SEAT = Object.freeze({
   sun_bonnet: Object.freeze({ seat: 0.04, tilt: 0.55, gap: 0.26 }),
   cowboy_hat: Object.freeze({ seat: 0.52, tilt: 0.1 }),
   flower_crown: Object.freeze({ seat: 0.62, tilt: 0.16 }),
+  hat_knitted: Object.freeze({ seat: 0.3, tilt: 0.16 }),
 });
-const COVERS = new Set(['straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat']);
+const COVERS = new Set(['straw_hat', 'cap', 'beanie', 'sun_bonnet', 'cowboy_hat', 'hat_knitted']);
 const PAD = 1.06;              // the hat's faces are chords of its curve: this much room keeps every vertex inside
 
 /** A head to fit to without a measured rig (tests, a rig without the part mask): an egg about as big as the farmers'
@@ -194,6 +195,30 @@ function band(r0, r1, y0, y1, seg, col) {
   const prof = [[r0, y1], [r0, y0], [r1, y0], [r1, y1], [r0, y1]].map(([r, y]) => new THREE.Vector2(r, y));
   return geoPart(new THREE.LatheGeometry(prof, seg), col, undefined, { flat: true });
 }
+/** The knitted dome (the Winter Lights hat): rows of cells up a half-ellipsoid of radius s and height h, each row
+ *  [height share from, repeating colours]; one part per colour. */
+const KNIT = [[0, 'r'], [0.2, 'cr'], [0.31, 'b'], [0.4, 'bcbr'], [0.5, 'cbcb'], [0.6, 'cr'], [0.7, 'r'], [0.88, 'r']];
+const WOOL = { r: '#D8432F', c: '#F7E9C8', b: '#2C6A9C' };
+function knit(s, h, seg = 20) {
+  const pos = { r: [], c: [], b: [] };
+  const at = (i, y) => { const a = (i / seg) * Math.PI * 2; const r = s * Math.sqrt(Math.max(0, 1 - y * y)); return [Math.sin(a) * r, y * h, Math.cos(a) * r]; };
+  KNIT.forEach(([y0, pat], k) => {
+    const y1 = KNIT[k + 1] ? KNIT[k + 1][0] : 1;
+    for (let i = 0; i < seg; i++) {
+      const [a, b, c, d] = [at(i, y0), at(i + 1, y0), at(i + 1, y1), at(i, y1)];
+      pos[pat[i % pat.length]].push(...a, ...b, ...c, ...(y1 < 1 ? [...a, ...c, ...d] : []));
+    }
+  });
+  return Object.entries(pos).map(([c, P]) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+    // smooth, as the other domes are: the ellipsoid's own normals
+    const N = new Float32Array(P.length);
+    for (let i = 0; i < P.length; i += 3) { const v = new THREE.Vector3(P[i] / (s * s), P[i + 1] / (h * h), P[i + 2] / (s * s)).normalize(); N[i] = v.x; N[i + 1] = v.y; N[i + 2] = v.z; }
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    return geoPart(g, WOOL[c]);
+  });
+}
 /** A brim from radius r0 out to r1 (thickness th), bent: `droop` lowers its edge, `curl` lifts its sides (x), `dip`
  *  lowers its front; `phi` = [start, length] for a part of the round (a visor). */
 function brim(r0, r1, col, { th = 0.07, droop = 0, curl = 0, dip = 0, seg = 20, phi = [0, Math.PI * 2], sx = 1 } = {}) {
@@ -278,6 +303,14 @@ function hatParts(hat, sets, shape) {
     const d = domeOver(f);
     p.push(geoPart(new THREE.SphereGeometry(1, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#4AA8E8', { sx: d.s, sy: d.h, sz: d.s }),
       band(d.s * 0.98, d.s * 1.07, -0.06, 0.3, 16, '#2E7FC0'), ball(0.3, '#FFF8EC', { y: d.h + 0.14, ...round }));
+  } else if (hat === 'hat_knitted') {
+    // version 2, the Winter Lights prize: red wool with a Nordic band, a cream cuff and bobble, ear flaps with plaits
+    const d = domeOver(f);
+    p.push(...knit(d.s, d.h), band(d.s * 0.98, d.s * 1.07, -0.06, 0.3, 16, WOOL.c), ball(0.34, WOOL.c, { y: d.h + 0.16, ...round }));
+    for (const s of [-1, 1]) {
+      p.push(ball(0.36, WOOL.r, { x: s * d.s * 1.0, y: -0.2, z: -0.02, sx: 0.32 * round.sx, sy: 1.05, sz: round.sz }));
+      for (let i = 0; i < 3; i++) p.push(ball(0.12 - i * 0.012, i % 2 ? WOOL.r : WOOL.c, { x: s * (d.s + 0.02), y: -0.62 - i * 0.17, z: 0.02, ...round }));
+    }
   } else if (hat === 'sun_bonnet') {
     const d = domeOver(f);
     p.push(geoPart(new THREE.SphereGeometry(1, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#F7C6D0', { sx: d.s, sy: d.h, sz: d.s }),

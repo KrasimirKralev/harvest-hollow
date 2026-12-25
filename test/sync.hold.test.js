@@ -132,7 +132,8 @@ test('a 15-plot drag stroke through the controller: every plot predicted at once
   }
   tiles.shift();                                          // 15 plots
   a.down(...tiles[0]);
-  for (const [x, z] of tiles.slice(1)) a.move(x, z);
+  // (v2, S1) a move queues, the frame predicts
+  for (const [x, z] of tiles.slice(1)) { a.move(x, z); a.frame(); }
   const predicted = tiles.filter(([x, z]) => Object.values(h.a.store.state.farm.objects).some((o) => o.def === 'plot' && o.x === x && o.z === z && o.crop?.def === 'wheat')).length;
   a.up(...tiles.at(-1));
   assert.equal(predicted, 15, 'every plot predicted while the stroke ran');

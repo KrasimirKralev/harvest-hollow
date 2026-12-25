@@ -34,8 +34,11 @@ const PLOT = 'home.0.0';
 const PLOTS = Array.from({ length: 16 }, (_, i) => `home.0.${i}`);
 const spent = (s) => s.farm.stats['coins.spent'] ?? 0;
 
+/** A farm that has harvested before: its Wheat takes its usual time (version 2, test/v2-first.rules.test.js). */
+const usedFarm = () => { const s = makeFarm(); s.farm.stats.cropsHarvested = 1; return s; };
+
 test('plant: pays the seed and stamps server time; the crop record is canonical', () => {
-  const s = makeFarm();
+  const s = usedFarm();
   const r = must(s, 'plant', { id: PLOT, crop: 'wheat' }, { now: T0 + 5 });
   assert.equal(spent(s), WHEAT.seed);
   assert.deepEqual(s.farm.objects[PLOT].crop, { def: 'wheat', plantedAt: T0 + 5, readyAt: T0 + 5 + WHEAT.growMs, by: 'p1',
@@ -210,7 +213,7 @@ test('harvest: a golden seed is a guaranteed blue ribbon (+1 unit)', () => {
 });
 
 test('harvest: Freshness window, timer boundaries with server grace and client grace 0', () => {
-  const s = makeFarm();
+  const s = usedFarm();
   must(s, 'plant', { ids: [PLOT, 'home.0.1'], crop: 'wheat' }, { now: T0 });
   const readyAt = T0 + WHEAT.growMs;
   assert.equal(run(s, 'harvest', { id: PLOT }, { now: readyAt - READY_GRACE_MS - 1 }).code, ERR.NOT_READY);

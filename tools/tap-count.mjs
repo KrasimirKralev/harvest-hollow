@@ -19,11 +19,11 @@
 // Without --lang the iPhone 13 runs in English and the 360 phone in Bulgarian (the audits' pairs); the default devices
 // add "iPhone 13 landscape" (English).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, SCREENS, sleep, parseArgs, startServer, farmDir, slotNames, reclaim, launch, openPage, loadFarm, settle } from './hud-audit.mjs';
 import { KnownDevices } from 'puppeteer-core';
+import { scratchDir } from './scratch-dir.mjs';
 
 // a phone on its side too (QA r1 P-11: the first Make needed a scroll in landscape); the notch is on a long side
 SCREENS['iPhone 13 landscape'] ??= { ...KnownDevices['iPhone 13 landscape'], safe: { top: 0, bottom: 21, left: 47, right: 47 } };
@@ -233,7 +233,7 @@ async function run(page, { slow, shots, tag, files }) {
     if (at) {
       await tapAt(page, at.x, at.y);
       await sleep(1200 * slow);
-      const seed = await settled(page, ['.seed-pop:not([hidden]) .sp-seed:not(.locked):not(.poor)'], {});
+      const seed = await settled(page, ['.seed-pop:not([hidden]) .ps-chip[data-crop]:not(.poor)', '.seed-pop:not([hidden]) .sp-seed:not(.locked):not(.poor)'], {});
       await shot('02-picker');
       if (seed) {
         await press(page, seed);
@@ -391,7 +391,7 @@ async function main() {
   const owners = path.resolve(args.owners || path.join(ROOT, '.scratch/box-save-1013'));
   const shots = args.shots ? path.resolve(args.shots) : null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-tap-count-'));
+  const tmp = scratchDir('hh-tap-count-');
   const errors = [];
   const files = [];
   const runs = [];
@@ -429,7 +429,6 @@ async function main() {
   } finally {
     await browser?.close().catch(() => {});
     await srv?.stop();
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
   const fails = [];
   for (const r of runs) {

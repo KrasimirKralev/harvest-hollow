@@ -7,7 +7,7 @@ import { allAreas } from '../public/js/i18n/catalogs.js';
 import * as I from '../public/js/i18n/index.js';
 import BG_NAMES from '../public/js/i18n/bg/names.js';
 import BG_TEXT from '../public/js/i18n/bg/text.js';
-import { CONTENT, PLACEABLES, RELICS } from '../shared/content/index.js';
+import { CONTENT, PLACEABLES, RELICS, machineOf } from '../shared/content/index.js';
 
 const PARAM = /\{([A-Za-z_$][\w$]*)(?::[\w-]+)?\}/g;
 /** Every {param} name in a catalog value (all plural / gender variants together). */
@@ -207,7 +207,7 @@ test('the Bulgarian names table: real content ids, a gender, the forms a sentenc
   for (const r of RELICS) ids.add(r.id);                 // the Acorn treasures (a list, not a Map): names with forms
   for (const [key, e] of Object.entries(table)) {
     const [fam, id] = key.includes(':') ? key.split(':') : [null, key];
-    assert.ok(fam ? CONTENT[fam]?.has?.(id) : ids.has(id), `names: '${key}' is not a content id`);
+    assert.ok(fam === 'machines' ? machineOf(id) : fam ? CONTENT[fam]?.has?.(id) : ids.has(id), `names: '${key}' is not a content id`);
     assert.ok(typeof e.name === 'string' && e.name, `${key}: name`);
     assert.ok(['m', 'f', 'n', 'pl'].includes(e.g), `${key}: gender`);
     if (e.unit) assert.ok(Array.isArray(e.unit) && e.unit.length === 2 && e.unit.every((u) => typeof u === 'string' && u), `${key}: unit [one, other]`);

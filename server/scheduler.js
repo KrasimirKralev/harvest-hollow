@@ -20,6 +20,8 @@
 export const MAX_DELAY = 60 * 60 * 1000;
 /** Never re-arm sooner than this for a type that is still due after a run (it is backing off). */
 const MIN_STUCK_DELAY = 1000;
+/** arm() runs what is due at most this many times before it calls the rules' two answers a disagreement. */
+const ARM_LOOKS = 4;
 
 export class Scheduler {
   /**
@@ -100,10 +102,14 @@ export class Scheduler {
     let now = this.clock.now();
     let due = this.nextDue(now);
     if (due <= now) {
-      // Due already (an action made something due at once, or the timer was late): run it now, then look again.
-      this.engine.runDue();
-      now = this.clock.now();
-      due = this.nextDue(now);
+      // Due already (an action made something due at once, or the timer was late): run it now, then look again. Things
+      // that come due a millisecond apart take one more look each; a stuck type leaves the loop to its back-off.
+      let looks = 0;
+      do {
+        this.engine.runDue();
+        now = this.clock.now();
+        due = this.nextDue(now);
+      } while (++looks < ARM_LOOKS && due <= now && this.engine.stuckUntil() === Infinity);
       if (due <= now) {
         // Still due: a type backing off in the engine waits for its back-off. Otherwise the rules' two answers
         // disagree for a moment (`>=` in one, `>` in the other): look again in a second, never an hour later.

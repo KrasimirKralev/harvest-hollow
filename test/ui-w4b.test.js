@@ -270,4 +270,7 @@ test('phone: a drip-fed system card folds into a chip; unlocks, invites and desk
   assert.equal(M.toasts.compactCard('unlock', { phone: true }), false);
   assert.equal(M.toasts.compactCard('card', { phone: true, urgent: true }), false);
   assert.equal(M.toasts.compactCard('loot', { phone: true }), false);
+  // version 2: a finished quest folds as well; on a desktop it keeps its card
+  assert.equal(M.toasts.compactCard('quest', { phone: true }), true);
+  assert.equal(M.toasts.compactCard('quest', { phone: false }), false);
 });

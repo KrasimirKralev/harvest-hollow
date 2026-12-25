@@ -26,7 +26,7 @@ export function createIdeasUi(S) {
         body.append(wrap);
         // the form's code comes with the first open: nobody pays for it at boot. A language switch mounts the card again:
         // the new form starts from what the last one held
-        lazyImport('ideas', () => import('../front/ideas.js')).then(({ ideaForm }) => {
+        lazyImport('ideas', () => import('../front/ideas.js'), true).then(({ ideaForm }) => {
           if (!wrap.isConnected) return;
           const f = ideaForm({ prefix: 'game-idea', farm: farm.id, draft: form?.draft() ?? null });
           form = f;

@@ -24,6 +24,56 @@ docker run -p 3000:3000 -v hh-data:/data harvest-hollow      # http://localhost:
 - **Run exactly one instance.** Farms live in this process's memory and on one volume; two instances would serve
   two different copies of a farm. Scale up (more memory), never out.
 
+## Docker Compose
+
+The same container on your own box, with the restart policy, the volume and the stop timeout written down
+([`docker-compose.yml`](docker-compose.yml)). From the repository root:
+
+```sh
+docker compose -f deploy/docker-compose.yml up -d --build      # start it: http://localhost:3000
+docker compose -f deploy/docker-compose.yml ps                 # "healthy" within half a minute
+docker compose -f deploy/docker-compose.yml logs -f            # one JSON object per line
+git pull && docker compose -f deploy/docker-compose.yml up -d --build      # update: the farms stay
+docker compose -f deploy/docker-compose.yml down               # stop and remove the container: the farms stay
+```
+
+- **Where the farms are**: the Docker volume `hh-data`, the one the `docker run` line above uses too (stop that container
+  first: one server per volume). `down -v` deletes the volume and every farm in it.
+- **Another port**: `HH_PORT=8080 docker compose ... up -d` (PowerShell: `$env:HH_PORT=8080; docker compose ... up -d`).
+- **Behind a reverse proxy or a tunnel** on the same box: start it with both `HH_TRUST_PROXY=1 HH_BIND=127.0.0.1`. The
+  first takes each player's address from the proxy (without it all players share one address and its limits); the second
+  publishes the port to this box only, because anyone who reached it past the proxy could write an `X-Forwarded-For` of
+  their own and dodge the limits. A `ufw` firewall does not close that door: Docker's published ports pass by it.
+- **The proxy is a container too**: put it on this project's network (`harvest-hollow_default`), send it to
+  `http://farm:3000` and publish no port here. In a file of your own (see the next point): `ports: !reset []` and
+  `HH_TRUST_PROXY: "1"`.
+- **To keep these three** (`HH_PORT`, `HH_BIND`, `HH_TRUST_PROXY`) for every later command, write them once, one
+  `NAME=value` a line, in `deploy/.env`: Compose reads it by itself.
+- **Every other setting** of the table below goes in a file of your own, so `git pull` never meets your changes. For
+  example, to keep a farm nobody visits for a year instead of 7 days, write `my-farm.yml` and add `-f my-farm.yml` after
+  the first `-f` in every command:
+
+  ```yaml
+  services:
+    farm:
+      environment:
+        HH_FARM_TTL_DAYS: "365"
+  ```
+
+- **Back up** the volume with the server stopped (the archive lands in the current folder; the last line starts it again):
+
+  ```sh
+  docker compose -f deploy/docker-compose.yml stop
+  docker run --rm -v hh-data:/data -v "${PWD}:/backup" --entrypoint tar harvest-hollow -czf /backup/hh-farms.tgz -C /data .
+  docker compose -f deploy/docker-compose.yml start
+  ```
+
+  To put a backup back, run the same three lines with this one in the middle. It replaces every farm on the volume:
+
+  ```sh
+  docker run --rm -v hh-data:/data -v "${PWD}:/backup" --entrypoint sh harvest-hollow -c "find /data -mindepth 1 -delete && tar -xzf /backup/hh-farms.tgz -C /data"
+  ```
+
 ## Environment
 
 | Variable | Default (image) | What it does |
@@ -152,9 +202,11 @@ with one farm or with 60 newly created farms loaded, so a new farm stays under t
 |---|---|
 | New farm (snapshot, meta, first backup) | ~14 KB |
 | Busy level 30 farm (85 KB snapshot + backups) | ~95 KB, up to ~200 KB with all 6 backups |
+| The copy version 2 keeps of a farm made before it (`backups/pre-rules-v16/`, once, never rotated) | up to ~170 KB (measured on a level 29 farm) |
 
 So a **512 MB** container holds the default 64 loaded farms with room to spare (~220 MB + 64 x 0.85 MB = ~275 MB);
-on **1 GB** raise `HH_MAX_LOADED` to 200-300. 500 stored farms need at most ~100 MB of volume.
+on **1 GB** raise `HH_MAX_LOADED` to 200-300. 500 stored farms need at most ~100 MB of volume, and up to
+~85 MB more for the copies of farms from before version 2 (they go with the farm when it is deleted).
 
 ## Caching and a CDN
 

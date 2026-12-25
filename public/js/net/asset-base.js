@@ -11,6 +11,7 @@
 //   assetPath(url)                  the inverse: the base stripped off a URL assetUrl() built
 //   assetIntegrity('/css/x.css')    the stylesheet's integrity value on a host page ('' elsewhere): ensureStylesheet()
 //                                   links a host stylesheet with it and crossOrigin 'anonymous'
+//   sheetUrl('/css/x.css')          the URL to link it by: the host's, or this server's with its version (#hh-css)
 //   fetchAsset(url, init?, fetcher?) fetch(url); a host file that fails (network error, 404, 5xx) is fetched again from
 //                                   this server's root path (the data fallback: the content gate guarantees the page's
 //                                   build is this server's build), and the host is reported failed
@@ -51,6 +52,19 @@ export function assetIntegrity(path) {
   }
   const key = typeof path === 'string' ? assetPath(path).split('?')[0] : '';
   return Object.hasOwn(sri, key) ? sri[key] : '';
+}
+
+let versions;
+/**
+ * The URL to link a stylesheet by ('/css/x.css'): on the host, or here with the version the server wrote into the page
+ * (#hh-css), so the cache answers for it on the next visit.
+ */
+export function sheetUrl(path) {
+  if (ASSET_BASE) return assetUrl(path);
+  if (versions === undefined) {
+    try { versions = JSON.parse(globalThis.document?.getElementById?.('hh-css')?.textContent || '{}') || {}; } catch { versions = {}; }
+  }
+  return typeof path === 'string' && Object.hasOwn(versions, path) ? `${path}?v=${versions[path]}` : path;
 }
 
 let failed = false;

@@ -44,7 +44,9 @@ export const STROKE_GAP_MS = 1000;
 export const STROKE_WAIT_MS = 5000;
 
 /** Card kinds that fold into a slim chip on a phone (wave 4b: system cards covered a third of the screen); a tap opens it. */
-export const COMPACT_KINDS = Object.freeze(new Set(['card']));
+// a finished quest is a chip too: its card lay over the field in the middle of a harvest; so is the one new thing of an
+// early level (version 2)
+export const COMPACT_KINDS = Object.freeze(new Set(['card', 'quest', 'new']));
 /** Does a card of `kind` fold into a chip here (phone: the phone layout query matches)? Pure. */
 export const compactCard = (kind, { phone = false, urgent = false } = {}) => Boolean(phone && !urgent && COMPACT_KINDS.has(kind));
 
@@ -85,7 +87,8 @@ function floorBoxes() {
   for (const el of document.getElementById('tray-wrap')?.children ?? []) if (el.id !== 'coach-slot') add(el);
   add(document.getElementById('toolbar'));
   add(document.getElementById('dock'));
-  for (const el of document.querySelectorAll('.seed-pop, .undo-chip')) add(el);
+  add(document.getElementById('touch-build'));
+  for (const el of document.querySelectorAll('.seed-pop, .undo-chip, .hud-bl .feed li')) add(el);   // (the partner's line and its "Thanks": QA r2 D-9)
   return out;
 }
 /** The top HUD a line must stay below: the buffs (Golden Hour), the bench chip, the duel chip. */
@@ -271,11 +274,15 @@ export function createToasts(S, errText) {
     if (!frame || !globalThis.matchMedia?.(LAYOUT_Q.land)?.matches) return null;
     const f = frame.getBoundingClientRect?.();
     if (!f || !(f.width > 0) || f.right < innerWidth - 4 || f.left < innerWidth / 4) return null;
+    return freeRoom(f.left);
+  }
+  /** The free farm of a phone on its side, up to `edge` (a sheet's left, else the buttons at the right). */
+  function freeRoom(edge = null) {
     let ins = null;
     try { ins = S.ui?.layout?.insets?.() ?? null; } catch { ins = null; }
     const bar = document.getElementById('toolbar');
     const left = Math.max(ins?.left ?? 0, shows(bar) ? bar.getBoundingClientRect().right : 0) + 12;
-    const right = f.left - 12;
+    const right = (edge ?? innerWidth - (ins?.right ?? 0)) - 12;
     if (right - left < 160) return null;
     return { left, right, top: (ins ? ins.top : 56) + 8 };
   }
@@ -335,6 +342,19 @@ export function createToasts(S, errText) {
       const p = besidePanel(frame, r.height);
       if (!p.band) { foot = p.y + r.height; beside = true; }
     }
+    // no room above it all (a phone on its side: the tools are as tall as the screen, and the line lay half off the top,
+    // over the level and the coins): the free farm beside the tools, as low as it goes (a card stands at its top), else its own place
+    if (foot - r.height < 8 && !beside) {
+      const free = globalThis.matchMedia?.(LAYOUT_Q.land)?.matches ? freeRoom() : null;
+      if (free) {
+        intoRoom(layer, free, zoomOf(layer));
+        const q = layer.getBoundingClientRect();
+        const y = footAbove(r.bottom, q.height, q.left, q.right, boxes) - q.height;
+        if (y > q.top) layer.style.top = `${Math.round(y / zoomOf(layer))}px`;
+        return true;
+      }
+      foot = r.bottom;
+    }
     if (foot !== r.bottom) layer.style.bottom = `${Math.round((innerHeight - foot) / zoomOf(layer))}px`;
     return beside;
   }
@@ -344,7 +364,18 @@ export function createToasts(S, errText) {
       layer.style.top = '';
       const r = layer.getBoundingClientRect();
       if (!r || !(r.width > 0)) return;
-      const top = topBelow(r.top, r.height, r.left, r.right, ceilingBoxes());
+      // (the goal chip of a phone too, unless a sheet lies over it: QA r2 R-5)
+      const chip = topPanel() ? null : document.querySelector('.tracker-chip-wrap');
+      const roof = [...ceilingBoxes(), ...(chip && shows(chip) ? [chip.getBoundingClientRect()] : [])];
+      let top = topBelow(r.top, r.height, r.left, r.right, roof);
+      // nor on the round buttons of a piece being placed (on its side a phone has them right there, QA r3 R3-5): under
+      // them, or over them when the screen ends there
+      const bar = document.getElementById('touch-build');
+      if (shows(bar)) {
+        const b = bar.getBoundingClientRect();
+        const under = topBelow(top, r.height, r.left, r.right, [...roof, b]);
+        top = under + r.height <= innerHeight - 8 ? under : Math.max(8, Math.min(top, b.top - 10 - r.height));
+      }
       if (top !== r.top) layer.style.top = `${Math.round(top / zoomOf(layer))}px`;
     });
   }
@@ -374,13 +405,16 @@ export function createToasts(S, errText) {
    */
   function placeColumn() {
     if (!box || typeof box.getBoundingClientRect !== 'function') return;
-    still(box, placeColumnNow);
+    // no line up: nothing to hold still, nothing to measure (every panel that opens or closes asks, and `still` made the
+    // browser lay the page out in the middle of the tap)
+    if (box.children.length) still(box, placeColumnNow); else placeColumnNow();
   }
   function placeColumnNow() {
     for (const k of ['marginTop', 'marginBottom', 'left', 'maxWidth']) box.style[k] = '';
     if (box.classList.contains('beside-sheet')) outOfRoom(box);
+    if (!box.children.length) return;
     let r = box.getBoundingClientRect();
-    if (!box.children.length || !r || !(r.width > 0)) return;
+    if (!r || !(r.width > 0)) return;
     const z = hudZoom();
     const frame = frameOf(topPanel());
     // L3-03: a non-modal sheet docked right on a phone on its side
@@ -400,7 +434,7 @@ export function createToasts(S, errText) {
     }
     if (r.top > innerHeight / 2) {
       const foot = footAbove(r.bottom, r.height, r.left, r.right, floorBoxes());
-      if (foot !== r.bottom) box.style.marginBottom = `${Math.round((r.bottom - foot) / z)}px`;
+      if (foot !== r.bottom && foot - r.height > 0) box.style.marginBottom = `${Math.round((r.bottom - foot) / z)}px`;
     } else {
       const top = topBelow(r.top, r.height, r.left, r.right, ceilingBoxes());
       if (top !== r.top) box.style.marginTop = `${Math.round((top - r.top) / z)}px`;
@@ -418,9 +452,15 @@ export function createToasts(S, errText) {
       const room = landRoom(frame);
       if (room) { intoRoom(layer, room, zoomOf(over.root)); return; }
       const r = layer.getBoundingClientRect();
-      const { y, band } = besidePanel(frame, r.height > 0 ? r.height : 48);
-      if (band && r.bottom <= bodyOf(frame).top - 4) return;
-      layer.style.top = `${Math.round(y / zoomOf(over.root))}px`;
+      const hgt = r.height > 0 ? r.height : 48;
+      const { y, band } = besidePanel(frame, hgt);
+      const stays = band && r.bottom <= bodyOf(frame).top - 4;
+      let top = stays ? r.top : y;
+      // a line with a button stands beside the panel too: this one goes over it, not on it (QA r3 R3-4)
+      const act = snacks?.children.length ? snacks.getBoundingClientRect() : null;
+      const lies = act?.width > 0 && overlaps({ left: r.left, right: r.right, top, bottom: top + hgt }, act);
+      if (lies) top = Math.max(4, act.top - 8 - hgt);
+      if (!stays || lies) layer.style.top = `${Math.round(top / zoomOf(over.root))}px`;
     });
   }
   /** Every line placed again (a panel opened or closed, a chip came up, the coach card changed step). */
@@ -451,13 +491,41 @@ export function createToasts(S, errText) {
     const ns = Object.values(S.store?.state?.players ?? {}).map((p) => p?.name).filter((n) => typeof n === 'string' && n.length > 1);
     if (!ns.length) return [text];
     const alt = ns.sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-    return String(text).split(new RegExp(`(?<![\\p{L}\\p{N}])(${alt})(?![\\p{L}\\p{N}])`, 'u'))
+    // the heart stays with its last word (it stood alone on a second line, QA r3 R3-6)
+    return String(text).replaceAll(' ♥', '\u00a0♥').split(new RegExp(`(?<![\\p{L}\\p{N}])(${alt})(?![\\p{L}\\p{N}])`, 'u'))
       .map((x, i) => (i % 2 ? h('span.tx-name', x) : x)).filter((x) => x !== '');
   }
   // QA r4 L4-01: a line with a button no press of mine raised (the crate, the partner's news) waits while a sheet
   // leaves it no place off its body (it lay on Sell), and shows as the sheet closes (60 s at most)
   const heldLines = [];
   let heldT = 0;
+
+  // ---- QA r2 S-6: a line keeps the end of the screen it came up at ----------------------------------------------------
+  // On a phone the column stands where the cards do, so with a card up the first line goes over the bar (.at-foot, css/
+  // mobile.css) and the lines after it too. A card that comes while a line stands at the top waits until it was read
+  // (LINE_WAIT_MS at most); the class used to follow the cards and threw the line across the screen in one frame.
+  const LINE_WAIT_MS = 8000;
+  const lineWait = [];                 // { id, go, at }
+  let lineT = 0;
+  const cardUp = () => Boolean(banners.querySelector('.unlock-banner, .rosette, .bloom-banner'));
+  const atTop = (el) => Boolean(el) && !el.classList.contains('at-foot');
+  const lineUp = () => isPhone() && ((box.children.length > 0 && atTop(box)) || (Boolean(noticeEl?.isConnected) && noticeEl.parentNode !== over?.root && atTop(noticeEl)));
+  const toFoot = () => { box.classList.add('at-foot'); noticeEl?.classList.add('at-foot'); };
+  /** `go` now, or once no line stands where the card goes. Returns a cancel. */
+  function afterLines(go, id = null) {
+    if (!lineUp()) { go(); return () => {}; }
+    const w = { id, go, at: performance.now() };
+    lineWait.push(w);
+    lineT ||= setInterval(() => {
+      const late = lineWait.length > 0 && performance.now() - lineWait[0].at >= LINE_WAIT_MS;
+      if (lineWait.length && lineUp() && !late) return;
+      clearInterval(lineT);
+      lineT = 0;
+      if (late && lineUp()) toFoot();
+      for (const x of lineWait.splice(0)) x.go();
+    }, 150);
+    return () => { const i = lineWait.indexOf(w); if (i >= 0) lineWait.splice(i, 1); };
+  }
   const pressed = () => /^(click|pointer|key|touch|mouse|submit|change|input)/.test(globalThis.event?.type ?? '')
     || Boolean(press && performance.now() - press.t < 1500);
   function onSheet(el) {
@@ -483,7 +551,7 @@ export function createToasts(S, errText) {
     for (const x of heldLines.splice(0)) show(...x.args);
   }
 
-  function show(source, { kind = 'info', iconId = null, ms = 3000, count = 0, action = null, code = null, raceLine = false } = {}) {
+  function show(source, { kind = 'info', iconId = null, ms = 3000, count = 0, action = null, code = null, raceLine = false, own = null } = {}) {
     // M4: a line the open panel would hide goes above the panels (an Undo line has its own layer there already)
     const above = !action && covers();
     const host = action ? snackLayer() : above ? overLayer().toasts : box;
@@ -508,7 +576,7 @@ export function createToasts(S, errText) {
     }
     const badge = iconId ? h('span.ti', icon(iconId, { size: 30 })) : h(`span.ti.${kind}`, { 'aria-hidden': 'true' }, KIND_GLYPH[kind] || 'i');
     const tx = h('span.tx', ...named(text));
-    const el = h(`div.toast${action ? '.has-act' : ''}`, { dataset: { text, kind } }, badge, tx, count > 1 ? h('span.count', `×${count}`) : null);
+    const el = h(`div.toast${action ? '.has-act' : ''}${own ? '.own' : ''}`, { dataset: { text, kind, ...(own ? { id: own } : {}) } }, badge, tx, count > 1 ? h('span.count', `×${count}`) : null);
     let actBtn = null;
     if (action) {
       el._act = action;
@@ -530,6 +598,7 @@ export function createToasts(S, errText) {
     };
     // over a panel a line sits on the panel's content: a tap on it sends it away at once (like an Undo line)
     if (above) el.addEventListener('click', () => { clearTimeout(el._t); remove(el); });
+    if (host === box && !box.children.length) box.classList.toggle('at-foot', cardUp());
     host.append(el);
     while (host.children.length > 3) host.firstElementChild.remove();
     if (action) placeSnacks(host, true);
@@ -538,7 +607,7 @@ export function createToasts(S, errText) {
     if (action && kind !== 'ok' && !pressed() && onSheet(host)) {
       el.remove();
       if (host.children.length) placeSnacks(host);
-      holdLine([source, { kind, iconId, ms, count, action, code, raceLine }]);
+      holdLine([source, { kind, iconId, ms, count, action, code, raceLine, own }]);
       return null;
     }
     watch();
@@ -560,13 +629,15 @@ export function createToasts(S, errText) {
     return el;
   }
 
+  /** `own`: an id: a line nobody pressed for (a prize is ready, the partner's news): on a phone it takes its turn; closeBanner(id) ends it. */
   function toast(codeOrText, opts = {}) {
-    const { by, kind, icon: iconId, ms, action, type } = opts;
+    const { by, kind, icon: iconId, ms, action, type, own } = opts;
+    if (own && !opts.now) { turn(() => toast(codeOrText, { ...opts, now: true }), own); return null; }
     const act = action && typeof action.fn === 'function' && action.label ? action : null;
     const state = S.store && S.store.state;
     const isCode = typeof codeOrText === 'string' && Object.hasOwn(ERR, codeOrText);
     const other = by && state && by !== S.store.pid && Object.hasOwn(state.players, by) ? state.players[by] : null;
-    if (isCode && other && RACE_CODES.has(codeOrText)) {
+    if (isCode && other && (RACE_CODES.has(codeOrText) || (codeOrText === ERR.PRICE && type === 'enrichSoil'))) {
       // a lost race: soft, warm, coalesced, and silent while a Together Combo runs (GDD §6.2 #6, §6.3)
       if (S.comboActive && S.comboActive()) return null;
       const now = performance.now();
@@ -587,18 +658,25 @@ export function createToasts(S, errText) {
     // a code is said from the code, so a language switch re-says it too
     const gone = isCode && Object.hasOwn(GONE_LINE, type) && GONE_LINE[type][0].has(codeOrText) ? GONE_LINE[type][1] : null;
     const said = gone ? () => t(gone) : () => errText(codeOrText);
-    const line = !isCode ? codeOrText : other ? () => t('toasts.wasHere', { text: said(), name: other.name }) : said;
+    // both pressed "Buy": the machine has its first (or next) tier and one of us paid for it (QA r2 D-6)
+    const bought = isCode && other && codeOrText === ERR.PRICE && type === 'buyMachine' ? opts.args?.id : null;
+    const line = !isCode ? codeOrText : bought ? () => t('toasts.bought', { name: other.name, thing: N(bought, 'machines') }) : other ? () => t('toasts.wasHere', { text: said(), name: other.name }) : said;
     return show(typeof line === 'function' ? line : String(line), { kind: kind || (isCode ? kindOf(codeOrText) : 'info'), iconId, ms: ms ?? 3000, action: act,
-      code: isCode ? codeOrText : null, raceLine: Boolean(isCode && other) });
+      code: isCode ? codeOrText : null, raceLine: Boolean(isCode && other), own });
   }
 
   let noticeEl = null;
+  let noticeAt = 0;
+  let noticeArgs = null;
   let heldNotice = null;               // a phone's non-urgent notice waiting for the open sheet to close (ux-phone#12)
   /** A longer line with OK (and an action): `text` and `action.label` may be functions that say them (a switch re-asks). */
   function notice(text, { action = null, ms = 15000, urgent = false } = {}) {
     // ux-phone#12: on a phone a notice over an open sheet covered its content (and Harvey's button): it waits
     if (!urgent && isPhone() && topPanel()) { heldNotice = [text, { action, ms, urgent }]; return null; }
+    if (!urgent && (onStage || (mute() && !pressed()))) { turn(() => notice(text, { action, ms, urgent }), null, true); return null; }
     if (noticeEl) noticeEl.remove();
+    noticeAt = performance.now();
+    noticeArgs = [text, { action, ms, urgent }];
     const close = () => { if (noticeEl === el) noticeEl = null; el.remove(); };
     const again = sayer(text);
     const actAgain = action ? sayer(action.label) : null;
@@ -612,6 +690,7 @@ export function createToasts(S, errText) {
       ok.textContent = t('common.ok');
     };
     // M4: over a panel that covers its spot, the notice goes above the panels
+    if (cardUp()) el.classList.add('at-foot');
     (covers() ? overLayer().root : document.getElementById('hud')).append(el);
     noticeEl = el;
     setTimeout(close, ms);
@@ -640,7 +719,8 @@ export function createToasts(S, errText) {
   const more = h('div.banner-more', { hidden: true, 'aria-hidden': 'true' });
   banners.append(more);              // the column's last item: under the cards, wherever they end
   // rosettes (ribbons, personal titles) share the column and leave on their own after a few seconds
-  const shown = () => banners.querySelectorAll('.unlock-banner:not(.leaving), .rosette').length;
+  const live = (host, sel) => [...(host?.querySelectorAll(sel) ?? [])].filter((x) => !x.classList.contains('leaving')).length;
+  const shown = () => live(banners, '.unlock-banner') + live(banners, '.rosette');
   /** Screen px from the column's top to just above the dock's round buttons (or the dock). */
   function room() {
     const top = banners.getBoundingClientRect().top;
@@ -655,15 +735,49 @@ export function createToasts(S, errText) {
     return tops.length ? Math.min(...tops) : innerHeight - 188;
   }
   const fits = () => banners.getBoundingClientRect().height <= room();
+  // ---- QA r3 T3-2: a phone has one voice ------------------------------------------------------------------------------
+  // After "Replant and feed" the star, the honours, two cards, "+3 more", a notice, two lines and the feed stood on the sown
+  // field at once: 64 % of an iPhone. What speaks by itself now comes one after another there: the star, the cards and honours
+  // in the order they were earned, then notices and lines; the feed's lines keep out of the way while any wait.
+  const TURN_MS = 300;
+  /** The longest one card or notice stands there while others wait. */
+  const TURN_LIFE_MS = 7000;
+  let turnT = 0;
+  let settle = -Infinity;              // a show just gave the stage back: the star it held comes first
+  const voice = () => shown() > 0 || performance.now() < settle || Boolean(noticeEl?.isConnected || live(snacks, '.toast.own') || document.body?.classList?.contains('celebrating'));
+  const mute = () => onStage || (isPhone() && (Boolean(topPanel()) || voice()));
+  /** `go` now, or when it is its turn (closeBanner(id) takes it back). */
+  function turn(go, id = null, ask = false) {
+    if (!mute() && !(isPhone() && waiting.length)) { go(); return; }
+    line({ id, go, ask });
+  }
+  /** One more in the queue: what somebody asks of me (`ask`) goes before what only tells me something. */
+  function line(x) {
+    if (x.id) { const i = waiting.findIndex((o) => o.id === x.id); if (i >= 0) waiting.splice(i, 1); }
+    waiting.splice(x.ask ? waiting.findLastIndex((o) => o.ask) + 1 : waiting.length, 0, x);
+    paintMore();
+  }
   function paintMore() {
-    more.hidden = waiting.length === 0;
+    const phone = isPhone();
+    more.hidden = waiting.length === 0 || (phone && !shown());
     more.textContent = waiting.length ? t('toasts.more', { n: waiting.length }) : '';
+    if (phone && waiting.length && !turnT) { turnT = setInterval(next, TURN_MS); turnT?.unref?.(); }
+    if (!waiting.length && turnT) { clearInterval(turnT); turnT = 0; }
+    document.getElementById('hud')?.classList?.toggle('in-turn', phone && waiting.length > 0);
     if (banners.lastElementChild !== more) banners.append(more);
   }
+  const say1 = (x) => { if (x.go) x.go(); else banner(x); };
   function next() {
-    while (waiting.length && shown() < MAX_BANNERS) {
+    if (isPhone()) {
+      // a notice was read by now; it has its OK, others wait
+      if (waiting.length && noticeEl?.isConnected && performance.now() - noticeAt > TURN_LIFE_MS) noticeEl.remove();
+      if (waiting.length && !mute()) say1(waiting.shift());
+      paintMore();
+      return;
+    }
+    while (waiting.length && !onStage && shown() < MAX_BANNERS) {
       const before = waiting.length;
-      banner(waiting.shift());
+      say1(waiting.shift());
       if (waiting.length >= before) break;             // it went back to the queue: no room yet
     }
     paintMore();
@@ -671,22 +785,42 @@ export function createToasts(S, errText) {
   function closeBanner(id) {
     const w = waiting.findIndex((x) => x.id === id);
     if (w >= 0) { waiting.splice(w, 1); paintMore(); }
+    const l = lineWait.findIndex((x) => x.id === id);
+    if (l >= 0) lineWait.splice(l, 1);
     const k = held.findIndex((x) => x.id === id);
     if (k >= 0) held.splice(k, 1);
     closers.get(id)?.();
+    const hl = heldLines.findIndex((x) => x.args[1]?.own === id);
+    if (hl >= 0) heldLines.splice(hl, 1);
+    for (const el of document.querySelectorAll?.(`.toast.own[data-id="${CSS.escape(id)}"]`) ?? []) { clearTimeout(el._t); remove(el); }
   }
 
   // ---- M4: cards held while a panel is open, released as it closes ----------------------------------------------------
   const held = [];
+  // v2: a show has the stage ("Bring it all in", its flight and its tally): a card waits for its end as for a panel's
+  let onStage = false;
+  function holdCards(on) {
+    onStage = on === true;
+    // a notice that is up steps back: it lay over the whole flight
+    if (onStage && isPhone() && noticeEl?.isConnected && !noticeArgs[1].urgent) {
+      const args = noticeArgs;
+      noticeEl.remove();
+      waiting.unshift({ id: null, go: () => notice(...args) });
+      paintMore();
+    }
+    if (!onStage) { settle = performance.now() + 200; release(); next(); }
+  }
   const PIP_KINDS = new Set(['quest', 'unlock', 'loot', 'golden', 'duet']);
   function hold(spec) {
     if (spec.id) { const i = held.findIndex((x) => x.id === spec.id); if (i >= 0) held.splice(i, 1); }
     held.push(spec);
-    if (PIP_KINDS.has(spec.kind ?? 'unlock')) pip(spec);
+    if (!onStage && PIP_KINDS.has(spec.kind ?? 'unlock')) pip(spec);
     return { el: null, close: () => { const i = held.indexOf(spec); if (i >= 0) held.splice(i, 1); } };
   }
   function release() {
-    if (topPanel() || !held.length) return;
+    if (onStage || topPanel() || !held.length) return;
+    // the card itself comes now: its pip would say the same twice (version 2)
+    pipEl?.remove();
     // in the order they were earned: the first slides in first (the column queues the rest as before)
     for (const spec of held.splice(0)) banner(spec);
   }
@@ -707,6 +841,24 @@ export function createToasts(S, errText) {
     el.style.left = `${(r.left + r.width / 2) / z}px`;
     el.style.top = `${(r.bottom - 4) / z}px`;
     overLayer().root.append(el);
+    // in the title's own band, between the title and the ✕ (over the title's end when it needs more): under the band it
+    // lay on the first line of the sheet. Whole on the screen, by its full width: it is still growing to it (pip-in)
+    const x = title === frame ? null : frame.querySelector('.hh-panel-close')?.getBoundingClientRect?.();
+    const end = x?.width > 0 ? x.left : globalThis.innerWidth;
+    const wide = () => (el.offsetWidth ?? 0) * z;
+    // too long for a phone's band it says what came in, then only how much; with no room for that either the card alone
+    // says it when this sheet closes: the title stays readable (QA r2 S-10, r3 T3-10)
+    const over = () => x && wide() > end - r.right - 16;
+    if (over() && reward) el.textContent = `✓ ${say(reward.name)}`;
+    const much = over() && reward ? say(reward.name).match(/\d[\d\s.,]*/) : null;
+    if (much) el.replaceChildren(`+${much[0].trim()} `, icon(reward.icon, { size: 16, alt: '' }));
+    if (over()) { el.remove(); return; }
+    const half = wide() / 2;
+    if (half > 0) {
+      const mid = x ? Math.min(r.right + 8 + half, end - 8 - half) : r.left + r.width / 2;
+      el.style.left = `${Math.max(half + 8, Math.min(globalThis.innerWidth - half - 8, mid)) / z}px`;
+      if (x) el.style.top = `${(r.top + (r.height - el.offsetHeight * z) / 2) / z}px`;
+    }
     pipEl = el;
     setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 300); }, 2600);
     signal('hh:pip', { kind: spec.kind ?? 'unlock' });
@@ -725,13 +877,20 @@ export function createToasts(S, errText) {
     releaseLines();
     // the last panel closed: a line it held above itself goes back to the HUD (left there, it lay on the phone bar)
     if (!topPanel() && box && over?.toasts?.children.length) {
+      if (!box.children.length) box.classList.toggle('at-foot', cardUp());
       for (const el of [...over.toasts.children]) if (!el.classList.contains('leaving')) box.append(el);
       outOfRoom(over.toasts);
     }
+    // so does a notice: left up there it lay on the dock (QA r1 CL-1)
+    if (!topPanel() && noticeEl && noticeEl.parentNode === over?.root) document.getElementById('hud').append(noticeEl);
     // L2-02: an Undo line raised inside the panel had the panel's HUD hidden under it; now the coach card shows again
     relayout();
     if (heldNotice && !topPanel()) { const [text, o] = heldNotice; heldNotice = null; notice(text, o); }
   });
+  function queue(spec) {
+    line(spec);
+    return { el: null, close: () => { const i = waiting.indexOf(spec); if (i >= 0) waiting.splice(i, 1); paintMore(); } };
+  }
   /**
    * A card in the right column. `ribbon`, `message`, `things[].name` and `actions[].label` may be functions that say them
    * (a language switch re-asks them; a plain string a catalog line made is said again by i18n `retell`).
@@ -740,9 +899,13 @@ export function createToasts(S, errText) {
     const { ttl = 9000, kind = 'unlock', id = null, onClose = null, urgent = false, ring = 0, over: atOnce = false } = spec;
     // M4: under an open panel a card waits for it to close; an urgent or `over` card (QA r1 L-01: a surprise just
     // opened) shows at once above it
-    const immediate = urgent || atOnce;
-    if (!immediate && topPanel()) return hold(spec);
+    // but not over a show: the tally counts what a crate held, and the card comes after it
+    const immediate = urgent || (atOnce && !onStage);
+    if (!immediate && (onStage || topPanel())) return hold(spec);
     if (!immediate && mustWait(spec)) return waitForStroke(spec);
+    // (the same card again takes its own place)
+    if (!immediate && isPhone() && voice() && !(id && banners.querySelector(`[data-id="${CSS.escape(id)}"]`))) return queue(spec);
+    if (lineUp()) { if (immediate) toFoot(); else return { el: null, close: afterLines(() => banner(spec), id) }; }
     let host = immediate && covers(banners) ? overLayer().banners : banners;
     const { ribbon: ribbonSrc, message: messageSrc, quote: quoteSrc, things, actions } = told(spec);
     const ribbon = say(ribbonSrc);
@@ -754,11 +917,7 @@ export function createToasts(S, errText) {
       const w = waiting.findIndex((x) => x.id === id);
       if (w >= 0) waiting.splice(w, 1);
     }
-    if (shown() >= MAX_BANNERS && !immediate) {
-      waiting.push(spec);
-      paintMore();
-      return { el: null, close: () => { const i = waiting.indexOf(spec); if (i >= 0) waiting.splice(i, 1); paintMore(); } };
-    }
+    if (shown() >= MAX_BANNERS && !immediate) return queue(spec);
     let timer = 0;
     let closed = false;
     const close = () => {
@@ -771,14 +930,20 @@ export function createToasts(S, errText) {
       setTimeout(() => { el.remove(); next(); }, 280);
     };
     const phone = !urgent && Boolean(globalThis.matchMedia?.(LAYOUT_Q.phone)?.matches);
-    const compact = compactCard(kind, { phone, urgent });
+    // in a queue every card is a chip (its title, "Tell me"): a tap opens it, the farm stays in sight (QA r3 T3-2)
+    const compact = compactCard(kind, { phone, urgent }) || (phone && !immediate && waiting.length > 0);
     let opened = false;
-    // the chip of a compact card: its title and "Tell me"; a tap opens the whole card in place
-    const chipTitle = h('span.card-chip-title', ribbon);
-    const chipMore = h('span.card-chip-more', t('toasts.tellMe'));
-    const chip = compact ? h('button.card-chip', { type: 'button', 'aria-expanded': 'false', 'aria-label': t('toasts.chipLabel', { ribbon }),
-      on: { click: (e) => { e.stopPropagation(); setOpen(true); } } },
-    h('span.card-chip-bulb', { 'aria-hidden': 'true' }, '💡'), chipTitle, chipMore) : null;
+    // the chip of a compact card: its title and "Tell me"; a tap opens the whole card in place. A card may bring its own
+    // chip words, { mark, title, more, label, fn }: a finished quest says which one; with `fn` a tap does it at once (v2)
+    const own = spec.chip ?? {};
+    const chipWords = () => ({ title: say(own.title) || say(ribbonSrc), more: say(own.more) || t('toasts.tellMe'),
+      label: say(own.label) || t('toasts.chipLabel', { ribbon: say(ribbonSrc) }) });
+    const cw = chipWords();
+    const chipTitle = h('span.card-chip-title', cw.title);
+    const chipMore = h('span.card-chip-more', cw.more);
+    const chip = compact ? h('button.card-chip', { type: 'button', ...(own.fn ? {} : { 'aria-expanded': 'false' }), 'aria-label': cw.label,
+      on: { click: (e) => { e.stopPropagation(); if (own.fn) { close(); own.fn(); } else setOpen(true); } } },
+    h('span.card-chip-bulb', { 'aria-hidden': 'true' }, say(own.mark) ?? '💡'), chipTitle, chipMore) : null;
     const ribbonText = h('span.ribbon-t', ribbon);
     const ribbonEl = h('div.ribbon', ring > 0 ? h('span.ring-timer', { 'aria-hidden': 'true', style: { '--d': `${ring}ms` } }) : null, ribbonText);
     const msgEl = message ? h('p.msg', message) : null;
@@ -813,9 +978,10 @@ export function createToasts(S, errText) {
       xBtn.setAttribute('aria-label', t('toasts.dismiss'));
       el.setAttribute('aria-label', label(r, m, q));
       if (chip) {
-        chip.setAttribute('aria-label', t('toasts.chipLabel', { ribbon: r }));
-        chipTitle.textContent = r;
-        chipMore.textContent = t('toasts.tellMe');
+        const w = chipWords();
+        chip.setAttribute('aria-label', w.label);
+        chipTitle.textContent = w.title;
+        chipMore.textContent = w.more;
       }
     };
     host.prepend(el);
@@ -842,7 +1008,8 @@ export function createToasts(S, errText) {
     }
     // on a phone a card covers a third of the farm: 10 s at most, a swipe sends it away (mobile QA M-10); an opened
     // compact chip stays until it is put away
-    const life = phone && ttl > PHONE_CARD_MS ? PHONE_CARD_MS : ttl;
+    const most = waiting.length ? TURN_LIFE_MS : PHONE_CARD_MS;
+    const life = phone && ttl > most ? most : ttl;
     if (phone) swipeAway(el, close);
     // an urgent card has a fixed window (the Duet's 3 s): hover must not stretch it past its meaning
     const arm = () => { clearTimeout(timer); if (life > 0 && !opened) timer = setTimeout(close, life); };
@@ -979,5 +1146,9 @@ export function createToasts(S, errText) {
     paintMore();
   });
 
-  return { toast, notice, banner, bloom, show, flushBanners: next, duetAsk, closeBanner };
+  /** Nothing speaks and nothing waits to: for a hello that can come any time. */
+  const quiet = () => !onStage && !voice() && !waiting.length && !held.length;
+  /** Take a line back at once (what `toast` gave), when what it said turned out not to be so. */
+  const drop = (el) => { clearTimeout(el._t); remove(el); };
+  return { toast, notice, banner, bloom, show, flushBanners: next, duetAsk, closeBanner, holdCards, afterLines, turn, quiet, drop };
 }

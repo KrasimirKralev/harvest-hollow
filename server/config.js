@@ -58,6 +58,9 @@ export function loadConfig(env = process.env) {
     host: env.HH_HOST || '0.0.0.0',
     dataDir: path.resolve(env.HH_DATA_DIR || path.join(ROOT, 'data')),
     dev: env.HH_DEV === '1',              // dev routes (time warp, drop) on loopback only; never in the unit
+    // the game's client as the committed chunks of public/dist (server/client-build.js): production only; HH_BUNDLE=off
+    // is the way back to the separate modules, HH_BUNDLE=on tries the chunks with the dev routes (e2e, tools/boot-perf)
+    bundle: env.HH_BUNDLE === 'on' || (env.HH_BUNDLE !== 'off' && env.HH_DEV !== '1'),
     tz,                                   // the farm's calendar zone (state.meta.tz, review-m0 #3) for a NEW farm
     tzExplicit: Boolean(env.HH_TZ),       // HH_TZ set: an existing save moves to `tz` too (else it keeps its zone)
     replayAnyway: env.HH_REPLAY_ANYWAY === '1',   // boot even if the journal does not replay fully (H2)

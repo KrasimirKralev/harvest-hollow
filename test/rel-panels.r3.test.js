@@ -152,10 +152,10 @@ test('P3-02: "New recipe" is a tag in the recipe\'s top row (in place of its emp
     assert.ok(got.starsElsewhere, `${l}: a recipe made before keeps its stars`);
     for (const x of got.text) assert.equal(x, l === 'en' ? 'New recipe' : 'Нова рецепта');
   }
-  // in flow and on one line; the fold triangle of an edge ribbon is not drawn in a row
+  // in flow and on one line; v2: a label is flat everywhere, no fold triangle is drawn at all
   assert.equal(winner('.pn-recipe-top .pn-ribbon', 'position')?.value, 'static');
   assert.equal(winner('.pn-recipe-top .pn-ribbon', 'white-space')?.value, 'nowrap');
-  assert.equal(winner('.pn-recipe-top .pn-ribbon::before', 'display')?.value, 'none');
+  assert.equal(winner('.pn-ribbon::before', 'content'), null);
 });
 
 // ---- P3-03: one free new order on the board, one row layout ------------------------------------------------------
@@ -375,8 +375,8 @@ test('P3-04/P3-05 siblings the P7 gate found at 360 BG: "място за 920", "
   // (a workshop's missing input), "20 ×" / "Ябълка" (the Barge's loaded crate)
   assert.equal(inBg(() => I.t('market.ladder.next', { n: 6, cap: 920 })), `Подобрение 6: място за${NBSP}920`);
   assert.equal(I.t('market.ladder.next', { n: 6, cap: 920 }), `Upgrade 6: room for${NBSP}920`);
-  assert.equal(inBg(() => I.t('farm.bld.needMore', { n: 2 })), `трябват още${NBSP}2`);
-  assert.equal(inBg(() => I.t('farm.bld.needMore', { n: 1 })), `трябва още${NBSP}1`);
+  assert.equal(inBg(() => I.t('farm.bld.needMore', { n: 2 })), `още${NBSP}2`);
+  assert.equal(inBg(() => I.t('farm.bld.needMore', { n: 1 })), `още${NBSP}1`);
   // the code that writes "N × name" or "name ×N" itself (a fallback with no catalog entry, a crate, a Fair entry)
   const bad = [];
   for (const f of fs.readdirSync(path.join(ROOT, 'public/js/ui/panels')).filter((x) => x.endsWith('.js'))) {

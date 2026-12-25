@@ -28,6 +28,16 @@ import dock from './en/dock.js';
 import cheer from './en/cheer.js';
 import feat from './en/feat.js';
 import boot from './en/boot.js';
+import v2Life from './en/v2-life.js';
+import v2rules from './en/v2-rules.js';
+import v2season from './en/v2-season.js';
+import v2Input from './en/v2-input.js';
+import v2Uicore from './en/v2-uicore.js';
+import v2Skin from './en/v2-skin.js';
+import v2Yard from './en/v2-yard.js';
+import v2Playui from './en/v2-playui.js';
+import v2Moments from './en/v2-moments.js';
+import v2First from './en/v2-first.js';
 
 /** [area, English catalog, Bulgarian loader] in load order. */
 export const AREAS = [
@@ -65,6 +75,18 @@ export const AREAS = [
   ['cheer', cheer, () => import('./bg/cheer.js')],
   ['feat', feat, () => import('./bg/feat.js')],
   ['boot', boot, () => import('./bg/boot.js')],
+  // version 2: one new area per lane (docs/agent-briefs/v2-scope.md section 3)
+  ['v2-life', v2Life, () => import('./bg/v2-life.js')],
+  ['v2-rules', v2rules, () => import('./bg/v2-rules.js')],
+  ['v2season', v2season, () => import('./bg/v2-season.js')],
+  ['v2-input', v2Input, () => import('./bg/v2-input.js')],
+  ['v2-uicore', v2Uicore, () => import('./bg/v2-uicore.js')],
+  ['v2-skin', v2Skin, () => import('./bg/v2-skin.js')],
+  // version 2, phase 2: Winter Lights, the merchant's wagon and Today (yard lane)
+  ['v2-yard', v2Yard, () => import('./bg/v2-yard.js')],
+  ['v2-playui', v2Playui, () => import('./bg/v2-playui.js')],
+  ['v2-moments', v2Moments, () => import('./bg/v2-moments.js')],
+  ['first', v2First, () => import('./bg/v2-first.js')],
 ];
 
 /**

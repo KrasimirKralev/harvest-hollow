@@ -45,7 +45,7 @@ async function bitmapOf(file) {
 
 export async function readPhoto(file) {
   try {
-    const { readQr } = await lazyImport('qr-read', () => import('./qr-read.js'));
+    const { readQr } = await lazyImport('qr-read', () => import('./qr-read.js'), true);
     const bmp = await bitmapOf(file);
     const w = bmp.width || bmp.naturalWidth;
     const h = bmp.height || bmp.naturalHeight;
@@ -99,7 +99,7 @@ export function scanCamera({ onText, onFail, doc = globalThis.document, nav = gl
   (async () => {
     let readQr;
     try {
-      ({ readQr } = await lazyImport('qr-read', () => import('./qr-read.js')));
+      ({ readQr } = await lazyImport('qr-read', () => import('./qr-read.js'), true));
       stream = await nav.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
       if (done) { close(); return; }
       video.srcObject = stream;

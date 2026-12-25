@@ -25,12 +25,13 @@
 // node_modules/axe-core (a dev dependency the lead adds), else the perf-a11y audit's copy in .scratch/rel-perf-a11y/.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { WebSocket } from 'ws';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -125,6 +126,7 @@ function ownerOf(target) {
 function serve(dataDir) {
   const env = { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: TZ, HH_HARNESS_MOCK: '1' };
   const proc = spawn(process.execPath, ['server/index.js'], { cwd: SERVE_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  endWithMe(proc);
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
@@ -136,7 +138,7 @@ function serve(dataDir) {
 
 /** A copy of the save (never the original): { dir, names, bench } (the first two-seat bench, for the partner). */
 function copySave(src, tag) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `hh-a11y-${tag}-`));
+  const dir = scratchDir(`hh-a11y-${tag}-`);
   if (!src) return { dir, names: {}, bench: null };      // --fresh: an empty data dir, a first-time player's farm
   fs.cpSync(path.resolve(ROOT, src), dir, { recursive: true });
   try {
@@ -255,7 +257,12 @@ async function measureIncomplete(page, dev, where, list) {
       const sc = e.closest('.hh-panel-scroll');
       if (!sc) return true;
       const b = sc.getBoundingClientRect();
-      return r.top >= b.top && r.bottom <= b.bottom - 40;
+      // version 2's sheet runs to the screen's edge, its fade with it (28 px and the home bar's room): never under 40
+      const foot = Math.max(40, sc.closest('.hh-panel')?.querySelector('.scroll-fade')?.offsetHeight ?? 0);
+      if (!(r.top >= b.top && r.bottom <= b.bottom - foot)) return false;
+      // under a sticky foot (the sell slip's button) the pixels are the button's, not the ground of these words
+      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      return !hit || hit.contains(e) || e.contains(hit);
     }), left).catch(() => []);
     const gone = seen.length ? seen : [left[0]];
     if (seen.length) out.push(...await pixelContrast(page, seen.join(', '), 160));
@@ -539,7 +546,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 try {
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new', protocolTimeout: 240000,
+    executablePath: chromePath(), headless: 'new', protocolTimeout: 240000,
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1400,900'],
   });
   for (const dev of args.data ? devices : []) {

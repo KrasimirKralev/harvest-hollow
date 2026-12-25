@@ -8,6 +8,8 @@
 //     x/z: integer tile (the ground hit, or the object's anchor tile when the hit lies outside its footprint);
 //     px/pz: float tile of the ground hit (cursor presence). On tiles, `land` is 'owned' | 'sale' | 'wild' and
 //     `expansion` names the live expansion for sale under the cursor (the controller opens its card).
+//   option (v2): solid(id, from, way) -> is the building itself hit, not only its box (shape-pick.js)? null: the box
+//     stands (small things). A plot seen past a roof's corner is the plot
 //   rayPick(ray, { proxies, animals }) -> { id, t } | null      pure part (tested)
 //   placeAt(ray, places) -> { place, args } | null              the nearest LIVE world place box the ray hits (wave 2:
 //     the Fair tent, the jetty and barge, the village, the restoration sites); a tile pick under it carries `place`
@@ -62,7 +64,7 @@ export function placeAt(ray, places = []) {
   return best;
 }
 
-export function createPicker(camera, { proxies = () => [], animals = () => [], ground = null, places = () => [] } = {}) {
+export function createPicker(camera, { proxies = () => [], animals = () => [], ground = null, places = () => [], solid = null } = {}) {
   const raycaster = new THREE.Raycaster();
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const hit = new THREE.Vector3();
@@ -75,7 +77,12 @@ export function createPicker(camera, { proxies = () => [], animals = () => [], g
     const pz = hit.z / TILE_M;
     const x = Math.floor(px);
     const z = Math.floor(pz);
-    const top = rayPick(raycaster.ray, { proxies: proxies(), animals: animals() });
+    let top = rayPick(raycaster.ray, { proxies: proxies(), animals: animals() });
+    // (v2) a plot under the finger, and only the box of a building before it, not its walls or roof: the plot
+    if (top && solid && state && !top.animal && !top.crate && !top.pet && solid(top.id, raycaster.ray.origin, raycaster.ray.direction) === false) {
+      const under = tileOwner(state, x, z);
+      if (under && under !== top.id && state.farm.objects[under]?.def === 'plot') top = null;
+    }
     // a farmer's pet (render-life lists them among the animal pickables as { id: 'pet:<owner>', pet: <owner> })
     // wave 4: `asleep` while it sleeps at night (the client may show a Zzz tooltip; a pat still wakes it)
     if (top && top.pet) return { kind: 'pet', owner: top.pet, x, z, px, pz, ...(top.asleep ? { asleep: true } : {}) };

@@ -23,4 +23,8 @@ merged and simplified for the game). CC0 1.0 needs no attribution; the authors a
 | Mini Market | Kenney | <https://kenney.nl/assets/mini-market> | CC0 1.0 |
 | Farm Animals Set | vertexcat | <https://vertexcat.itch.io/farm-animals-set> | CC0 1.0 |
 
+Self-made, no pack behind them (dedicated to the public domain, CC0 1.0): everything in `machines/` (tractor, feed cart,
+foreman's bench, tree shaker, merchant's wagon) and `winter/` (lantern post, snowmen, string lights, holiday tree, sleigh,
+ice rink, knitted hat), built from primitives by `tools/assets-v2.mjs`.
+
 The item and building icons in `public/assets/icons/` are rendered from these models by `tools/make-icons.mjs`.

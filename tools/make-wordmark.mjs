@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ART = path.join(ROOT, 'public', 'assets', 'art');
@@ -47,7 +48,7 @@ async function toWebp(page, png, q) {
 const written = [];
 let browser;
 try {
-  browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new', args: ['--no-sandbox', '--mute-audio'] });
+  browser = await puppeteer.launch({ executablePath: chromePath(), headless: 'new', args: ['--no-sandbox', '--mute-audio'] });
   const page = await browser.newPage();
   const manifestFile = path.join(ART, 'manifest.json');
   // edited as text: a JSON round trip would move the integer-like keys ("512", "128") and rewrite the whole file

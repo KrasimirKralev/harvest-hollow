@@ -14,14 +14,25 @@
 //   - <link rel="modulepreload"> for the static graph right after the import map: the module waterfall (depth ~8)
 //     becomes one parallel fetch. The page's own modulepreload links are dropped (unversioned, they would resolve
 //     modules before the map and load them twice under two URLs).
-//   - the entry script, stylesheets, icons and <img> get `?v=<content hash>` too. Preloads stay as they are (they
-//     must match the URL the CSS asks for).
+//   - the entry script, stylesheets, icons, <img>, <source>, and the font and painting preloads get `?v=<content hash>`
+//     too, and so do the relative url()s inside a stylesheet as this server serves it (sheet(), v2): the preload, the
+//     CSS and the cache name one URL, so a second visit asks for the page and nothing else. A stylesheet's own version
+//     covers the versions it names. The files on disk stay as they are (option 2's /b/ serves them raw: the prefix pins
+//     their pictures, and their integrity is the file's).
+//   - <script type="application/json" id="hh-css">: the versions of the stylesheets a page links later (net/asset-base.js).
 // Content hashes are cached by (size, mtime) and re-checked at every index.html request, so editing a file while
 // the server runs is picked up by the next page load (dev), never served stale from an immutable URL.
 //
 // Caching: a `?v=` URL is `immutable` when v is the file's current content hash, or for /assets/ files (their
 // manifests' content hashes, written by the asset tools); any other `?v=` (an old hash) revalidates. Unversioned game
 // files revalidate (`no-cache` + ETag). /vendor/three without a version: a week, as before.
+//
+// The bundled client (v2 S6; server/client-build.js, tools/build-client.mjs): with `bundle` (production: not HH_DEV, not
+// HH_BUNDLE=off) and a public/dist/ made of exactly these sources, the game page starts from /dist/main-<hash>.js: ~26
+// chunks instead of ~290 modules before the first frame. Everything above holds for a chunk as for a module (import map,
+// `?v=`, preloads, integrity, /b/<build>/); only the graph is read from the build's manifest instead of the sources. The
+// other pages (landing, privacy) keep their few modules. <meta name="hh-helper"> says that the helper is installed
+// (ui/harness/link.js): a page of chunks names no modules to tell it by.
 //
 // Asset packs (qa2 SV-03): a cold load asked for ~90 GLB and 87 OGG files one by one (HTTP/1.1, six at a time). Every
 // model family directory (public/assets/models/<family>/*.glb) and the Ogg sounds (public/assets/audio/*.ogg) is also
@@ -35,7 +46,10 @@
 //
 // Compression: js/mjs/json/css/html/svg/glb/wav and other text-like files of 1 KB and more are served gzip'ed
 // (`Vary: Accept-Encoding`) from an in-memory cache (zlib, no dependency), when the client accepts it, the request
-// has no Range, and gzip saves at least 10 %.
+// has no Range, and gzip saves at least 10 %. Browsers that also take brotli (over https only: Railway, the Funnel) get
+// that, 13-15 % smaller, once it is made: quality 9 costs seconds, so it is made one file at a time off the main thread,
+// for what a first visit loads right after the start (warm()) and for anything else after its first request; until then
+// they get the gzip body (v2 S6).
 //
 // Option 2 (release 1.0, docs/qa/release/option2.md D4-D9; server/asset-origin.js decides per request):
 //   - serveBuild(): GET/HEAD /b/<BUILD_HASH>/{public,shared,vendor/three}/<file> serves that file to any origin (CORS,
@@ -59,8 +73,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
+import { readClientBuild } from './client-build.js';
 
 const gzipAsync = promisify(zlib.gzip);
+const brotliAsync = promisify(zlib.brotliCompress);
+const BR_QUALITY = 9;
+const BR_CACHE_MAX = 48 * 1024 * 1024;
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const REVALIDATE = 'no-cache';
 export const VENDOR_CACHE = `public, max-age=${7 * 24 * 3600}`;
@@ -70,6 +88,9 @@ const GZ_CACHE_MAX = 96 * 1024 * 1024;
 /** Mount points, most specific first: URL prefix -> directory under the repo root. */
 const MOUNTS = [['/vendor/three/', 'node_modules/three/'], ['/shared/', 'shared/'], ['/', 'public/']];
 
+/** A stylesheet of public/css: served with its pictures and fonts versioned (StaticFiles.sheet). */
+const isSheet = (f) => f.prefix === '/' && f.abs.endsWith('.css') && path.basename(path.dirname(f.abs)) === 'css';
+
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 /** A pack URL (qa2 SV-03, above): /assets/packs/<id>.bin */
 const PACK_RE = /^\/assets\/packs\/([a-z0-9_-]+)\.bin$/;
@@ -77,6 +98,10 @@ const PACK_RE = /^\/assets\/packs\/([a-z0-9_-]+)\.bin$/;
 const PACK_INDEX_PATH = '/assets/packs/index.json';
 /** Option 2: /b/<build>/<repo path> (above). */
 const BUILD_RE = /^\/b\/([0-9a-f]{16})(\/.*)$/;
+/** The helper is installed when these are there (ui/harness/link.js asks the page). */
+const HELPER = ['/js/harness/bus.js', '/shared/mod/install.js'];
+/** A picture or font a stylesheet under public/css names, relative and unversioned (sheet() below). */
+const CSS_ASSET_RE = /url\(\s*(['"]?)\.\.(\/assets\/[^'")?#\s]+)\1\s*\)/g;
 /** The headers that let another origin use a static game file (and read its timing), on /b/ and versioned packs only. */
 function crossOrigin(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -230,16 +255,30 @@ const PROBE_LOADER = "(function(){try{if(/(?:^|;\\s*)hh_sri=1/.test(document.coo
   + "setTimeout(function(){f.remove()},20000)},4000)})})();";
 
 export class StaticFiles {
-  /** @param {{ root: string, log?: Console }} o */
-  constructor({ root, log = console }) {
+  /** @param {{ root: string, log?: Console, bundle?: boolean }} o */
+  constructor({ root, log = console, bundle = false }) {
     this.root = root;
     this.log = log;
     this.build = buildHash(root);
+    /** the bundled client { entry, chunks } the game page starts from, or null: the separate modules */
+    this.client = null;
+    if (bundle) {
+      const r = readClientBuild(root);
+      if (r.ok) this.client = r;
+      else log.warn?.('the bundled client is not used; serving the separate modules', { why: r.why });
+    }
     /** abs -> { size, mtimeMs, mtime, hash, gz?: Promise<Buffer|null>, gzLen } */
     this.files = new Map();
     this.gzBytes = 0;
+    /** brotli bodies waiting to be made: [{ of: the entry that keeps it (.br), read, text }] */
+    this.brQueue = [];
+    this.brBytes = 0;
+    this.brBusy = false;
     /** the last rendered index.html and what it depended on */
     this.page = null;
+    /** abs -> { raw, hash, deps, body, gz } a stylesheet as served (sheet()) */
+    this.sheets = new Map();
+    this.iconDir = path.join(root, 'public', 'assets', 'icons') + path.sep;
     /** id -> { v, body: Buffer, gz: Promise<Buffer|null> } built pack bodies (SV-03) */
     this.packBodies = new Map();
   }
@@ -339,11 +378,12 @@ export class StaticFiles {
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Cache-Control', v || res.locals.buildPinned ? IMMUTABLE : REVALIDATE);
         res.setHeader('Vary', 'Accept-Encoding');
-        res.setHeader('ETag', `"pack-${entry.v}${z ? '-gz' : ''}"`);
+        const br = z && !req.headers.range && accepts(req, 'br') ? this.brotliPack(entry) : null;
+        res.setHeader('ETag', `"pack-${entry.v}${br ? '-br' : z ? '-gz' : ''}"`);
         if (req.fresh) return res.status(304).end();
         const gz = Boolean(z) && !req.headers.range && acceptsGzip(req);
-        const body = gz ? z : entry.body;
-        if (gz) res.setHeader('Content-Encoding', 'gzip');
+        const body = br || (gz ? z : entry.body);
+        if (br || gz) res.setHeader('Content-Encoding', br ? 'br' : 'gzip');
         res.setHeader('Content-Length', body.length);
         return req.method === 'HEAD' ? res.end() : res.end(body);
       });
@@ -371,7 +411,7 @@ export class StaticFiles {
       const rest = m[2];
       const inner = rest.startsWith('/public/') ? rest.slice('/public'.length)
         : rest.startsWith('/shared/') || rest.startsWith('/vendor/three/') ? rest : null;
-      if (!inner || !/^\/(js|css|assets|shared|vendor\/three)\//.test(inner) || /\.html?$/i.test(inner)) return notFound();
+      if (!inner || !/^\/(js|dist|css|assets|shared|vendor\/three)\//.test(inner) || /\.html?$/i.test(inner)) return notFound();
       if (!PACK_RE.test(inner) && inner !== PACK_INDEX_PATH) {
         const f = fileOf(this.root, inner);
         if (!f || !this.info(f.abs)) return notFound();
@@ -447,10 +487,11 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
       return null;
     }
     if (c && c.gzLen) this.gzBytes -= c.gzLen;
+    if (c && c.br) this.brBytes -= c.br.length;
     // one digest per file read: the 12-hex content version and the integrity value (option 2) come from it
     const d = crypto.createHash('sha256').update(buf).digest();
     const e = { size: st.size, mtimeMs: st.mtimeMs, mtime: st.mtime, hash: d.toString('hex').slice(0, 12), sri: `sha256-${d.toString('base64')}`,
-      gz: null, gzLen: 0 };
+      gz: null, gzLen: 0, br: undefined };
     this.files.set(abs, e);
     return e;
   }
@@ -477,6 +518,104 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
     return e.gz;
   }
 
+  /**
+   * A stylesheet as this server serves it: `url('../assets/x.webp')` names `x.webp?v=<content hash>`. { hash, deps:
+   * [[abs, hash]] of what it names, body, gz }; hash covers both the sheet and what it names.
+   */
+  sheet(abs, e) {
+    const c = this.sheets.get(abs);
+    if (c && c.raw === e.hash && c.deps.every(([a, h]) => this.info(a)?.hash === h)) return c;
+    const deps = [];
+    const text = fs.readFileSync(abs, 'utf8').replace(CSS_ASSET_RE, (all, q, url) => {
+      const f = fileOf(this.root, url);
+      const x = f && this.info(f.abs);
+      if (!x) return all;
+      deps.push([f.abs, x.hash]);
+      return `url(${q}..${url}?v=${x.hash}${q})`;
+    });
+    const body = Buffer.from(text);
+    const s = { raw: e.hash, hash: deps.length ? sha(body).slice(0, 12) : e.hash, deps, body, gz: zlib.gzipSync(body, { level: 6 }) };
+    this.sheets.set(abs, s);
+    return s;
+  }
+
+  /**
+   * The version a page gives a file: its content hash, a stylesheet's with what it names. An icon has the version the game
+   * asks it with (the icon manifest's, render/icons.js), so the four in the page's top bar are not loaded twice.
+   */
+  versionOf(f, e) {
+    if (isSheet(f)) return this.sheet(f.abs, e).hash;
+    return (f.abs.startsWith(this.iconDir) && f.abs.endsWith('.png') && this.iconVersion()) || e.hash;
+  }
+
+  iconVersion() {
+    const abs = path.join(this.iconDir, 'manifest.json');
+    const e = this.info(abs);
+    if (e && this.icons?.of !== e.hash) {
+      let v = null;
+      try { v = JSON.parse(fs.readFileSync(abs, 'utf8')).hash || null; } catch { /* no manifest: the icons' own hashes */ }
+      this.icons = { of: e.hash, v };
+    }
+    return e ? this.icons.v : null;
+  }
+
+  /**
+   * The brotli body kept by `of` (a file entry, a stylesheet, a pack), or null while there is none; the first call
+   * queues it. `read()`: the raw bytes, `gzLen()`: what it has to beat.
+   */
+  brotli(of, read, { gzLen = () => Infinity, text = true } = {}) {
+    if (of.br !== undefined) return of.br;
+    of.br = null;
+    this.brQueue.push({ of, read, gzLen, text });
+    if (!this.brBusy) this.makeBrotli();
+    return null;
+  }
+
+  async makeBrotli() {
+    this.brBusy = true;
+    while (this.brQueue.length && this.brBytes < BR_CACHE_MAX) {
+      const { of, read, gzLen, text } = this.brQueue.shift();
+      try {
+        const raw = await read();
+        const P = zlib.constants;
+        const z = await brotliAsync(raw, { params: { [P.BROTLI_PARAM_QUALITY]: BR_QUALITY, [P.BROTLI_PARAM_LGWIN]: P.BROTLI_MAX_WINDOW_BITS,
+          [P.BROTLI_PARAM_SIZE_HINT]: raw.length, [P.BROTLI_PARAM_MODE]: text ? P.BROTLI_MODE_TEXT : P.BROTLI_MODE_GENERIC } });
+        if (z.length < Math.min(raw.length * 0.9, gzLen())) { of.br = z; this.brBytes += z.length; }
+      } catch (err) {
+        this.log.warn('brotli failed; the gzip body stays', { err: err.message });
+      }
+    }
+    this.brBusy = false;
+  }
+
+  /**
+   * Make the brotli bodies of what a first visit loads (the page's modules or chunks, its stylesheets, the model packs)
+   * a moment after the start, so the first visitor from outside has them.
+   */
+  warm({ afterMs = 3000 } = {}) {
+    const go = () => {
+      try {
+        const page = String(this.indexHtml()?.body ?? '');
+        const urls = [...page.matchAll(/<(?:link|script)\b[^>]*\b(?:href|src)="(\/(?:js|dist|css|shared|vendor)\/[^"?]+)/g)].map((m) => m[1]);
+        for (const u of new Set(urls)) {
+          const f = fileOf(this.root, u);
+          const e = f && this.info(f.abs);
+          if (!e || e.size < MIN_GZIP_BYTES) continue;
+          if (isSheet(f)) { const s = this.sheet(f.abs, e); this.brotli(s, () => s.body, { gzLen: () => s.gz.length }); } else this.brotliOf(f.abs, e);
+        }
+        for (const id of Object.keys(this.packIndex().index)) if (id !== 'audio') this.brotliPack(this.packBody(id, null));
+      } catch (err) {
+        this.log.warn('brotli: the first files could not be listed', { err: err.message });
+      }
+    };
+    const t = setTimeout(go, afterMs);
+    t.unref?.();
+    return () => clearTimeout(t);
+  }
+
+  brotliOf(abs, e) { return this.brotli(e, () => fs.promises.readFile(abs), { gzLen: () => e.gzLen || Infinity, text: path.extname(abs) !== '.glb' }); }
+  brotliPack(p) { return p ? this.brotli(p, () => p.body, { text: false }) : null; }
+
   /** Keep the gzip cache under GZ_CACHE_MAX (oldest entries first, never `keep`). */
   trim(keep) {
     for (const [abs, e] of this.files) {
@@ -492,7 +631,7 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
   cacheControl(query, urlPath, file, e, pinned = false) {
     if (pinned) return IMMUTABLE;                              // /b/<build>/...: the path pins the content (option 2)
     const v = typeof query.v === 'string' ? query.v : null;
-    if (v && (v === e.hash || (file.prefix === '/' && urlPath.startsWith('/assets/')))) return IMMUTABLE;
+    if (v && (v === this.versionOf(file, e) || (file.prefix === '/' && urlPath.startsWith('/assets/')))) return IMMUTABLE;
     if (v) return REVALIDATE;                                    // an old hash: the newest file, revalidated
     return file.prefix === '/vendor/three/' ? VENDOR_CACHE : REVALIDATE;
   }
@@ -501,7 +640,7 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
   versioned(url) {
     const f = fileOf(this.root, url);
     const e = f && this.info(f.abs);
-    return e ? `${url}?v=${e.hash}` : url;
+    return e ? `${url}?v=${this.versionOf(f, e)}` : url;
   }
 
   /**
@@ -509,6 +648,7 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
    * literal specifier). Returns { all: Map<url, abs>, statics: Set<url>, bare: Map<spec, url> }.
    */
   graph(entry, imports) {
+    if (this.client && entry === `/dist/${this.client.entry}`) return this.chunkGraph();
     const all = new Map();
     const statics = new Set();
     const bare = new Map();
@@ -539,6 +679,20 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
     return { all, statics, bare };
   }
 
+  /** graph() of the bundled client, from its manifest. */
+  chunkGraph() {
+    const { entry, chunks } = this.client;
+    const all = new Map(Object.keys(chunks).map((n) => [`/dist/${n}`, path.join(this.root, 'public/dist', n)]));
+    const statics = new Set();
+    for (const q = [entry]; q.length;) {
+      const n = q.pop();
+      if (statics.has(`/dist/${n}`)) continue;
+      statics.add(`/dist/${n}`);
+      q.push(...chunks[n].imports);
+    }
+    return { all, statics, bare: new Map() };
+  }
+
   /**
    * index.html as served (see the header), or null when public/index.html is missing. Memoized per input.
    * `name`: another page under public/ rendered the same way (the multi-farm landing page, server/multi.js).
@@ -554,8 +708,16 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
     const memo = key === 'index.html|||' ? this.page : this.pages?.get(key);
     if (memo && memo.hash === me.hash && memo.deps.every(([a, h]) => { const e = this.info(a); return e && e.hash === h; })) return memo;
     let html = fs.readFileSync(abs, 'utf8');
+    if (this.client && name === 'index.html') html = html.replace('src="/js/main.js"', () => `src="/dist/${this.client.entry}"`);
     const deps = [];
     const dep = (a) => { const e = this.info(a); if (e) deps.push([a, e.hash]); return e; };
+    /** `url?v=…` of a root path that is a file, itself and what it names in the deps; else null. */
+    const versioned = (url) => {
+      const f = fileOf(this.root, url);
+      const e = f && dep(f.abs);
+      if (e && isSheet(f)) deps.push(...this.sheet(f.abs, e).deps);
+      return e ? `${url}?v=${this.versionOf(f, e)}` : null;
+    };
     // the host variant's URL of a root path: the repo's layout under the build prefix (see the header)
     const toAsset = (u) => (u.startsWith('/shared/') || u.startsWith('/vendor/three/') ? `${base}${u}` : `${base}/public${u}`);
     const local = (u) => u.startsWith('/') && !u.startsWith('//');
@@ -622,21 +784,21 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
         const f = fileOf(this.root, url);
         const e = f && dep(f.abs);
         if (!e) return all;
-        if (!base || (rel && rel !== 'stylesheet')) return `${attr}=${q}${url}?v=${e.hash}${q}`;
+        if (!base || (rel && rel !== 'stylesheet')) return `${attr}=${q}${versioned(url)}${q}`;
         const at = toAsset(url);
         if (/^script$/i.test(el)) return `${attr}=${q}${at}${q} integrity="${e.sri}"`;
         if (rel === 'stylesheet') return `${attr}=${q}${at}${q} integrity="${e.sri}" crossorigin="anonymous"`;
         return `${attr}=${q}${at}${q}`;
       });
     });
-    if (base) {
-      // the font and painting preloads and the <picture> sources: the same URL the CSS (relative url()s) and the
-      // <img> ask for, on the host
-      html = html.replace(/<link\b[^>]*\brel=["']preload["'][^>]*>/gi, (tag) => tag.replace(/\bhref=(["'])(\/[^"'?#]*)\1/i,
-        (all, q, url) => (fileOf(this.root, url) && this.info(fileOf(this.root, url).abs) ? `href=${q}${toAsset(url)}${q}` : all)));
-      html = html.replace(/<(source|img)\b[^>]*\bsrcset=[^>]*>/gi, (tag) => tag.replace(/\bsrcset=(["'])([^"']*)\1/i, (all, q, set) =>
-        `srcset=${q}${set.split(',').map((part) => part.trim().replace(/^(\/[^\s?#]*)/, (u) => (local(u) ? toAsset(u) : u))).join(', ')}${q}`));
-    }
+    // the font and painting preloads and the <picture> sources: the same URL the CSS (relative url()s) and the <img> ask
+    // for, on the host, or here with its version (the inline script of index.html preloads the picker's painting itself)
+    const picture = (u) => (base ? toAsset(u) : versioned(u) ?? u);
+    html = html.replace(/<link\b[^>]*\brel=["']preload["'][^>]*>/gi, (tag) => tag.replace(/\bhref=(["'])(\/[^"'?#]*)\1/i,
+      (all, q, url) => (fileOf(this.root, url) && this.info(fileOf(this.root, url).abs) ? `href=${q}${picture(url)}${q}` : all)));
+    html = html.replace(/<(source|img)\b[^>]*\bsrcset=[^>]*>/gi, (tag) => tag.replace(/\bsrcset=(["'])([^"']*)\1/i, (all, q, set) =>
+      `srcset=${q}${set.split(',').map((part) => part.trim().replace(/^(\/[^\s?#]*)/, (u) => (local(u) ? picture(u) : u))).join(', ')}${q}`));
+    if (!base) html = html.replace("'/assets/art/welcome.webp'", (all) => `'${picture('/assets/art/welcome.webp')}'`);
     // the asset packs (SV-03): their index rides in the game page; a changed model re-renders it (deps). Another page
     // (the multi-farm landing page) loads no models: no index there (it was 5.7 KB of the front door's 10 KB gzip)
     let meta = `<meta name="hh-build" content="${this.build}">`;
@@ -652,7 +814,18 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
       meta += `\n  <script type="application/json" id="hh-sri">${JSON.stringify(css)}</script>`;
       meta += `\n  <script>${watchdog(base)}</script>`;
     }
+    if (!base) {
+      // the stylesheets this page does not link yet, with their versions (net/asset-base.js sheetUrl)
+      const css = {};
+      for (const f of this.cssFiles()) {
+        if (html.includes(`href="${f.url}?v=`)) continue;
+        const at = versioned(f.url);
+        if (at) css[f.url] = at.slice(at.indexOf('=') + 1);
+      }
+      if (Object.keys(css).length) meta += `\n  <script type="application/json" id="hh-css">${JSON.stringify(css)}</script>`;
+    }
     if (name === 'index.html') {
+      if (HELPER.every((u) => { const f = fileOf(this.root, u); return f && this.info(f.abs); })) meta += '\n  <meta name="hh-helper" content="1">';
       const packs = this.packIndex();
       deps.push(...packs.deps);
       // the host page names the index on the host instead of carrying it (the page budget; net/packs.js loads it)
@@ -744,17 +917,31 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
       const ext = path.extname(file.abs).toLowerCase();
       if (!COMPRESSIBLE.has(ext)) return next();
       res.setHeader('Vary', 'Accept-Encoding');
+      if (isSheet(file) && !res.locals.buildPinned) {
+        const s = this.sheet(file.abs, e);
+        const br = accepts(req, 'br') ? this.brotli(s, () => s.body, { gzLen: () => s.gz.length }) : null;
+        const z = br || (acceptsGzip(req) && s.gz.length < s.body.length * 0.9 ? s.gz : null);
+        res.type(ext);
+        res.setHeader('Cache-Control', cc);
+        res.setHeader('ETag', `"${s.hash}${br ? '-br' : z ? '-gz' : ''}"`);
+        if (req.fresh) return res.status(304).end();
+        if (z) res.setHeader('Content-Encoding', br ? 'br' : 'gzip');
+        res.setHeader('Content-Length', (z || s.body).length);
+        return req.method === 'HEAD' ? res.end() : res.end(z || s.body);
+      }
       if (e.size < MIN_GZIP_BYTES || req.headers.range || !acceptsGzip(req)) return next();
       this.gz(file.abs, e).then((z) => {
         if (!z || res.headersSent) return next();
+        const br = accepts(req, 'br') ? this.brotliOf(file.abs, e) : null;
+        const body = br || z;
         res.type(ext);
         res.setHeader('Cache-Control', cc);
         res.setHeader('Last-Modified', e.mtime.toUTCString());
-        res.setHeader('ETag', `"${e.hash}-gz"`);
+        res.setHeader('ETag', `"${e.hash}-${br ? 'br' : 'gz'}"`);
         if (req.fresh) return res.status(304).end();
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Content-Length', z.length);
-        return req.method === 'HEAD' ? res.end() : res.end(z);
+        res.setHeader('Content-Encoding', br ? 'br' : 'gzip');
+        res.setHeader('Content-Length', body.length);
+        return req.method === 'HEAD' ? res.end() : res.end(body);
       }, next);
       return undefined;
     };
@@ -762,11 +949,13 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
 }
 
 /** True when the request accepts gzip (q > 0). */
-export function acceptsGzip(req) {
+export const acceptsGzip = (req) => accepts(req, 'gzip');
+/** True when the request accepts this encoding (q > 0; brotli only by its name: never for a bare `*`). */
+export function accepts(req, want) {
   const ae = String(req.headers['accept-encoding'] || '');
   return ae.split(',').some((part) => {
     const [enc, ...params] = part.trim().split(';');
-    if (enc.trim().toLowerCase() !== 'gzip' && enc.trim() !== '*') return false;
+    if (enc.trim().toLowerCase() !== want && (enc.trim() !== '*' || want === 'br')) return false;
     const q = params.map((x) => x.trim()).find((x) => x.startsWith('q='));
     return !q || Number(q.slice(2)) > 0;
   });

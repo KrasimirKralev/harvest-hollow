@@ -24,17 +24,19 @@
 //   collectTray {id | ids}        finished goods into the Barn (paused at 2 x capacity: they wait in the tray)
 //   upgradeSlot {id}              one more slot (coins only, applies at once)
 import {
-  defOf, lookup, recipeOf, feedOf, classMembers, recipesOf, itemOf, COOP, MARKET,
+  defOf, lookup, recipeOf, feedOf, classMembers, recipesOf, itemOf, COOP,
 } from '../../content/index.js';
 import { ERR, SOFT } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
 import { objectOf } from '../grid.js';
 import { sortedKeys } from '../order.js';
 import {
-  intake, consume, available, unkept, keptOf, stockOf, overflowOf, barnCap, mulBp, levelOf, starsOf, masteryEffects,
-  startCutBp, cutMs, planBatch, targetsOf, oneTarget, MAX_BATCH, proofDeed, rewardSlots, playerPerk,
+  intake, consume, available, unkept, keptOf, mulBp, levelOf, starsOf, masteryEffects,
+  startCutBp, cutMs, planBatch, targetsOf, oneTarget, MAX_BATCH, proofDeed, rewardSlots, playerPerk, PRICE_SEEN,
 } from '../economy.js';
 import { payCode, pay } from './decor.js';
+import { strokeRoom, autoSell } from '../auto-sale.js';
+import { firstStepMs } from '../first-steps.js';
 
 const STROKE = { id: V.opt(V.objId), ids: V.opt(V.list(V.objId, MAX_BATCH)) };
 const isBuilding = (o) => Boolean(o) && defOf(o.def)?.kind === 'building';
@@ -54,13 +56,14 @@ export const FEED_VALUABLE_MUL = 10;
  * needs no confirm for recipes, GDD §6.3). Feeds take ingredient CLASSES: the cheapest live member first, skipping
  * kept units, items marked "not for feed" (§3.3) and, unless `valuable`, members worth more than FEED_VALUABLE_MUL x
  * the feed's V, so a missing crop never blocks feeding and a valuable one is never burned without a confirm.
+ * `spare(state, item)` (version 2): the units it may touch; the Foreman passes what is neither kept nor reserved.
  */
-export function inputsFor(state, r, { valuable = false } = {}) {
+export function inputsFor(state, r, { valuable = false, spare = null } = {}) {
   if (r.inputs) {
-    for (const [item, n] of Object.entries(r.inputs)) if (available(state, item) < n) return null;
+    for (const [item, n] of Object.entries(r.inputs)) if ((spare ?? available)(state, item) < n) return null;
     return { ...r.inputs };
   }
-  return feedWalk(state, r, { valuable }).take;
+  return feedWalk(state, r, { valuable, spare }).take;
 }
 
 /**
@@ -73,13 +76,13 @@ export function inputsFor(state, r, { valuable = false } = {}) {
  *   why   null (usable) | 'noFeed' (marked "not for feed") | 'valuable' (worth more than FEED_VALUABLE_MUL x the feed's
  *         value: only with a RESERVED confirm) | 'kept' (every unit is under Keep N) | 'none' (nothing left to take)
  */
-export function feedWalk(state, r, { valuable = false } = {}) {
+export function feedWalk(state, r, { valuable = false, spare = null } = {}) {
   const take = {};
   let short = false;
   const classes = r.classes.map(({ cls, qty }) => {
     let need = qty;
     const members = classMembers(cls).map((item) => {
-      const free = Math.max(0, unkept(state, item) - (take[item] ?? 0));
+      const free = Math.max(0, (spare ?? unkept)(state, item) - (take[item] ?? 0));
       const row = { item, have: available(state, item), keep: keptOf(state, item).n, free, take: 0, why: null };
       if (state.farm.noFeed[item]) row.why = 'noFeed';
       else if (!valuable && (itemOf(item)?.sell ?? 0) > FEED_VALUABLE_MUL * (r.sell ?? 0)) row.why = 'valuable';
@@ -113,15 +116,15 @@ function queueCode(state, a) {
 }
 
 /** Append a queue item for `r` (inputs consumed now; time fixed now: mastery ★2, Golden Hour). */
-function enqueue(tx, ctx, id, r, { slow = false, pair = null, valuable = false } = {}) {
+export function enqueue(tx, ctx, id, r, { slow = false, pair = null, valuable = false, spare = null } = {}) {
   const o = tx.get(['farm', 'objects', id]);
-  const take = inputsFor(tx.state, r) ?? (valuable ? inputsFor(tx.state, r, { valuable }) : null);
+  const take = inputsFor(tx.state, r, { spare }) ?? (valuable ? inputsFor(tx.state, r, { valuable }) : null);
   for (const item of sortedKeys(take)) consume(tx, item, take[item]);
   const last = o.queue.at(-1);
   const s = Math.max(ctx.now, last ? last.e : ctx.now);
   // the queuer's Artisan perk: own queued items 5 % quicker (M2), a time cut like the others (50 % floor)
   const cut = startCutBp(tx.state, r.id, ctx.now) + playerPerk(tx.state, ctx.pid, 'artisan', 'queueTimeBp');
-  const e = s + cutMs(r.ms * (slow ? 2 : 1), cut);
+  const e = s + (firstStepMs(tx.state, r.id, ctx.rules) ?? cutMs(r.ms * (slow ? 2 : 1), cut));
   const k = o.qn ?? 0;
   const q = { r: r.id, s, e, by: ctx.pid, in: take, k };
   if (slow) q.slow = true;
@@ -129,6 +132,7 @@ function enqueue(tx, ctx, id, r, { slow = false, pair = null, valuable = false }
   const queue = [...o.queue, q];
   tx.set(['farm', 'objects', id, 'qn'], k + 1);
   tx.set(['farm', 'objects', id, 'queue'], queue);
+  if (o.last !== r.id) tx.set(['farm', 'objects', id, 'last'], r.id);      // version 2: "Same again" (machines.js)
   tx.del(['farm', 'objects', id, 'rcpt']);
   const ev = { e: 'queued', id, building: o.def, recipe: r.id, by: ctx.pid, endsAt: e, k };
   if (slow) ev.slow = true;
@@ -273,9 +277,8 @@ export function trayItemOf(state, o, q, made, ctx, id) {
   return { item: r.id, qty: r.out * (double ? 2 : 1) + (second ? r.out : 0), double, xp };
 }
 
-function planCollect(state, a, ctx) {
-  const room = mulBp(barnCap(state), MARKET.barn.overflowMulBp);
-  let held = stockOf(state) + overflowOf(state);
+export function planCollect(state, a, ctx) {
+  const room = strokeRoom(state);
   const how = {};
   const r = planBatch(targetsOf(a), (id) => {
     const o = objectOf(state, id);
@@ -284,15 +287,12 @@ function planCollect(state, a, ctx) {
     let full = false;
     for (const q of o.queue) {
       if (q.e > ctx.now + ctx.grace) break;
-      if (held >= room) { full = true; break; }
-      held += trayItemOf(state, o, q, o.made + n, ctx, id).qty;
+      const t = trayItemOf(state, o, q, o.made + n, ctx, id);
+      if (room.full(t.item)) { full = true; break; }
+      room.add(t.item, t.qty);
       n++;
     }
-    let compost = 0;
-    if ((o.ready ?? 0) > 0) {
-      if (held >= room) full = true;
-      else { compost = o.ready; held += compost; }
-    }
+    const compost = o.ready ?? 0;                       // a supply (version 2): it always has room
     if (n === 0 && compost === 0) return full ? ERR.STORAGE_FULL : ERR.NOT_READY;
     how[id] = { n, compost };
     return null;
@@ -307,6 +307,7 @@ export const collectTray = {
     return planCollect(state, a, ctx).code;
   },
   apply(tx, a, ctx) {
+    const from = tx.events.length;
     const { ok, how } = planCollect(tx.state, a, ctx);
     for (const id of ok) {
       const o = tx.get(['farm', 'objects', id]);
@@ -342,6 +343,7 @@ export const collectTray = {
           xp: 0, double: false, first: false, maker: 'sys' });
       }
     }
+    autoSell(tx, ctx, from);
   },
 };
 
@@ -378,7 +380,7 @@ export function grantRewardSlots(tx, buildingId) {
 }
 
 export const upgradeSlot = {
-  schema: { id: V.objId },
+  schema: { id: V.objId, max: V.opt(PRICE_SEEN) },
   check(state, a, ctx) {
     const o = objectOf(state, a.id);
     if (!isBuilding(o)) return ERR.NOT_FOUND;

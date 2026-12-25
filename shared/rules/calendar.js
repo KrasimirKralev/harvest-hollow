@@ -8,7 +8,13 @@
 const DAY_MS = 86_400_000;
 const fmt = new Map();
 
+// One action asks for the day of its own instant hundreds of times (every goal of every event: 17 % of a stroke over
+// 100 animals), so the last answer of each zone is kept. Same instant, same zone, same answer.
+const lastParts = new Map();
+
 function parts(now, tz) {
+  const last = lastParts.get(tz);
+  if (last && last.now === now) return last.out;
   let f = fmt.get(tz);
   if (!f) {
     f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric' });
@@ -16,6 +22,7 @@ function parts(now, tz) {
   }
   const out = { year: 0, month: 0, day: 0 };
   for (const p of f.formatToParts(now)) if (p.type in out) out[p.type] = Number(p.value);
+  lastParts.set(tz, { now, out });
   return out;
 }
 

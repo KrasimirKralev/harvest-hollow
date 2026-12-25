@@ -213,7 +213,9 @@ export default async ({ pages, sleep, shot: rawShot, port }) => {
   step('16 plots planted by two drag strokes each', planted === 16, `${planted}/16, coins ${s.farm.wallet.coins}`);
   await shot('planted');
 
-  // ---- 4. warp; A harvests with the Sickle (strokes), B with the Hand -------------------------------------------
+  // ---- 4. warp; A harvests with the Sickle (strokes: bare soil after it), B with the Hand (version 2: its stroke sweeps,
+  //      harvest and the same seed again) ---------------------------------------------------------------------------------
+  const cycle = Object.fromEntries(plots.map((p) => [p.id, s.farm.objects[p.id].cycle]));
   const readyAt = Math.max(...plots.map((p) => s.farm.objects[p.id].crop?.readyAt ?? 0));
   await warpTo(readyAt);
   await shot('ripe', A);
@@ -224,14 +226,19 @@ export default async ({ pages, sleep, shot: rawShot, port }) => {
   await Promise.all([idle(A), idle(B)]);
   await sleep(800);
   s = await st(A);
-  step('every plot harvested; Wheat in the Barn', plots.every((p) => !s.farm.objects[p.id].crop), `wheat ${inv(s, 'wheat')}`);
+  const cut = plots.filter((p) => s.farm.objects[p.id].cycle > cycle[p.id]).length;
+  step('every plot harvested; Wheat in the Barn', cut === 16 && inv(s, 'wheat') > 0, `${cut}/16, wheat ${inv(s, 'wheat')}`);
+  const sown = rows.map((r) => r.filter((p) => s.farm.objects[p.id].crop?.def === 'wheat').length);
+  step("the Sickle left bare soil, the Hand's sweep planted Wheat again", sown[0] + sown[1] === 0 && rows.slice(2).every((r, i) => sown[i + 2] === r.length), `planted a row: ${sown.join(', ')}`);
   await shot('harvested');
   await dismiss(A); await dismiss(B);
 
-  // ---- 4b. the naming chip (1.0 M1a: after the first harvest), the farm is named together ----------------------------
-  await waitFor(A, () => Boolean(document.querySelector('.coach-name')), null, 6000).catch(() => {});
-  const chip = await A.click('.coach-name').then(() => true, () => false);
-  step('the naming chip came after the first harvest', chip);
+  // ---- 4b. "Name your farm" (1.0 M1a: after the first harvest; version 2: behind her "⋯" while the field is the lesson,
+  //      a chip on a later step), the farm is named together ------------------------------------------------------------
+  const nameDoor = () => { const c = document.querySelector('.coach-name') ?? document.querySelector('.coach-menu .coach-item'); return c && /Name your farm/.test(c.textContent) ? c : null; };
+  await waitFor(A, `Boolean((${nameDoor})())`, null, 6000).catch(() => {});
+  const chip = await A.evaluate(`(() => { const c = (${nameDoor})(); c?.click(); return Boolean(c); })()`);
+  step('"Name your farm" is offered after the first harvest', chip);
   await sleep(700);
   if (!(await A.evaluate(() => window.__hh.ui.panels.isOpen('naming')))) await A.evaluate(() => window.__hh.ui.nameFarm?.());
   await sleep(500);
@@ -297,6 +304,8 @@ export default async ({ pages, sleep, shot: rawShot, port }) => {
     await Promise.all([idle(A), idle(B)]);
     await dismiss(A); await dismiss(B);
   }
+  // the dock gets its Orders button with level 2, a moment after the level itself
+  await waitFor(A, () => document.querySelector('[data-dock="orders"]')?.getClientRects().length > 0, null, 8000).catch(() => {});
   await A.click('[data-dock="orders"]').catch(() => {});
   await waitFor(A, () => window.__hh.ui.panels.isOpen('orders'), null, 4000).catch(() => {});
   await sleep(700);

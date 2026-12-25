@@ -713,7 +713,9 @@ function nowCandidates(state, pid, now, r, add) {
       || GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]))[0]?.[0] ?? 'fields';
     const n = r.kinds.get(dom) ?? r.ready;
     const target = groupTarget(r, dom);
-    add({ slot: 'now', kind: 'collect', ref: dom, ...said(msg(`feat.r.collect.${dom}`, { n: int(n) })),
+    // only Pines left in the orchard: they are chopped, there is no fruit to pick
+    const says = dom === 'orchard' && target?.tool === 'axe' ? 'timber' : dom;
+    add({ slot: 'now', kind: 'collect', ref: dom, ...said(msg(`feat.r.collect.${says}`, { n: int(n) })),
       domain: dom, need: n, total: r.ready, ...(target ? { target } : {}) }, 10);
   }
   for (const [id, o] of [...r.giants].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {

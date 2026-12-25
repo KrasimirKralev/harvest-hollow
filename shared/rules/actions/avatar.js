@@ -4,13 +4,15 @@
 //
 //   setAvatar {body?, hair?, hairColor?, skin?, top?, bottom?, hat?}   merges into my look (at least one field).
 //                        Ids come from content's AVATAR_LOOKS when it publishes the catalog (else any lower-case id);
-//                        colours are '#rrggbb'. BAD_ARGS otherwise; ALREADY_DONE when nothing changes.
+//                        colours are '#rrggbb'. BAD_ARGS otherwise; ALREADY_DONE when nothing changes; LOCKED for a
+//                        festival hat the farm has not won (version 2, event-view.js hatOpen).
 //
 // State: `players[pid].avatar = null | { body?, hair?, hairColor?, skin?, top?, bottom?, hat? }` (null = the slot's
 // default look; the renderer already reads `avatar.body`: 'farmer_a' | 'farmer_b').
 import * as C from '../../content/index.js';
 import { ERR } from '../../net/protocol.js';
 import { V } from '../schema.js';
+import { hatOpen } from '../event-view.js';
 
 /** The look fields and what each holds. */
 export const AVATAR_IDS = Object.freeze(['body', 'hair', 'hat']);
@@ -45,6 +47,7 @@ export const setAvatar = {
       const v = AVATAR_COLORS.includes(k) ? a[k].toUpperCase() : a[k];
       if (!avatarValueOk(k, v)) return ERR.BAD_ARGS;
     }
+    if (a.hat !== undefined && !hatOpen(state, a.hat)) return ERR.LOCKED;
     const cur = state.players[ctx.pid]?.avatar ?? {};
     return keys.every((k) => cur[k] === (AVATAR_COLORS.includes(k) ? a[k].toUpperCase() : a[k])) ? ERR.ALREADY_DONE : null;
   },

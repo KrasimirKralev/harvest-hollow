@@ -41,6 +41,7 @@ import { ERR } from '../../../shared/net/protocol.js';
 import * as questsR from '../../../shared/rules/actions/quests.js';
 import { goals as rulesGoalsFn, togetherHalf, halfMsg, halvesOf, needsPartner } from '../../../shared/rules/goals.js';
 import { taskLabelMsg, msg as rmsg } from '../../../shared/rules/goal-text.js';
+import { beautyOrderBp } from '../../../shared/rules/actions/beauty.js';
 import { stepWords } from '../../../shared/rules/actions/tutorial.js';
 import * as tutorialMod from './tutorial.js';
 import { chainArt } from './chains.js';
@@ -60,12 +61,14 @@ export const journalTabOf = (q) => {
 export const storyArgs = (g) => ({ tab: journalTabOf(g && g.id ? CONTENT.quests.get(g.id) : null), focus: g?.id ?? null });
 import { h, icon, svgIcon, fmtDuration, kv, touchPlayer } from './dom.js';
 import { softCopy } from './dialogs.js';
-import { nextUnlocks, PHONE_Q } from './hud.js';
+import { nextUnlocks, unlockIcon, PHONE_Q } from './hud.js';
 import { TOOL_CONTENT } from './toolbar.js';
 import { treasures, savingOf, relicIcon } from './panels/w4b-rules.js';
 import { landUnits, unitOwned, landFamily } from './panels/w5-rules.js';
 import { hasIcon } from '../render/icons.js';
 import { localSaving } from './panels/w4b.js';
+import { beat } from './beat.js';
+import { placesOf, goalSpots, whereText } from './where.js';
 
 /** A content name for a card: the Bulgarian ref when the names table has one, else the English the code holds. */
 const nm = (id, en, family) => (nameEntry(id, family) ? N(id, family) : en);
@@ -162,26 +165,18 @@ const withNumbers = (g, sub) => {
 
 /**
  * An order card's sub line: what it asks and pays, "39 Potatoes, 10 Cabbage +2 more · 28,990 coins" (QA2 UI-09: the
- * golden order card had no sub line at all). Pure.
+ * golden order card had no sub line at all). `bonusBp`: what the farm's beauty adds on top (orderFill). Pure.
  */
-export function orderLine(order) {
+export function orderLine(order, bonusBp = 0) {
   if (!order || !order.items) return '';
   const ids = sortedKeys(order.items);
   const words = ids.slice(0, 2).map((id) => qty(id, order.items[id], { family: 'items' })).join(', ');
   const line = ids.length > 2 ? t('goals.tr.order.more', { list: words, n: ids.length - 2 }) : words;
-  return Number.isSafeInteger(order.coins) && order.coins > 0 ? t('goals.tr.order.pay', { line, coins: order.coins }) : line;
+  return Number.isSafeInteger(order.coins) && order.coins > 0 ? t('goals.tr.order.pay', { line, coins: order.coins + Math.floor((order.coins * bonusBp) / 10_000) }) : line;
 }
 
-/** The Goal Tracker re-ranks at most every RANK_MS (qa2 CL-06: goals() costs 4-25 ms on an L25 farm). */
+/** The Goal Tracker re-ranks at most every RANK_MS (qa2 CL-06: goals() costs 4-25 ms on an L25 farm); ui/beat.js keeps it. */
 export const RANK_MS = 500;
-/**
- * When to re-rank after a change: 0 = on the next animation frame (the last ranking is RANK_MS old: a click's card
- * updates at once), else the ms to wait for one trailing ranking (a stroke's later frames, the partner's burst). Pure.
- * @param {{ rankedAt: number, now: number }} o
- */
-export function rankWait({ rankedAt, now }) {
-  return Math.max(0, Math.min(RANK_MS, rankedAt + RANK_MS - now));
-}
 
 /** rules-goals' { now, soon, big } -> tracker cards with icons, progress and targets. Pure. */
 export function cardsFromGoals(res, state, pid, now) {
@@ -201,6 +196,7 @@ export function cardsFromGoals(res, state, pid, now) {
         const animal = at && g.ref === 'barnyard'
           ? Object.values(state.farm.objects).find((o) => o.home === ruleTarget.id && Number.isSafeInteger(o.readyAt) && o.readyAt <= now) : null;
         card.icon = at ? (at.crop ? at.crop.def : animal ? animal.def : at.def) : 'basket';
+        card.domain = g.domain;
         card.sub = card.sub || tr(ruleTarget && ruleTarget.tool === 'axe' ? 'feat.tr.handAxe'
           : (touchPlayer() ? 'feat.tr.handTouch' : 'feat.tr.hand'));
         break;
@@ -248,7 +244,7 @@ export function cardsFromGoals(res, state, pid, now) {
       case 'order': case 'help':
         card.icon = 'order_board';
         card.target = { panel: 'orders', args: { slot: g.ref } };
-        card.sub = card.sub || orderLine(state.farm.orders?.slots?.[g.ref]?.order);
+        card.sub = card.sub || orderLine(state.farm.orders?.slots?.[g.ref]?.order, beautyOrderBp(state, now));
         break;
       case 'almanac':
         card.glyph = 'book';
@@ -302,8 +298,8 @@ export function cardsFromGoals(res, state, pid, now) {
       }
       case 'level': {
         const level = levelFromXp(state.farm.xp);
-        const bring = nextUnlocks(level, 1)[0];
-        card.icon = bring && bring.level === level + 1 ? bring.id : 'xp';
+        const bring = nextUnlocks(level, 1, state.farm.machines)[0];
+        card.icon = bring && bring.level === level + 1 ? unlockIcon(bring) : 'xp';
         // past L40 the rules word the card as the Legacy level and what it pays (GDD §5.9 "no empty levels, ever")
         const legacy = g.msg ? g.msg.key === 'goals.r.level.legacy' : /^Legacy level /.test(String(g.text || ''));
         card.title = legacy ? title : tr('goals.tr.reach', { n: level + 1 });
@@ -491,11 +487,11 @@ export function localGoals(state, pid, now) {
   // SOON: the next level and the first thing it brings
   const from = xpForLevel(level);
   const to = xpForLevel(level + 1);
-  const bring = nextUnlocks(level, 1)[0];
+  const bring = nextUnlocks(level, 1, state.farm.machines)[0];
   const xp = Math.max(0, to - state.farm.xp);
   goals.push({ slot: 'soon', title: tr('goals.tr.local.reach', { n: level + 1 }),
     sub: bring && bring.level === level + 1 ? tr('goals.tr.local.xpBrings', { xp, thing: bring.name }) : tr('goals.tr.xpToGo', { n: xp }),
-    icon: bring && bring.level === level + 1 ? bring.id : 'xp', progress: (state.farm.xp - from) / Math.max(1, to - from),
+    icon: bring && bring.level === level + 1 ? unlockIcon(bring) : 'xp', progress: (state.farm.xp - from) / Math.max(1, to - from),
     target: { panel: 'journal', args: { tab: 'stats' } } });
   // BIG: the next piece of land, else the priciest unlocked building the farm does not have yet
   // wave 5: land is bought by parcel (several old pieces together) where the build sells parcels
@@ -669,6 +665,29 @@ export function createTracker(S) {
   const shown = new Map();        // card kind -> last time shown (GDD §5.1 novelty: "not shown in the last 10 min")
   const recentKinds = (now) => [...shown.entries()].filter(([, t]) => now - t < 600_000).map(([k]) => k);
 
+  /**
+   * "Harvest 29 crops" says where (v2): with more than one place to go the NOW card names the biggest one not looked at yet;
+   * a tap flies there and the card turns to the next. What was picked meanwhile is no place any more.
+   */
+  const been = new Map();         // kind and domain -> the places already flown to
+  function withPlace(g, state, now) {
+    const spots = g.slot === 'now' && !g.target?.act ? goalSpots(state, g, now) : null;
+    const places = spots ? placesOf(spots) : [];
+    if (places.length < 2) return g;
+    const id = `${g.kind}:${g.domain ?? ''}`;
+    let went = been.get(id);
+    let i = places.findIndex((p) => !went?.has(p.key));
+    if (i < 0) { been.delete(id); went = null; i = 0; }
+    const p = places[i];
+    return { ...g, sub: g.kind === 'collect' ? whereText(state, places, i) : g.sub, place: { id, key: p.key },
+      target: { ...g.target, tile: { x: p.x, z: p.z } } };
+  }
+  function flownTo(place) {
+    if (!been.has(place.id)) been.set(place.id, new Set());
+    been.get(place.id).add(place.key);
+    soon();
+  }
+
   /** The pids online now (this player always; the partner per the HUD's presence): goals() opts.online (D2). */
   const onlinePids = (state) => Object.keys(state.players).filter((p) => p === store.pid || Boolean(S.hud?.isOnline?.(p)));
   /** True while Grandma's coach card is on screen (ui-shell's tutorial.js coachVisible(), else its instance). */
@@ -722,6 +741,7 @@ export function createTracker(S) {
     } else if (t.tile) {
       view.focus(t.tile.x, t.tile.z);
       S.tutorial?.flash({ x: t.tile.x, z: t.tile.z });
+      if (g.place) flownTo(g.place);
       // QA r2 S2-07 (ui-shell's patch; fbp#3, jde#9): a plant card hands the Hand its crop, so the next drag across the
       // empty plots plants a row (a bare Hand panned the camera and planted nothing)
       const crop = t.tool === 'seed' && t.crop && cropOf(t.crop) ? t.crop : null;
@@ -781,7 +801,11 @@ export function createTracker(S) {
     on: { click: () => setDrop(!box.classList.contains('m-open')) } },
   h('span.slot-tag', { 'aria-hidden': 'true' }), chipArt, chipTitle, chipMore, h('span.chev', { 'aria-hidden': 'true' }, '▾'));
   box.before(h('div.tracker-chip-wrap', chip));
+  let today = null;                 // (v2) the day's little things lead the chip's list: ui.today (panels/yard.js)
   function setDrop(open) {
+    today?.remove();
+    today = open ? ui.today?.card(() => setDrop(false)) ?? null : null;
+    if (today) box.prepend(today);
     box.classList.toggle('m-open', open);
     chip.setAttribute('aria-expanded', String(open));
     if (!open) { restWrap.classList.remove('open'); restSum.setAttribute('aria-expanded', 'false'); }
@@ -958,6 +982,7 @@ export function createTracker(S) {
     if (save && !goals.some((g) => g.kind === 'relic' && (g.id === save.id || g.target?.args?.focus === save.id))) goals.push(save);
     // release 1.0 (M1b, M29): while Grandma speaks, the NOW card is her step (one voice)
     goals = withNowPriority(goals, coachSpeaks() ? coachCard(state, store.pid, now) : null);
+    goals = goals.map((g) => withPlace(g, state, now));
     for (const g of goals) shown.set(g.kind || g.slot, now);
     const seen = kv.get(seenKey(), null);
     const first = seen === null;
@@ -1030,8 +1055,9 @@ export function createTracker(S) {
     }
     // minimal DOM moves: an unchanged card is never re-inserted (that would replay its slide-in animation)
     const live = new Set(els);
-    for (const el of [...box.children]) if (!live.has(el) && el !== foot) el.remove();
-    els.forEach((el, k) => { if (box.children[k] !== el) box.insertBefore(el, box.children[k] || null); });
+    for (const el of [...box.children]) if (!live.has(el) && el !== foot && el !== today) el.remove();
+    const lead = today?.parentNode === box ? 1 : 0;   // (v2) the Today line stays on top of the chip's open list
+    els.forEach((el, k) => { if (box.children[k + lead] !== el) box.insertBefore(el, box.children[k + lead] || null); });
     const kept = new Set([...els, ...goalEls, ...storyEls]);
     for (const [k, el] of cardEls) if (!kept.has(el)) cardEls.delete(k);
     const nowEl = goalEls[0]?._el;
@@ -1063,17 +1089,9 @@ export function createTracker(S) {
     }
   }, true);
 
-  let raf = 0;
-  let trail = null;
-  let rankedAt = -Infinity;
-  const run = () => { raf = 0; rankedAt = performance.now(); render(); };
-  const soon = () => {
-    if (raf) return;
-    const wait = rankWait({ rankedAt, now: performance.now() });
-    if (wait === 0) { clearTimeout(trail); trail = null; raf = requestAnimationFrame(run); return; }
-    if (!trail) trail = setTimeout(() => { trail = null; if (!raf) raf = requestAnimationFrame(run); }, wait);
-  };
-  for (const t of ['objects', 'xp', 'wallet', 'quests', 'expansions', 'orders', 'inventory', 'challenge', 'ribbons', 'mastery', 'players', 'wishlist', 'relics']) store.subscribe(t, soon);
+  // the ranking is the HUD's dearest draw: it goes last in the beat, after the act is on the screen, at most twice a second
+  const { soon } = beat.on({ store, priority: 5, every: RANK_MS, draw: render,
+    topics: ['objects', 'xp', 'wallet', 'quests', 'expansions', 'orders', 'inventory', 'challenge', 'ribbons', 'mastery', 'players', 'wishlist', 'relics'] });
   // "Save for this" in the Acorn shop (this browser's choice) shows at once
   window.addEventListener('hh-saving', soon);
   clearInterval(timer);

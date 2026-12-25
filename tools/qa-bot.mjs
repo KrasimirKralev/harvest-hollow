@@ -22,7 +22,7 @@ import {
 } from '../shared/content/index.js';
 import { goals } from '../shared/rules/goals.js';
 import { ACTIONS } from '../shared/rules/index.js';
-import { available, stockOf, overflowOf, barnCap, canIntake, unkept } from '../shared/rules/economy.js';
+import { available, stockOf, overflowOf, suppliesCount, barnCap, canIntake, unkept } from '../shared/rules/economy.js';
 import { producers, canMake, fillable } from '../shared/rules/orders-board.js';
 import { taskProgress, questReady, isAdult, isStateTask } from '../shared/rules/actions/quests.js';
 import { canPlace, occupantsOf, capacityOf } from '../shared/rules/grid.js';
@@ -309,7 +309,7 @@ function wantsOf(S, v, pid, now) {
   }
   // 3c. growth: the Barn upgrade and the next land want Planks (and Crates); the land also wants its proof tasks done
   const nb = CONTENT.barn.find((b) => b.n === (S.farm.barn ?? 0) + 1);
-  if (nb && v.L >= nb.unlock && stockOf(S) + overflowOf(S) >= barnCap(S) * 0.6) {
+  if (nb && v.L >= nb.unlock && stockOf(S) + overflowOf(S) + suppliesCount(S) >= barnCap(S) * 0.6) {
     if (nb.planks > 0) need('planks', nb.planks, 'Barn upgrade');
     if (nb.crates > 0) need('wooden_crate', nb.crates, 'Barn upgrade');
   }
@@ -419,9 +419,11 @@ export function candidates(S, now, pid, ctx = {}) {
   const dom = ctx.dom ?? {};
 
   // -- the Barn ------------------------------------------------------------------------------------------------------
-  const held = stockOf(S) + overflowOf(S);
+  // supplies do not take Barn room since version 2, but the bot still tidies up and grows its Barn by all it keeps: its
+  // thresholds (0.5, 0.6, 0.9 of the Barn) were set on that number, and moving them would move every pacing gate
+  const held = stockOf(S) + overflowOf(S) + suppliesCount(S);
   if (held >= barnCap(S) * 0.9 || !canIntake(S)) {
-    if (surplusOf(S, now).length) push({ type: 'sellSurplus', args: {}, prio: 98, why: 'the Barn is nearly full', dom: 'market' });
+    if (surplusOf(S, now).length) push({ type: 'sellSurplus', args: { goods: true }, prio: 98, why: 'the Barn is nearly full', dom: 'market' });
     else W.notes.push('barn full and nothing sellable above the keep line');
   }
 

@@ -69,7 +69,7 @@ test('after a dev warp, a production boot on the same data dir has a running clo
   dev.now();
   const saved = JSON.parse(JSON.stringify(sidecar));
   wall += 60_000;
-  const prod = new ServerClock(saved, { wall: () => wall, dev: false, log: quiet });
+  const prod = new ServerClock(saved, { wall: () => wall, mono: () => wall, dev: false, log: quiet });
   const t1 = prod.now();
   wall += 10 * 60_000;
   assert.equal(prod.now() - t1, 600_000, 'ten real minutes are ten game minutes');

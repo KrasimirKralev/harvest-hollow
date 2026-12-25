@@ -28,6 +28,8 @@ const LEDGER_KEYS = ['sell', 'order', 'quest', 'level', 'ribbon', 'gift', 'meter
   'debris', 'seed', 'uproot', 'undo', 'buy', 'land', 'slot', 'upgrade', 'tool', 'store', 'restore', 'barn', 'hurry', 'golden_seeds',
   'cancel', 'mastery', 'crate', 'barge', 'fair', 'townsfolk', 'track', 'weeds', 'petBreed', 'legacy', 'album'];
 export const LEDGER_REASONS = liveKeys(Object.fromEntries(LEDGER_KEYS.map((k) => [k, `goals.ledger.${k}`])));
+/** Version 2 (season lane): its reasons keep their words in the lane's own catalog. */
+const LEDGER_SEASON = { event: 'v2season.ledger.event', soil: 'v2season.ledger.soil', wagon: 'v2season.ledger.wagon' };
 /** A content name for a line: the Bulgarian ref when the names table has one, else the English the code holds. */
 const nm = (id, en, family) => (nameEntry(id, family) ? N(id, family) : en);
 /** The same as text (a label, a pill). */
@@ -293,12 +295,15 @@ function refLine(k, ref) {
 export function ledgerText(reason) {
   if (reason === 'wish:in') return t('goals.ledger.wishIn');
   if (reason === 'wish:out') return t('goals.ledger.wishOut');
+  if (reason === 'sell:auto') return t('v2-rules.ledger.auto');        // version 2: a "keep N, sell the rest" rule
   const [k, ref] = String(reason).split(':');
+  if (k === 'machine') return t('v2-rules.ledger.machine', { x: N(ref, 'machines') });
   if (ref === 'surplus' && (k === 'sell' || k === 'undo')) return t(`goals.ledger.${k}Surplus`);
   if (ref && Object.hasOwn(REF_FAMILY, k)) {
     const [key, x] = refLine(k, ref);
     return prep(t(key, { x }));
   }
+  if (Object.hasOwn(LEDGER_SEASON, k)) return t(LEDGER_SEASON[k]);
   return LEDGER_KEYS.includes(k) ? LEDGER_REASONS[k] : t('goals.ledger.other');
 }
 
@@ -422,6 +427,13 @@ export function memoryLine(row, state = null, me = null) {
     case 'animal': { const who = named(row.by); return who ? t('goals.j.mem.animal', { who, text: row.text ?? '' }) : t('goals.j.mem.animalAny', { text: row.text ?? '' }); }
     case 'level': return t('goals.j.mem.level', { n: Number(ref) || 0 });
     case 'prized': return t('goals.j.mem.prized');
+    case 'prizedCrop': {
+      // version 2: the other farmer planted it
+      const crop = nm(ref ?? '', nameOf(ref ?? ''), 'items');
+      const other = named(Object.keys(players).find((pid) => pid !== row.by)) ?? t('common.partner');
+      if (row.by === me) return t('v2season.mem.prizedYou', { crop, other });
+      return t('v2season.mem.prizedTheirs', { crop, who: named(row.by) ?? t('common.partner') });
+    }
     case 'together': return t('goals.j.mem.together');
     case 'project': { const p = ref && CONTENT.restoration.get(ref); return p ? t('goals.j.mem.project', { p: nm(p.id, p.name, 'restoration') }) : t('goals.j.mem.projectAny'); }
     case 'town': { const tp = ref && CONTENT.townProjects.get(ref); return tp ? t('goals.j.mem.town', { tp: nm(tp.id, tp.name, 'townProjects') }) : t('goals.j.mem.townAny'); }

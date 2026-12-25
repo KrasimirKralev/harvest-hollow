@@ -271,6 +271,7 @@ test('barn pill: soft cap modes (GDD §3.6)', () => {
 
 test('world tooltip: crop name, time left, mini bar and planter', () => {
   const s = makeFarm();
+  s.farm.stats.cropsHarvested = 1;                       // past the first Wheat, which takes ten seconds (v2)
   const id = plots(s)[0];
   assert.equal(worldTip(s, { kind: 'object', id }, T0).title, 'Empty plot');
   must(s, 'plant', { id, crop: 'wheat' }, { pid: 'p2' });

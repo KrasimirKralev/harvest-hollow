@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromePath } from './chrome-path.mjs';
 
 const SR = 32000;
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1185,7 +1186,7 @@ async function encodeOpus(sounds) {
   // WebCodecs needs a secure context: a page from http://127.0.0.1 is one
   const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>sfx</title>'); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+  const browser = await puppeteer.launch({ executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--mute-audio'] });
   const out = new Map();
   try {

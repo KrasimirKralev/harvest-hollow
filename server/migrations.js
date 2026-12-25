@@ -11,11 +11,15 @@
 //      `players[pid].*` key is copied from a fresh farm/player. It never overwrites a field and never looks
 //      deeper than those levels (a fresh farm's starter plots must not reappear in `farm.objects`); a default
 //      that must depend on the old save (e.g. "tutorial already done at level 10") needs an explicit step in 1.
+//   3. shelve() (version 2, run by backfill()): supplies an older save kept in the overflow move to their shelf, and the
+//      room they took in the Barn is given to the goods that waited in the overflow. No unit of anything is lost.
 import { SCHEMA, DEFAULT_TZ, createFarm, createPlayer } from '../shared/rules/state.js';
 import { START } from '../shared/content/config.js';
 import { defOf, levelFromXp, plotCapOf } from '../shared/content/index.js';
 import { canFit } from '../shared/rules/grid.js';
 import { resetGrid } from '../shared/rules/grid-cache.js';
+import { Tx } from '../shared/rules/tx.js';
+import { normalize } from '../shared/rules/economy.js';
 
 export const CURRENT = SCHEMA;
 
@@ -82,7 +86,21 @@ export function backfill(state, { now, tz }) {
       if (isRecord(fp)) fill(p, fp, `players.${pid}.`);
     }
   }
+  shelve(state);
   return filled;
+}
+
+/** Header, 3. Does nothing on a save that is already in order; a broken one is left for validateState to report. */
+export function shelve(state) {
+  if (!isRecord(state.farm) || !isRecord(state.farm.inventory) || !isRecord(state.farm.overflow)
+    || !isRecord(state.farm.objects)) return false;
+  const tx = new Tx(state);
+  try {
+    normalize(tx);
+  } catch {
+    tx.rollback();
+  }
+  return tx.ops.length > 0;
 }
 
 /**

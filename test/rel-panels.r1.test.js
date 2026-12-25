@@ -147,7 +147,7 @@ test('P-21: the Beehive\'s main button collects ("Collect all" / "Събери �
   };
   assert.equal(label(hive), 'Collect all');
   assert.equal(inBg(() => label(hive)), 'Събери всичко');
-  assert.equal(label(coop), 'Tend all', 'a home whose animals eat keeps its word');
+  assert.equal(label(coop), 'Feed all', 'a home whose animals eat says so (version 2)');
 });
 
 // ---- P-03: a long building name on a phone title --------------------------------------------------------------
@@ -229,7 +229,7 @@ test('P-06: every Memory Book page kind the rules write has words in Journal ›
   const { memoryLine } = await import('../public/js/ui/panels/goals-model.js');
   const { MEMORY_AUTO, MEMORY_OFFERED } = await import('../shared/rules/actions/memory.js');
   const s = named(farmAt(40));
-  const sample = { farm: { text: 'Honey Acres' }, animal: { ref: 'x', text: 'Rada' }, level: { ref: '20' }, prized: { ref: 'x' }, together: { ref: 'p2' },
+  const sample = { farm: { text: 'Honey Acres' }, animal: { ref: 'x', text: 'Rada' }, level: { ref: '20' }, prized: { ref: 'x' }, prizedCrop: { ref: 'pumpkin' }, together: { ref: 'p2' },
     project: { ref: 'windmill' }, town: { ref: 'x' }, season: { ref: 'autumn' }, platinum: { ref: '3' }, grandma: { ref: 'arrived' }, duel: { ref: 'harvest' },
     photo: {}, golden: {}, duet: {}, quest: { ref: 'f1' }, gift: { ref: 'rose', text: 'hi' } };
   for (const k of [...MEMORY_AUTO, ...MEMORY_OFFERED, 'gift']) {

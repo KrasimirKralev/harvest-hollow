@@ -26,10 +26,11 @@
 // Prints one JSON line { ok, mode, steps, failed, shots, errors, files, dir } and exits non-zero on any failure.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -81,11 +82,12 @@ const waitFor = (page, fn, arg, timeout = 10_000) => {
 };
 
 async function startServer(extraEnv = {}) {
-  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-e2e-harness-'));
+  dataDir = scratchDir('hh-e2e-harness-');
   serverLog = '';
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(server);
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
   // a server that stops by itself mid-run is told with its last words (the run's own stop is not)
@@ -408,7 +410,12 @@ const typeInto = async (page, sel, text) => {
   await page.keyboard.type(text, { delay: 2 });
 };
 const textOf = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent?.replace(/\s+/g, ' ').trim() ?? '', sel);
-const openPanel = (page, name, a = {}) => page.evaluate(([n, x]) => window.__hh.ui.panels.open(n, x), [name, a]);
+// v2: open() returns before the content is there (the sheet moves first): wait for it, as a farmer's eyes do
+const openPanel = async (page, name, a = {}) => {
+  const ok = await page.evaluate(([n, x]) => window.__hh.ui.panels.open(n, x), [name, a]);
+  await waitFor(page, (n) => { const el = document.getElementById(`panel-${n}`); return Boolean(el && el.isConnected && !el.querySelector('.sheet-ghost') && el.querySelector('.hh-panel-body')?.childElementCount); }, name);
+  return ok;
+};
 // the dock exists only after the server said the helper is on: an absent dock is not a shown one
 const dockShown = () => { const d = document.getElementById('hx-dock'); return Boolean(d && !d.hidden && d.getClientRects().length); };
 /**
@@ -706,7 +713,7 @@ async function fakePassPhone(device, lang) {
   let A = null;
   const fake = createFake(() => [A].filter(Boolean), { hosted: true });
   fake.S.signed.p1.chatgpt = true;
-  A = await openPage('A', { slot: 'p1', name: 'Desi', device, lang, setup: fake.install });
+  A = await openPage('A', { slot: 'p1', name: 'Mia', device, lang, setup: fake.install });
   await H(A);
   await waitFor(A, dockShown);
   await shot(A, `${tag}-01-button`);
@@ -1132,7 +1139,7 @@ async function realRun() {
 async function signinRun() {
   const { startMockOpenAI } = await import('../test/helpers/mock-openai.js');
   const oa = await startMockOpenAI({ email: 'mia.farmer@example.com' });
-  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-e2e-claude-'));
+  const binDir = scratchDir('hh-e2e-claude-');
   const fake = path.join(ROOT, 'test', 'fixtures', 'fake-claude.mjs');
   const conf = path.join(binDir, 'fake-conf.json');
   fs.writeFileSync(conf, JSON.stringify({}));
@@ -1172,7 +1179,9 @@ async function signinRun() {
     await waitFor(A, () => window.__hh.ui.panels.top() === 'helper-ready' || document.querySelector('.hx-pill')?.dataset.tone === 'ready', null, 120_000);
     if (await topPanel(A) !== 'helper-ready') { await A.evaluate(() => window.__hh.ui.panels.closeAll()); await click(A, '.hx-pill-go'); }
     await waitFor(A, () => window.__hh.ui.panels.top() === 'helper-ready', null, 15_000);
-    check('Claude: the request ran on the binary and came back ready', /Moon Melon/.test(await textOf(A, '#panel-helper-ready')));
+    // the sheet moves first and fills after (v2): wait for its words, as a farmer's eyes do
+    const cameBack = await waitFor(A, () => /Moon Melon/.test(document.querySelector('#panel-helper-ready')?.textContent ?? ''), null, 15_000).then(() => true, () => false);
+    check('Claude: the request ran on the binary and came back ready', cameBack);
     await shot(A, 'signin-05-claude-ready-A');
     await click(A, '[data-act="discard"]');
     await confirmYes(A);
@@ -1241,7 +1250,7 @@ async function signinRun() {
 let ok = false;
 try {
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio'],
   });
   // the pages are shot where they stopped while their server still runs (else every shot is "cannot connect")

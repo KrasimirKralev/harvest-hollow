@@ -10,6 +10,7 @@
 // discard exists, so nothing is sent until the Undo window has passed).
 import { npcOf, ORDERS, COOP, orderSlotsAt } from '../../../../shared/content/index.js';
 import { h, icon, svgIcon, fmt, fmtDuration, createKit, chip, empty, price, fill, playerMark, phoneTitle, phoneSheet, listRole } from './kit.js';
+import { beautyOrderBp } from '../../../../shared/rules/actions/beauty.js';
 import { levelOf } from './model.js';
 import { portrait, chest } from './art.js';
 import { I } from './intents.js';
@@ -50,12 +51,15 @@ const twoFarmers = (st) => Object.keys(st.players ?? {}).length >= 2;
 function ruleSeen() { try { return globalThis.localStorage?.getItem(RULE_SEEN) === '1'; } catch { return true; } }
 function markRuleSeen() { try { globalThis.localStorage?.setItem(RULE_SEEN, '1'); } catch { /* private window */ } }
 
+/** What Deliver pays: the farm's beauty adds its percent on top of the order's coins (actions/orders.js orderFill; QA r1 O-6). */
+const withBeauty = (coins, bp) => coins + Math.floor((coins * bp) / 10_000);
+
 export const ordersPanel = {
   get title() { return phoneTitle('market.orders.title', 'market.orders.titleShort'); },
   icon: 'order_board',
   size: 'full',
   hotkey: 'o',
-  dock: { get label() { return t('market.orders.dock'); }, icon: 'orders', order: 4, get hint() { return t('market.orders.dockHint'); } },
+  dock: { get label() { return t('market.orders.dock'); }, icon: 'order_board', order: 4, get hint() { return t('market.orders.dockHint'); } },
   locked: (state) => (levelOf(state) < ORDERS.unlock ? t('market.orders.locked', { n: ORDERS.unlock }) : null),
   topics: ['orders', 'inventory', 'wallet', 'xp', 'players'],
   mount(body, ctx) {
@@ -81,14 +85,17 @@ export const ordersPanel = {
     let resort = true;
     const timers = new Set();
     ctx.on(ctx.store, 'fx', ({ ev, local } = {}) => {
-      if (ev && local) { resort = true; update(true); return; }
-      if (!ev || local || (ev.e !== 'orderFilled' && ev.e !== 'orderGone')) return;
-      if (!ev.by || ev.by === ctx.store.pid || !Number.isInteger(ev.slot)) return;
+      // my own delivery keeps its place as long, with the thanks and the coins: the card was gone in one frame and every
+      // row jumped up under the thumb (QA r3 T3-12); the board sorts itself once that has gone
+      const mine = Boolean(local) && ev?.e === 'orderFilled' && Number.isInteger(ev.slot);
+      if (ev && local && !mine) { if (![...ghosts.values()].some((g) => g.kind === 'mine')) resort = true; update(true); return; }
+      if (!ev || (ev.e !== 'orderFilled' && ev.e !== 'orderGone')) return;
+      if (!mine && (!ev.by || ev.by === ctx.store.pid || !Number.isInteger(ev.slot))) return;
       // the row as it stands now (the state already changed; the panel redraws on the next frame)
       const row = grid.querySelector(`[data-slot="${ev.slot}"]`);
-      ghosts.set(ev.slot, { n: ev.n, by: ev.by, kind: ev.e === 'orderFilled' ? 'filled' : 'gone', h: row?.offsetHeight || null });
+      ghosts.set(ev.slot, { n: ev.n, by: ev.by, kind: mine ? 'mine' : ev.e === 'orderFilled' ? 'filled' : 'gone', h: row?.offsetHeight || null, giver: ev.giver, coins: ev.coins });
       epoch++;
-      const tm = setTimeout(() => { timers.delete(tm); ghosts.delete(ev.slot); epoch++; update(); }, GHOST_MS);
+      const tm = setTimeout(() => { timers.delete(tm); ghosts.delete(ev.slot); if (mine) resort = true; epoch++; update(); }, GHOST_MS);
       timers.add(tm);
       update();
     });
@@ -120,7 +127,8 @@ export const ordersPanel = {
       }
       if (!rows.length) grid.append(empty(t('market.orders.writing'), 'orders'));
       const free = freeSlot(st, live);
-      rows.forEach((r, n) => grid.append(r.ghost ? ghostCard(st, r.slot, r.ghost) : r.s.order ? orderCard(st, r.s, n) : waitingCard(st, r.s, n, free)));
+      const best = bestReady(st, rows.map((r) => r.s).filter(Boolean));
+      rows.forEach((r, n) => grid.append(r.ghost ? ghostCard(st, r.slot, r.ghost) : r.s.order ? orderCard(st, r.s, n, best) : waitingCard(st, r.s, n, free)));
       // a row moved when anything above it changed (a ghost counts as the order it stands for: same place, same height)
       const keys = rows.map((r) => (r.ghost ? `o:${r.slot}:${r.ghost.n}` : r.s.order ? `o:${r.s.i}:${r.s.order.n}` : `w:${r.s.i}`));
       const now = clock();
@@ -151,9 +159,11 @@ export const ordersPanel = {
       const rule = levelOf(st) < ORDERS.unlock ? t('market.orders.noteLater', { n: ORDERS.unlock })
         : rush === 0 ? t('market.orders.noteFree') : t('market.orders.noteCost', { n: ORDERS.refillAcorns });
       // the first visit she says her rule instead of the day's chatter: one paragraph, not two
+      // version 2: after that visit a phone shows the orders at once (three lines of her words stood over them every time)
+      const says = firstVisit || !phoneSheet();
       fill(head,
-        h('div.pn-mabel', { title: rule }, portrait(mabel, 72),
-          h('div.pn-speech', h('b', cname('mabel')), firstVisit ? h('p.pn-rule', rule) : h('p', t('market.orders.quote', { line })))),
+        says ? h('div.pn-mabel', { title: rule }, portrait(mabel, 72),
+          h('div.pn-speech', h('b', cname('mabel')), firstVisit ? h('p.pn-rule', rule) : h('p', t('market.orders.quote', { line })))) : null,
         meter(st));
     }
 
@@ -207,7 +217,7 @@ export const ordersPanel = {
       });
     }
 
-    function orderCard(st, s, n) {
+    function orderCard(st, s, n, best = null) {
       const o = s.order;
       const giver = o.golden ? npcOf(o.golden.giver) : null;
       const short = shortfall(st, o);
@@ -225,7 +235,7 @@ export const ordersPanel = {
       const status = pinBy && pinBy !== me ? h('span.pn-order-status', { style: { '--who': st.players[pinBy].color } }, playerMark(pinBy, st.players[pinBy]), t('market.orders.onIt', { name: st.players[pinBy].name }))
         : flagBy && flagBy !== me ? h('span.pn-order-status', { style: { '--who': st.players[flagBy].color } }, playerMark(flagBy, st.players[flagBy]), t('market.orders.needsHelp', { name: st.players[flagBy].name }))
           : null;
-      const face = giver ? portrait(giver, 40) : icon(o.simple ? 'orders' : 'order_board', { size: 40, alt: '' });
+      const face = giver ? portrait(giver, 40) : icon('order_board', { size: 40, alt: '' });
       const giverEl = h('div.pn-giver', face,
         // a quick order: "Quick order" over "small, counts a little toward goals" (M28; the whole line in the tooltip)
         o.simple && !giver ? h('div', { title: t('market.orders.quickSub') }, h('b', t('market.orders.quick')), h('small', t('market.orders.quickNote')))
@@ -237,7 +247,7 @@ export const ordersPanel = {
           'aria-label': pair ? t('market.orders.more') : t('market.orders.moreSolo'), title: pair ? t('market.orders.more') : t('market.orders.moreSolo'),
           dataset: { key: `more-${s.i}` },
           on: { click: (e) => { e.stopPropagation(); if (open.has(s.i)) open.delete(s.i); else open.add(s.i); update(); } } }, '⋯'));
-      const pay = h('div.pn-order-pay', price({ coins: o.coins, acorns: o.golden ? o.golden.acorns : 0 }), h('span.pn-xp', t('market.orders.xp', { n: xp })),
+      const pay = h('div.pn-order-pay', price({ coins: withBeauty(o.coins, beautyOrderBp(st, ctx.now())), acorns: o.golden ? o.golden.acorns : 0 }), h('span.pn-xp', t('market.orders.xp', { n: xp })),
         helped ? h('span.pn-help-bonus', t('market.orders.helpBonus')) : null, status);
       const tray = h('div.pn-order-coop', { id: trayId, hidden: !trayOpen },
         h('button.pn-chipbtn.pn-order-skip', { type: 'button', title: t('market.orders.skipTip'), dataset: { discard: String(s.i), key: `skip-${s.i}-${o.n}` },
@@ -249,8 +259,8 @@ export const ordersPanel = {
         h('button.pn-chipbtn.pn-tag-btn.pn-flag', { type: 'button', 'aria-pressed': String(Boolean(flagBy)), disabled: Boolean(flagBy && flagBy !== me),
           style: flagBy ? { '--who': st.players[flagBy].color } : null, title: t('market.orders.flagTip'),
           on: { click: () => { const it = I.flagOrder(s.i, o.n); ctx.act(it.type, it.args); } } },
-        flagBy ? playerMark(flagBy, st.players[flagBy]) : '⚑', flagBy ? (flagBy === me ? t('market.orders.helpAsked') : t('market.orders.needsHelp', { name: st.players[flagBy].name })) : t('market.orders.needHelp'))] : []));
-      const deliver = kit.button({ label: t('market.orders.deliver'), glyph: 'check', cls: `${ready ? 'btn--sun ' : ''}pn-deliver`, from: true, ...lazy(() => I.fillOrder(s.i, o.n)), data: { fill: String(s.i) },
+        flagBy ? playerMark(flagBy, st.players[flagBy]) : '⚑ ', flagBy ? (flagBy === me ? t('market.orders.helpAsked') : t('market.orders.needsHelp', { name: st.players[flagBy].name })) : t('market.orders.needHelp'))] : []));
+      const deliver = kit.button({ label: t('market.orders.deliver'), glyph: 'check', cls: `${!ready ? '' : best === null || best === s.i ? 'btn--sun ' : 'btn--paper '}pn-deliver`, from: true, ...lazy(() => I.fillOrder(s.i, o.n)), data: { fill: String(s.i) },
         guard: () => movedRecently(s.i),
         hint: () => ({ missing: shortfall(ctx.store.state, o) }) });
       const attrs = { role: 'listitem', dataset: { slot: String(s.i), readyLabel: t('market.orders.readyTag') },
@@ -281,8 +291,13 @@ export const ordersPanel = {
       return i < 0 ? Infinity : i;
     }
 
-    /** The partner's filled (or skipped) order, a moment longer in its place: same height, no buttons. */
+    /** The partner's filled (or skipped) order, or my own, a moment longer in its place: same height, no buttons. */
     function ghostCard(st, slot, g) {
+      if (g.kind === 'mine') {
+        return h('div.pn-order.pn-order-ghost', { role: 'listitem', dataset: { slot: String(slot) }, 'aria-live': 'polite', style: g.h ? { minHeight: `${g.h}px` } : {} },
+          h('p', t('market.orders.ghostMine', { name: cname(g.giver && npcOf(g.giver) ? g.giver : 'mabel') })),
+          g.coins > 0 ? h('span.pn-cost', '+', svgIcon('coin', 18), fmt(g.coins)) : null);
+      }
       const p = st.players?.[g.by];
       const name = p ? p.name : t('common.partner');
       return h('div.pn-order.pn-order-ghost', { role: 'listitem', dataset: { slot: String(slot) }, 'aria-live': 'polite',
@@ -323,6 +338,20 @@ export const ordersPanel = {
     return { update: () => update(), destroy() { for (const tm of timers) clearTimeout(tm); timers.clear(); } };
   },
 };
+
+/**
+ * The ready order that pays best (its slot), or null when none is ready: Acorns first, then coins, then the board's own
+ * order. It alone gets the honey button (version 2: three equal yellow Delivers said nothing about where to begin). Pure.
+ */
+export function bestReady(st, slots) {
+  let best = null;
+  for (const s of slots) {
+    if (!s.order || shortfall(st, s.order).length) continue;
+    const pay = [s.order.golden?.acorns ?? 0, s.order.coins ?? 0];
+    if (!best || pay[0] > best.pay[0] || (pay[0] === best.pay[0] && pay[1] > best.pay[1])) best = { i: s.i, pay };
+  }
+  return best ? best.i : null;
+}
 
 /** English only ("an eighth order"); Bulgarian takes i18n's ordinal ("5-та поръчка"). */
 function ordinal(n) {

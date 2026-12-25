@@ -60,7 +60,7 @@ export function relicSection(ctx, kit) {
       const it = buyIntent(r.id);
       foot.append(h('span.pn-cost.pn-relic-price', svgIcon('acorn', 20), fmt(r.acorns)));
       if (r.code !== 'LOCKED') {
-        foot.append(kit.button({ label: t('market.card.buy'), cls: r.code === null ? 'pn-sm btn--sun' : 'pn-sm', type: () => it.type, args: () => it.args,
+        foot.append(kit.button({ label: t('market.card.buy'), cls: 'pn-sm', type: () => it.type, args: () => it.args,
           data: { relicBuy: r.id }, quiet: ['NO_ACORNS', 'NO_ITEMS', 'NO_COINS'] }));
         foot.append(h(`button.pn-chipbtn.pn-relic-save${r.saving ? '.on' : ''}`, { type: 'button', 'aria-pressed': String(r.saving),
           dataset: { relicSave: r.id }, title: r.saving ? t('market.relic.stopSaving') : t('market.relic.saveTip'),

@@ -212,7 +212,7 @@ test('L2-05: on a phone an action line never lies on the body of an open card or
     const frame = at(h(`section#panel-${name}`, { 'aria-modal': 'true' }), frameR);
     frame.append(at(h('header.hh-panel-title'), titleR), at(h('div.hh-panel-body'), bodyR));
     document.body.append(frame);
-    const { layer } = snack(toasts, nat, 'Desi\'s helper added a moon melon and a melon pie');
+    const { layer } = snack(toasts, nat, 'Mia\'s helper added a moon melon and a melon pie');
     const r = R(layer);
     assert.ok(!hits(r, bodyR), `${name}: the line ${r} off the body ${bodyR}`);
     assert.ok(r[1] >= 0 && r[3] <= innerHeight, `${name}: on screen (${r})`);

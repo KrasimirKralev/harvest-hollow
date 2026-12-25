@@ -1,0 +1,27 @@
+# Harness Hollow on your own box: many private farms behind one address (deploy/cloud.md, "Docker Compose").
+#   docker compose -f deploy/docker-compose.yml up -d --build      # from the repository root; http://localhost:3000
+name: harvest-hollow
+
+services:
+  farm:
+    # the image brings its own settings (HH_MODE=multi, HH_DATA_DIR=/data) and its health check: see the Dockerfile
+    build: ..
+    image: harvest-hollow
+    # Players reach this port directly, on every address of the box (IPv6 too), and X-Forwarded-For is ignored, because
+    # anybody can write one. Behind a reverse proxy or a tunnel on this box (Caddy, nginx, cloudflared) set both
+    #   HH_TRUST_PROXY=1 HH_BIND=127.0.0.1
+    # or whoever reaches the port past the proxy picks an address of their own and dodges the per-address limits. A ufw
+    # firewall does not help: Docker's published ports pass by it. A proxy in a container: deploy/cloud.md.
+    ports:
+      - "${HH_BIND:-}:${HH_PORT:-3000}:3000"
+    environment:
+      HH_TRUST_PROXY: "${HH_TRUST_PROXY:-0}"
+    volumes:
+      - farms:/data
+    restart: unless-stopped
+    # every loaded farm writes its last snapshot on a stop; one container only: farms live in its memory
+    stop_grace_period: 30s
+
+volumes:
+  farms:
+    name: hh-data      # the volume of the plain `docker run` example, so either way finds the same farms

@@ -33,7 +33,15 @@
 //   bees swarm: a colony is a cloud of bees looping round its hive and flying out to the forage within 4 tiles
 //     (decor with effect.forage, flower crops, flowering trees); none fly at night or in the rain
 //   horses: walk, graze and stand; a farmer who rides (avatars-view ride()) takes one horse out of the stable
-//   every pen keeps its animals 1.2 body widths apart and clear of the trough and the ramp (manifest `avoid`)
+//   every pen keeps its animals out of each other and clear of the trough and the ramp (manifest `avoid`; herd.js)
+// Version 2 (life lane):
+//   night (glitch 8: every animal froze where it stood): at dusk each goes to its own place in the pen (herd.js bedSpots),
+//     lies down over a second (its legs fold under it: a vertex patch of the instanced material, so a sleeping animal
+//     is a rigid one and no skeleton runs at night), breathes slowly, gets up for its feed, and at dawn walks off again.
+//     A swimming duck sleeps afloat. Need bubbles stay, lower.
+//   an animal never jumps: whatever changes where it should be (dusk, dawn, a meal, a show, a new neighbour) it walks
+//     there (`offX`), and no frame moves it farther than its legs would (`reach`); V1 threw cows up to 3 m about a full pen
+//   pens nobody can see do not run (S1.5): no pose, no skeleton, no instance (`penOnScreen`); their needs still count
 //   animals.setWeather(rain 0..1)            bees stay in when it rains
 // The animal object shape it reads (rules lane; every field optional except def and home):
 //   { def, home, bornAt?, adultAt?, fedAt?: null|t, readyAt?: null|t, ribbon?|prized?, name? }
@@ -41,19 +49,27 @@
 //   ready = readyAt <= now (the product waits on the animal); eating = within 1.6 s after fedAt.
 import * as THREE from 'three';
 import { TILE_M } from '../../../shared/content/config.js';
-import { defOf, cropOf, BREEDING, featureOf, isLive } from '../../../shared/content/index.js';
+import { defOf, cropOf, BREEDING, WAGON, featureOf, isLive } from '../../../shared/content/index.js';
 import { models, wrapLighting, addShaderPatch } from './models.js';
-import { iconUrl } from './icons.js';
-import { homeTier } from './objects-view.js';
+import { setIcon } from './icons.js';
+import { homeTier, ARRIVE, arriveScale } from './objects-view.js';
 import { cheapShadows, shadowKernelKey } from './ground.js';
 import { createNameTags } from './name-tags.js';
 import { WANT } from './renderer.js';
+import { nightLift } from './night-field.js';
+import { createPressFeel } from './press-feel.js';
+import { createNeedSpots } from './need-spots.js';
+import { lidOf, LID_GLSL } from './lids.js';
+import { fitBody, packBodies, bodyOf, bedSpots, shallowYard, turnAlong, ownRoom, shuffle, lieOf, LIE_S, LIE_GLSL, lieDrop, ease01 } from './herd.js';
+import { WORLD } from './world-uniforms.js';
+
+export { fitBody };
 
 export const SKINNED_MAX = 8;
 export const WANDER_MS = 6000;
 /** Chunkier farm animals, so they read beside roofs (visual-09); hens 11 % smaller than wave 1 so a full coop does
- *  not crowd its own ramp (VISUAL-AFTER C2). */
-export const SPECIES_SCALE = Object.freeze({ chicken: 1.24, duck: 1.25, sheep: 1.15, cow: 1.1, pig: 1.05, goat: 1.0, horse: 1.0, quail: 1.45, bison: 1.08 });
+ *  not crowd its own ramp (VISUAL-AFTER C2). Pigs 0.95 (v2, glitch 7; was 1.05): a full pen of eight has room for them. */
+export const SPECIES_SCALE = Object.freeze({ chicken: 1.24, duck: 1.25, sheep: 1.15, cow: 1.1, pig: 0.95, goat: 1.0, horse: 1.0, quail: 1.45, bison: 1.08 });
 /** Wave 5: a bison calf is cinnamon-red (the "red dog" of the herd): a colour multiplier over the brown coat, on both its
  *  near (skinned) and far (rigid) look; other babies keep their parents' colours. */
 export const BABY_TINT = Object.freeze({ bison: Object.freeze([1.6, 1.12, 0.78]) });
@@ -116,6 +132,8 @@ export function coatColors(def, id) {
     const [a, b] = (Object.hasOwn(pal, def) ? pal[def] : null) || pal._;
     return { mode: pal.mode, a: lin3(a), b: lin3(b || a) };
   }
+  const sold = WAGON.coats.find((c) => c.id === id);   // version 2: the merchant's coats, dappled like a season's
+  if (sold) return { mode: 2, a: lin3(sold.hue), b: lin3(sold.spot) };
   const season = (BREEDING && Array.isArray(BREEDING.seasonCoats) ? BREEDING.seasonCoats : []).find((c) => c.id === id);
   const hue = (season && season.hue) || (Object.hasOwn(SEASON_HUE, id) ? SEASON_HUE[id] : null);
   if (hue) return { mode: 2, a: lin3(hue), b: lin3(Object.hasOwn(SEASON_SPOT, id) ? SEASON_SPOT[id] : '#FFFFFF') };
@@ -143,16 +161,16 @@ export function coatPatchUniform(material, u) {
   }, 'u1');
   return material;
 }
-/** The rigid instanced animals' material: the coat per instance (attributes iCoatA, iCoatB, iCoatM). */
+/** The rigid instanced animals' material: the coat per instance (attributes iCoatA, iCoatB, iCoatM) and lying down (iLie). */
 export function coatPatchInstanced(material) {
   addShaderPatch(material, 'hh-coat', (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 _coat;\nattribute vec3 iCoatA;\nattribute vec3 iCoatB;\nattribute float iCoatM;\nvarying vec3 vCoat;\nvarying vec3 vCoatA;\nvarying vec3 vCoatB;\nvarying float vCoatM;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoat = _coat; vCoatA = iCoatA; vCoatB = iCoatB; vCoatM = iCoatM;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 _coat;\nattribute vec3 iCoatA;\nattribute vec3 iCoatB;\nattribute float iCoatM;\nattribute vec4 iLie;\nattribute vec3 aLid;\nvarying vec3 vCoat;\nvarying vec3 vCoatA;\nvarying vec3 vCoatB;\nvarying float vCoatM;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvCoat = _coat; vCoatA = iCoatA; vCoatB = iCoatB; vCoatM = iCoatM;${LID_GLSL}${LIE_GLSL}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vCoat;\nvarying vec3 vCoatA;\nvarying vec3 vCoatB;\nvarying float vCoatM;\n${COAT_GLSL}`)
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = hhCoat( diffuseColor.rgb, vCoat, vCoatA, vCoatB, vCoatM );');
-  }, 'i1');
+  }, 'i3');
   return material;
 }
 
@@ -198,8 +216,9 @@ export function variantKey(defId, id, has = () => true) {
 }
 /** Screen size (px) of each need bubble (visual-08; RD-09: 35-40 % less area, the farm leads). */
 export const BUBBLE_PX = Object.freeze({ hungry: 26, ready: 32, working: 17 });
-/** From this camera distance (m) a pen shows one aggregated need bubble (RD-09). */
-export const WIDE_DIST = 55;
+/** From this camera distance (m) a pen shows one aggregated need bubble (RD-09). v2: 55 -> 40 m, so the default view of
+ *  every phone (44-64 m with the closer framing) keeps one per pen; the single animals' bubbles come when you zoom in. */
+export const WIDE_DIST = 40;
 /** World size (metres) for `px` pixels at camera distance `dist` (the badges' screen-stable rule). */
 export const bubbleSize = (px, dist) => Math.min(3.2, Math.max(0.55, dist * 0.045)) * (px / 75);
 /** The ready bubble's bob (m): it rises this far above its anchor (drawNeeds). */
@@ -266,30 +285,6 @@ export function rotateRect([x0, z0, x1, z1], rot) {
 /** Species whose body stays fully inside the rails (fitBody margin -0.1). */
 const BIG_BODIES = new Set(['cow', 'horse', 'alpaca', 'bison']);
 
-/**
- * Keep a long body inside its yard (RD-19, QA wave 2: a horse's muzzle in the stable wall, its rump through the
- * fence): the yard rect bounds the animal's CENTRE, so a body of half-length L facing across a shallow yard pokes
- * out. Turn the facing to the nearest direction whose muzzle and rump stay within the rect + `margin`, and slide the
- * centre in along that axis. Pure: (x, z, face, L, [x0, z0, x1, z1], margin) -> { x, z, face }.
- */
-export function fitBody(x, z, face, L, rect, margin = 0.25) {
-  const [x0, z0, x1, z1] = rect;
-  const room = (f) => (x1 - x0 + 2 * margin >= 2 * Math.abs(Math.sin(f)) * L - 1e-9) && (z1 - z0 + 2 * margin >= 2 * Math.abs(Math.cos(f)) * L - 1e-9);
-  let f = face;
-  // the yard is too shallow for this heading: turn along its long side (the nearest of the two directions)
-  if (!room(f)) {
-    const longX = x1 - x0 >= z1 - z0;
-    const opts = longX ? [Math.PI / 2, -Math.PI / 2] : [0, Math.PI];
-    const off = (c) => Math.abs(Math.atan2(Math.sin(c - face), Math.cos(c - face)));
-    f = off(opts[0]) <= off(opts[1]) ? opts[0] : opts[1];
-  }
-  // then slide the centre in so the muzzle and the rump stay inside
-  const ex = Math.abs(Math.sin(f)) * L; const ez = Math.abs(Math.cos(f)) * L;
-  const nx = Math.min(x1 + margin - ex, Math.max(x0 - margin + ex, x));
-  const nz = Math.min(z1 + margin - ez, Math.max(z0 - margin + ez, z));
-  return { x: nx, z: nz, face: f };
-}
-
 /** Home spots for n occupants: an even grid over the yard (metres, world), stable for a given n. */
 export function yardSpots(rect, n) {
   const [x0, z0, x1, z1] = rect;
@@ -314,19 +309,30 @@ export function wanderPoint(id, k, spot, rect, radius) {
   return { x: Math.min(x1 - 0.3, Math.max(x0 + 0.3, spot.x + Math.cos(a) * r)), z: Math.min(z1 - 0.3, Math.max(z0 + 0.3, spot.z + Math.sin(a) * r)), stay: false };
 }
 
+// (v2) the walk of the running segment, kept until the next one: its six hashes ran for every animal on every frame
+const walks = new Map();
+function walkOf(id, k, spot, rect, radius) {
+  let w = walks.get(id);
+  if (w && w.k === k && w.spot === spot && w.rect === rect && w.radius === radius) return w;
+  const a = wanderPoint(id, k - 1, spot, rect, radius);
+  const b = wanderPoint(id, k, spot, rect, radius);
+  const dist = Math.hypot(b.x - a.x, b.z - a.z);
+  w = { k, spot, rect, radius, a, b, dist, delay: unit(hash32(id, k, 'd')) * 0.8,
+    face: dist > 0.05 ? Math.atan2(b.x - a.x, b.z - a.z) : (unit(hash32(id, k, 'f')) * 2 - 1) * Math.PI };
+  if (walks.size > 4000) walks.clear();
+  walks.set(id, w);
+  return w;
+}
+
 /** Where an animal is at server time t (ms): eased walks between segment targets, then idling. */
 export function wanderPose(id, t, spot, rect, { radius = 2.5, speed = 0.6 } = {}) {
   const k = Math.floor(t / WANDER_MS);
-  const a = wanderPoint(id, k - 1, spot, rect, radius);
-  const b = wanderPoint(id, k, spot, rect, radius);
+  const { a, b, dist, delay, face } = walkOf(id, k, spot, rect, radius);
   const into = (t - k * WANDER_MS) / 1000;
-  const delay = unit(hash32(id, k, 'd')) * 0.8;
-  const dist = Math.hypot(b.x - a.x, b.z - a.z);
   const dur = Math.min(4.5, Math.max(0.6, dist / speed));
   const p = Math.min(1, Math.max(0, (into - delay) / dur));
   const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2;      // ease in-out
   const walking = p > 0 && p < 1 && dist > 0.05;
-  const face = dist > 0.05 ? Math.atan2(b.x - a.x, b.z - a.z) : (unit(hash32(id, k, 'f')) * 2 - 1) * Math.PI;
   return { x: a.x + (b.x - a.x) * e, z: a.z + (b.z - a.z) * e, walking, face, speed: walking ? dist / dur : 0, phase: into, seg: k, since: into - delay - dur };
 }
 
@@ -463,34 +469,6 @@ export function perchY(x, z, perches) {
   return y;
 }
 
-/**
- * Push the animals of one pen apart (min distance = the sum of their radii) and out of the avoid circles, a few
- * relaxation passes; stateless (recomputed from the wander poses every frame), so both screens agree. Pure:
- * mutates the x/z of `list` ([{ x, z, r }]) and returns it.
- */
-export function separate(list, avoid = [], rect = null, passes = 3) {
-  for (let pass = 0; pass < passes; pass++) {
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-      const a = list[i]; const b = list[j];
-      const dx = b.x - a.x; const dz = b.z - a.z;
-      const d = Math.hypot(dx, dz); const min = a.r + b.r;
-      if (d >= min) continue;
-      const push = (min - d) / 2 + 1e-4;
-      const ux = d > 1e-6 ? dx / d : Math.cos(i * 2.4 + j); const uz = d > 1e-6 ? dz / d : Math.sin(i * 2.4 + j);
-      a.x -= ux * push; a.z -= uz * push; b.x += ux * push; b.z += uz * push;
-    }
-    for (const a of list) for (const c of avoid) {
-      if (a.free) continue;                                  // a goat climbing onto the thing the others walk round
-      const dx = a.x - c.x; const dz = a.z - c.z; const d = Math.hypot(dx, dz); const min = c.r + a.r * 0.6;
-      if (d >= min) continue;
-      const ux = d > 1e-6 ? dx / d : 0; const uz = d > 1e-6 ? dz / d : 1;
-      a.x = c.x + ux * min; a.z = c.z + uz * min;
-    }
-    if (rect) for (const a of list) { a.x = Math.min(rect[2] - 0.25, Math.max(rect[0] + 0.25, a.x)); a.z = Math.min(rect[3] - 0.25, Math.max(rect[1] + 0.25, a.z)); }
-  }
-  return list;
-}
-
 /** One bee of a colony at time t (seconds): orbiting bees loop round the hive, foragers shuttle to a flower. Pure. */
 export function beePose(hive, j, t, { forage = null, forager = false, seed = 0 } = {}) {
   const h = (k) => unit(hash32(`bee${seed}`, j, k));
@@ -563,7 +541,7 @@ function bubbleTexture(icon, kind) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => draw(img);
-    img.src = iconUrl(icon, 128);
+    setIcon(img, icon, 128);
   }
   return tex;
 }
@@ -587,7 +565,7 @@ function ringTexture(step) {
   return t;
 }
 
-export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {}) {
+export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn, covered = null } = {}) {
   void overlay;
   // D4: the name tags (a DOM layer of their own, #name-tags under the HUD), placed from update()
   const tags = createNameTags({ toScreenM: typeof toScreenM === 'function' ? toScreenM : () => ({ x: 0, y: 0, visible: false }) });
@@ -628,6 +606,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
   let needCount = 0;
   // RD-09 (QA wave 2): zoomed out (>= WIDE_DIST m) a pen shows ONE need bubble, not one per animal, and no progress rings
   const penShown = new Set();
+  const spots = createNeedSpots({ toScreen: typeof toScreenM === 'function' ? toScreenM : null, covered });      // v2: whose the one bubble is
 
   // models load lazily per species; asked once per key, retried after a failure or before the manifest is in
   // (QA r3 R3-01: after 1, 2, 4 … 30 s or `online`; request() runs every frame and re-fetched on each while offline)
@@ -651,6 +630,22 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     if (baby && models.has(`${k}:baby`)) return `${k}:baby`;
     if (!baby && id) { const v = variantKey(defId, id, (x) => models.has(x)); if (v) return v; }
     return models.has(k) ? k : null;
+  }
+
+  /**
+   * (v2) What is drawn for this animal: `info` (its own or its baby model's manifest entry), `key` (the rigid key, with its
+   * variant), `bounds`. Looked up when it changes and about once a second (a model that arrives, a mod), not every frame.
+   */
+  function lookOf(a, baby) {
+    if (a.look && a.look.baby === baby && a.look.def === a.def && clock < a.look.until) return a.look;
+    const own = `animal:${a.def}`;
+    request(own);
+    if (baby) request(`${own}:baby`);
+    const k = keyFor(a.def, baby);
+    const key = keyFor(a.def, baby, a.id);
+    if (key) request(key);
+    a.look = { baby, def: a.def, until: clock + 0.7 + unit(a.h) * 0.6, info: models.info(k || own) || {}, key, chick: baby && key === `${own}:baby`, bounds: models.boundsOf(k || own) };
+    return a.look;
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -681,7 +676,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     // wave 5: the house door hungry hens go in by (foot of the ramp, the sill, a point inside), world metres
     const dr = info && Array.isArray(info.door) && info.door.length >= 7 && !k ? info.door : null;
     const door = dr ? [[dr[0], dr[1], 0], [dr[2], dr[4], dr[3]], [dr[5], dr[6], dr[3]]].map(([x, z, y]) => { const [px, pz] = pt(x, z); return { x: cx + px, z: cz + pz, y }; }) : null;
-    return { rect: [cx + r[0], cz + r[1], cx + r[2], cz + r[3]], cx, cz, rot, def: h.def,
+    return { rect: [cx + r[0], cz + r[1], cx + r[2], cz + r[3]], cx, cz, rot, def: h.def, at: `${homeId} ${cx} ${cz} ${rot}`,
       water: disc(info && info.water), mud: disc(info && info.mud), dust: disc(info && info.dust), perches: (info && info.perches || []).map(disc), avoid: (info && info.avoid || []).map(disc),
       hive: hive || { x: cx, y: 0.45, z: cz }, door };
   }
@@ -725,7 +720,8 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     }
     const def = defOf(o.def);
     if (!a) {
-      a = { id, def: o.def, o, skin: null, x: 0, z: 0, face: 0, lean: 0, react: -10, jigAt: -10, hopPhase: 0, scale: 1, status: null, bubble: null, lastSeg: -1 };
+      a = { id, def: o.def, o, skin: null, x: 0, z: 0, face: 0, lean: 0, react: -10, jigAt: -10, hopPhase: 0, scale: 1, status: null, bubble: null, lastSeg: -1, leans: unit(hash32(id, 'lean')) < 0.5,
+        h: hash32(id), hPeep: hash32(id, 'peep') % 1000, hPk: hash32(id, 'pk') % 1000, hBreath: (hash32(id, 'breath') % 628) / 100, hDab: hash32(id, 'dab') % 1000 };
       animals.set(id, a);
     }
     a.o = o;
@@ -756,7 +752,9 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       const prev = animals.get(id);
       if (o && typeof o.home === 'string') touchedHomes.add(o.home);
       if (prev && prev.o && prev.o.home) touchedHomes.add(prev.o.home);
-      if (homes.has(id) || (o && !o.home && Number.isFinite(o.x))) touchedHomes.add(id);
+      // (a plot or a tree houses nobody: a drag over a field asked for a scan of the whole farm per plot, v2)
+      const lives = o && !o.home && Number.isFinite(o.x) && o.def !== 'plot' && defOf(o.def)?.kind !== 'tree';
+      if (homes.has(id) || lives) touchedHomes.add(id);
       syncAnimal(id);
     }
     for (const h of touchedHomes) rebuildHome(h);
@@ -814,6 +812,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       if (!o.isMesh) return;
       for (const mt of Array.isArray(o.material) ? o.material : [o.material]) if (mt) addShaderPatch(mt, 'hh-shadow2', cheapShadows, shadowKernelKey);
     });
+    nightLift(c.object);
     // a baby's own proportions (RD-15): its bones (BABY_BONES, set again every frame after the clip pose) and the feet
     // put back on the ground (shorter legs lift them)
     const babyBones = [];
@@ -881,27 +880,44 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
   const rigidMat = coatPatchInstanced(models.createMaterial());
   rigidMat.name = 'hh-animal-rigid';
   addShaderPatch(rigidMat, 'hh-shadow2', cheapShadows, shadowKernelKey);     // G4: the 2-tap lookup like every other receiver
+  const INSTANCED = ['iCoatA', 'iCoatB', 'iCoatM', 'iLie'];
   /** A geometry for an instanced set: the model's attributes (shared buffers) plus this set's instanced coat. */
-  function instancedGeo(src, cap) {
+  const lids = new Map();                              // the model's geometry -> its eyelids (lids.js), worked out once
+  function instancedGeo(src, cap, key = '') {
     const g = new THREE.BufferGeometry();
     for (const [k, at] of Object.entries(src.attributes)) g.setAttribute(k, at);
+    let lid = lids.get(src);
+    if (!lid) { lid = lidOf(src, key); lids.set(src, lid); }
+    g.setAttribute('aLid', lid);
     g.setIndex(src.index);
     g.boundingSphere = src.boundingSphere; g.boundingBox = src.boundingBox;
     g.setAttribute('iCoatA', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
     g.setAttribute('iCoatB', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
     g.setAttribute('iCoatM', new THREE.InstancedBufferAttribute(new Float32Array(cap), 1));
-    for (const k of ['iCoatA', 'iCoatB', 'iCoatM']) g.getAttribute(k).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('iLie', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4));
+    for (const k of INSTANCED) g.getAttribute(k).setUsage(THREE.DynamicDrawUsage);
     return g;
   }
   function setCoatAt(r, i, cc) {
     const ga = r.mesh.geometry.getAttribute('iCoatA'); const gb = r.mesh.geometry.getAttribute('iCoatB'); const gm = r.mesh.geometry.getAttribute('iCoatM');
     if (cc) { ga.setXYZ(i, cc.a[0], cc.a[1], cc.a[2]); gb.setXYZ(i, cc.b[0], cc.b[1], cc.b[2]); gm.setX(i, cc.mode); } else gm.setX(i, 0);
   }
+  function setLieAt(r, i, l, k, left = false) {
+    if (l && k > 0) { r.lie.setXYZW(i, k, left ? -l[0] : l[0], l[1], l[2]); r.lies = true; } else if (r.laid) r.lie.setX(i, 0);
+  }
   function ensureCap(r, n) {
     if (r.mesh && r.cap >= n) return;
     const cap = Math.max(16, 2 ** Math.ceil(Math.log2(Math.max(1, n))));
-    if (r.mesh) { group.remove(r.mesh); r.mesh.geometry.dispose(); r.mesh.dispose(); }
-    r.mesh = new THREE.InstancedMesh(instancedGeo(r.geo, cap), rigidMat, cap);
+    const old = r.mesh;
+    r.mesh = new THREE.InstancedMesh(instancedGeo(r.geo, cap, r.key), rigidMat, cap);
+    r.lie = r.mesh.geometry.getAttribute('iLie');
+    if (old) {
+      // (v2) those already placed this frame move over: they blinked for a frame when a set grew
+      r.mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+      if (old.instanceColor) { r.mesh.setColorAt(0, coatCol); r.mesh.instanceColor.array.set(old.instanceColor.array); }
+      for (const k of INSTANCED) r.mesh.geometry.getAttribute(k).array.set(old.geometry.getAttribute(k).array);
+      group.remove(old); old.geometry.dispose(); old.dispose();
+    }
     r.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     r.mesh.frustumCulled = false;
     r.mesh.castShadow = false;
@@ -980,18 +996,63 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     const axis = v.copy(side).applyQuaternion(wq.invert());
     bone.quaternion.multiply(q.setFromAxisAngle(axis, angle));
   }
-  /** Half the body length (nose to tail, metres, at the animal's scale). */
-  function halfLength(a) {
-    const b = models.boundsOf(`animal:${a.def}`);
-    return Math.max(0, b.max.z - b.min.z) * 0.5 * (a.scale || 1);
+  /** The body an animal takes up in its pen (herd.js), at x, z facing `face`, drawn at `scale`. */
+  const sizes = new Map();                                     // def -> [width, length] of its model
+  function bodyFor(a, x, z, face, scale) {
+    let s = sizes.get(a.def);
+    if (!s) {
+      const b = models.boundsOf(`animal:${a.def}`);
+      s = [b.max.x - b.min.x, b.max.z - b.min.z];
+      if (models.info(`animal:${a.def}`)) sizes.set(a.def, s);
+    }
+    return bodyOf(x, z, face, s[0] * scale, s[1] * scale);
   }
-  /** Body radius for the pen spacing: half the footprint's mean of width and length, times 1.2 (VISUAL-AFTER C2). */
-  function bodyRadius(a, scale) {
-    const b = models.boundsOf(`animal:${a.def}`);
-    const w = Math.max(0.2, b.max.x - b.min.x); const l = Math.max(0.2, b.max.z - b.min.z);
-    return 0.5 * Math.sqrt(w * l) * scale * 1.2;
+  /** Big bodies keep muzzle and rump INSIDE the rails (V-08: 0.25 m put hindquarters through the fence); small ones may
+   *  lean over a little. */
+  const railMargin = (e) => (BIG_BODIES.has(e.a.def) || e.L > 0.7 ? -0.1 : 0.25);
+
+  /** How far (m) an animal strolls from its spot in this yard. */
+  const strollOf = (yard) => Math.min(3, Math.max(0.6, Math.min(yard[2] - yard[0], yard[3] - yard[1]) * 0.45));
+
+  /** Where the animals of a home sleep, worked out once per herd (the manifest still loading: a guess, not kept). */
+  function bedsOf(home) {
+    if (home.beds) return home.beds;
+    const list = home.ids.map((id) => animals.get(id)).filter(Boolean);
+    const baby = list.map((a) => Boolean(a.status?.baby));
+    const bodies = list.map((a, i) => bodyFor(a, 0, 0, 0, (baby[i] ? babyScale(a.def) : 1) * (SPECIES_SCALE[a.def] || 1)));
+    const m = list.some((a, i) => BIG_BODIES.has(a.def) || bodies[i].L > 0.7) ? 0.1 : 0;
+    const [x0, z0, x1, z1] = home.rect;
+    const spots = bedSpots([x0 + m, z0 + m, x1 - m, z1 - m], bodies, (i, salt) => unit(hash32(list[i].id, salt)));
+    const beds = new Map(list.map((a, i) => [a.id, spots[i]]));
+    home.room = ownRoom(home.rect, bodies, strollOf(home.rect));
+    if (list.every((a) => models.info(`animal:${a.def}`))) home.beds = beds;
+    return beds;
   }
+
+  /** S1.5: can any part of this pen be on the screen (its fence and the height of a horse, with room for a bubble)? */
+  const SCREEN_ROOM = 90;                                      // CSS px round the view: a pen runs a moment before it shows
+  // innerWidth is a forced-layout read (name-tags.js): asked for every pen in every frame it was a tenth of a sweep's
+  // script time at CPU x4, because the HUD changes under the stroke. Kept from 'resize' (a turned phone fires it too)
+  let W = 0; let H = 0;
+  const measure = () => { W = globalThis.innerWidth; H = globalThis.innerHeight; };
+  globalThis.addEventListener?.('resize', measure);
+  function penOnScreen(home) {
+    if (!(W > 0) || !(H > 0)) measure();
+    if (!(W > 0) || !(H > 0) || typeof toScreenM !== 'function') return true;
+    const [x0, z0, x1, z1] = home.rect;
+    let l = Infinity; let r = -Infinity; let t = Infinity; let b = -Infinity; let behind = 0;
+    for (let i = 0; i < 8; i++) {
+      const at = toScreenM(i & 1 ? x1 + 1 : x0 - 1, i & 2 ? z1 + 1 : z0 - 1, i & 4 ? 3 : 0);
+      if (at.behind) behind++;
+      l = Math.min(l, at.x); r = Math.max(r, at.x); t = Math.min(t, at.y); b = Math.max(b, at.y);
+    }
+    // what lies behind the camera is mirrored onto the screen: a pen right behind it is out, one across it runs
+    if (behind) return behind < 8;
+    return r > -SCREEN_ROOM && l < W + SCREEN_ROOM && b > -SCREEN_ROOM && t < H + SCREEN_ROOM;
+  }
+
   let rain = 0;
+  let pensOn = 0;                    // pens on the screen (stats)
   const dirtAt = new Map();
 
   /**
@@ -1051,6 +1112,38 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     return { p: { x: foot.x + (wp.x - foot.x) * e, z: foot.z + (wp.z - foot.z) * e, walking: d > 0.1, face: d > 0.05 ? Math.atan2(wp.x - foot.x, wp.z - foot.z) : a.face,
       speed: d / INDOOR.settle, phase: s, seg: -4, since: 0 }, lift: 0, scaleK: 1 };
   }
+  /**
+   * v2: an animal never jumps. When what it does changes (dusk, dawn, a meal over, the show), it stands where it was drawn
+   * and walks over to where it should be: `offX`/`offZ`, the way still to go, shrinks at a brisk walk. Lying down it
+   * gets up first.
+   */
+  function walkOver(a, p, mode, speed, dt) {
+    // (a new neighbour moves everybody's place in the pen: the same walk)
+    const moved = a.mode === mode && (mode === 'go' || mode === 'bed') && Math.hypot(p.x - a.goX, p.z - a.goZ) > 1;
+    a.goX = p.x; a.goZ = p.z;
+    if (a.mode !== mode || moved) {
+      const was = a.mode;
+      a.mode = mode;
+      a.offX = 0; a.offZ = 0;
+      if (was !== undefined && motion !== 'still') { a.offX = a.x - p.x; a.offZ = a.z - p.z; a.pushX = 0; a.pushZ = 0; }
+    }
+    let d = Math.hypot(a.offX || 0, a.offZ || 0);
+    if (!(d > 0)) return p;
+    if ((a.lieK || 0) > 0.25) {                               // still getting up: it stays put while its walk goes on
+      const x = a.x - (a.pushX || 0); const z = a.z - (a.pushZ || 0);         // (the push is added again below)
+      a.offX = x - p.x; a.offZ = z - p.z;
+      return { ...p, x, z, walking: false, face: a.face, since: 0 };
+    }
+    const step = Math.max(0.6, speed * 1.25) * (mode === 'show' ? 2.5 : 1) * dt;
+    const k = Math.max(0, d - step) / d;
+    a.offX *= k; a.offZ *= k;
+    d *= k;
+    if (d < 0.03) { a.offX = 0; a.offZ = 0; return p; }
+    const x = p.x + a.offX; const z = p.z + a.offZ;
+    const far = d > 0.12;
+    return { ...p, x, z, walking: far || p.walking, face: far ? Math.atan2(-a.offX, -a.offZ) : p.face, speed: far ? Math.max(0.6, speed) : p.speed };
+  }
+
   function update(dt) {
     clock += dt;
     if (!state || !animals.size) {
@@ -1067,12 +1160,16 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       const horses = [...animals.values()].filter((a) => a.def === 'horse' && !(a.status && a.status.baby)).map((a) => a.id).sort();
       for (const id of horses.slice(0, riders)) ridden.add(id);
     }
+    pensOn = 0;
+    for (const home of homes.values()) { home.on = penOnScreen(home); if (home.on) pensOn++; }
     // choose the skinned set: nearest to the camera focus, re-evaluated twice a second
     if (clock >= skinnedPick) {
       skinnedPick = clock + 0.5;
-      const near = [...animals.values()].filter((a) => !ridden.has(a.id) && models.info(`animal:${a.def}`)?.kind === 'skinned')
-        .map((a) => ({ a, d: Math.hypot(a.x - focus.x, a.z - focus.z) - (a.skin ? 3 : 0) }))
-        .filter((x) => x.d < Math.max(30, focus.dist * 0.9))
+      // (v2: whoever sleeps needs no skeleton; one in a pen nobody sees keeps its own while the others leave room for it)
+      const near = [...animals.values()].filter((a) => !ridden.has(a.id) && !a.lying && models.info(`animal:${a.def}`)?.kind === 'skinned')
+        .filter((a) => homes.get(a.o.home)?.on || a.skin)
+        .map((a) => ({ a, d: Math.hypot(a.x - focus.x, a.z - focus.z) - (a.skin ? 3 : 0) + (homes.get(a.o.home)?.on ? 0 : 1000) }))
+        .filter((x) => x.d % 1000 < Math.max(30, focus.dist * 0.9))
         .sort((p, q2) => p.d - q2.d);
       const keep = new Set(near.slice(0, skinnedMax).map((x) => x.a.id));
       for (const a of animals.values()) {
@@ -1085,7 +1182,9 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     penShown.clear();
     ensureShadows(animals.size);
     let frame = 0;
+    if (presses.size && presses.step(dt, () => {}, motion)) frame = 2;
 
+    const fade = Math.max(0, 1 - dt * 1.5);
     // phase A: where everyone wants to be (deterministic poses), per pen
     const pens = new Map();
     for (const a of animals.values()) {
@@ -1096,77 +1195,136 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       if (a.fedLocal && clock - a.fedLocal < 1.6) st.eating = true;
       a.status = st;
       a.homeRec = home;
+      // S1.5: a pen nobody can see: its animals keep the place they had (fx and the camera ask for it) and only their
+      // needs count; coming back, they are simply where they should be by then
+      a.off = !home.on && a.placed;
+      if (a.off) {
+        a.p = null; a.mode = undefined; a.offX = 0; a.offZ = 0; a.pushX = 0; a.pushZ = 0; a.sleeps = undefined;
+        a.ioSeen = false; a.ioIn = null; a.ioOut = null; a.cushY = 0; a.lieK = undefined; a.lying = false; a.turnAt = 0; a.pushed = undefined;
+        if (a.skin) a.skin.holder.visible = false;
+        const c = a.content;
+        if ((st.ready && c?.product) || (st.hungry && c?.feed && !st.eating)) needCount++;
+        continue;
+      }
+      if (a.def !== 'bee') a.placed = true;
+      if (a.at !== home.at) { a.at = home.at; a.mode = undefined; a.pushed = undefined; a.offX = 0; a.offZ = 0; }   // the pen was moved, its animals with it
       if (a.def === 'bee' || ridden.has(a.id)) { if (ridden.has(a.id)) dropSkinned(a); continue; }
-      request(`animal:${a.def}`);
-      if (st.baby) request(`animal:${a.def}:baby`);
       const slot = Math.max(0, home.ids.indexOf(a.id));
       const spot = home.spots[slot] || { x: home.cx, z: home.cz };
-      const info = models.info(keyFor(a.def, st.baby) || `animal:${a.def}`) || {};
+      const { info } = lookOf(a, st.baby);
       a.info = info;
       const speed = (info.speed || 0.6) * (st.baby ? 1.2 : 1);
       const yard = home.rect;
-      const radius = Math.min(3, Math.max(0.6, Math.min(yard[2] - yard[0], yard[3] - yard[1]) * 0.45));
+      const radius = strollOf(yard);
       a.scale = (st.baby ? babyScale(a.def) : 1) * (st.ribbon ? 1.05 : 1) * (SPECIES_SCALE[a.def] || 1);
+      // v2: dusk and dawn reach each animal a little later than the last one (the first look at a screen: at once)
+      if (a.sleeps === undefined || motion === 'still') { a.sleeps = asleep; a.turnAt = 0; }
+      else if (a.sleeps !== asleep) {
+        if (!a.turnAt) a.turnAt = clock + unit(hash32(a.id, 'dusk')) * 4;
+        if (clock >= a.turnAt) { a.sleeps = asleep; a.turnAt = 0; }
+      } else a.turnAt = 0;
+      const bed = a.sleeps ? bedsOf(home).get(a.id) ?? null : null;
       // wave 5: a hungry hen waits in the coop (INDOOR): hidden inside, or on its way in or out (no pen spacing then)
-      const io = home.door && INDOOR_HUNGRY.has(a.def) && !st.baby ? indoor(a, st, t, home, spot, yard, radius, speed) : null;
+      const io = home.door && INDOOR_HUNGRY.has(a.def) && !st.baby ? indoor(a, st, t, home, bed ?? spot, yard, radius, speed) : null;
       a.hidden = Boolean(io && io.hidden);
       a.ioLift = io && io.lift ? io.lift : 0;
       a.ioScale = io && io.scaleK ? io.scaleK : 1;
       // (an inside hen stands half-way up the ramp for the coop's need cloud, fx and positionOf: in front of the door)
-      if (a.hidden) { a.p = null; a.x = (home.door[0].x + home.door[1].x) / 2; a.z = (home.door[0].z + home.door[1].z) / 2; continue; }
-      if (io && io.p) { a.p = io.p; a.x = io.p.x; a.z = io.p.z; continue; }
+      if (a.hidden) { a.p = null; a.x = (home.door[0].x + home.door[1].x) / 2; a.z = (home.door[0].z + home.door[1].z) / 2; a.mode = undefined; continue; }
+      if (io && io.p) { a.p = io.p; a.x = io.p.x; a.z = io.p.z; a.mode = undefined; continue; }
       let p;
-      if (asleep || st.eating || motion === 'still') p = { x: a.x || spot.x, z: a.z || spot.z, walking: false, face: a.face, speed: 0, phase: clock, seg: -1, since: 99 };
+      let mode = 'go';
+      if (st.eating || (motion === 'still' && !bed)) {
+        // where it stands (without the push of its neighbours, which phase B adds again)
+        const at = a.x || a.z ? a : bed ?? spot; const k = at === a && a.mode === 'eat' ? 1 : 0;
+        p = { x: at.x - k * (a.pushX || 0), z: at.z - k * (a.pushZ || 0), walking: false, face: a.x || a.z ? a.face : bed ? bed.face : a.face, speed: 0, phase: clock, seg: -1, since: 99 };
+        mode = 'eat';
+      } else if (bed) { p = { x: bed.x, z: bed.z, walking: false, face: bed.face, speed: 0, phase: clock, seg: -1, since: 99 }; mode = 'bed'; }
       else if (a.def === 'duck' && home.water) p = pondPose(a.id, t, spot, yard, home.water, { speed });
       else if (a.def === 'goat' && home.perches.length) p = climbPose(a.id, t, spot, yard, home.perches, { radius, speed });
       else if (DUST_ROLLERS.has(a.def)) p = dustPose(a.id, t, spot, yard, home.dust, home.perches, { radius, speed });
-      else p = wanderPose(a.id, t, spot, yard, { radius, speed });
+      else {
+        p = wanderPose(a.id, t, spot, yard, { radius, speed });
+        // (v2, glitch 7) long bodies in a shallow yard walk along it, not across each other
+        if (home.shallow === undefined && models.info(`animal:${a.def}`)) home.shallow = shallowYard(yard, bodyFor(a, 0, 0, 0, SPECIES_SCALE[a.def] || 1).L);
+        if (home.shallow) p = turnAlong(p, spot, yard);
+        // in a full pen everybody keeps near a place of its own (17 cows in one barn's yard cannot walk past each other)
+        const own = bedsOf(home).get(a.id);
+        if (own && home.room < 1) p = shuffle(p, own, home.room);
+      }
       // the horse show (wave 3): a horse entered trots laps of its yard while the show plays
       if (a.show && clock < a.show.until && !st.baby) {
         const [x0, z0, x1, z1] = yard;
         p = trotPose(clock, a.show.t0, { x: (x0 + x1) / 2, z: (z0 + z1) / 2, rx: Math.max(0.6, (x1 - x0) * 0.32), rz: Math.max(0.6, (z1 - z0) * 0.32) });
+        mode = 'show';
       } else if (a.show) a.show = null;
+      p = walkOver(a, p, mode, speed, dt);
       a.p = p;
+      a.reach = mode === 'show' || a.pushed === undefined || motion === 'still' ? Infinity : Math.max(1.5, speed * 2.4) * dt;
       let list = pens.get(home); if (!list) { list = []; pens.set(home, list); }
-      list.push({ x: p.x, z: p.z, r: bodyRadius(a, a.scale), a, free: (a.def === 'goat' || a.def === 'alpaca') && perchY(p.x, p.z, home.perches) > 0.05 });
+      // phase B goes on from last frame's answer; the push fades when nobody is in the way any more
+      const keep = a.pushed === undefined ? 0 : mode === 'eat' || a.lieK > 0 ? 1 : fade;
+      const e = bodyFor(a, p.x + (a.pushX || 0) * keep, p.z + (a.pushZ || 0) * keep, p.face, a.scale);
+      e.a = a;
+      e.fixed = a.lieK === 1;
+      if (a.pushed === undefined) list.fresh = true;
+      if (!(a.lieK === 1 && a.asleepAt === p.x)) list.awake = true;
+      a.asleepAt = a.lieK === 1 ? p.x : NaN;
+      e.free = mode !== 'bed' && (a.def === 'goat' || a.def === 'alpaca') && perchY(p.x, p.z, home.perches) > 0.05;
+      list.push(e);
     }
-    // phase B: keep 1.2 body widths apart and clear of the trough and the ramp; long bodies stay inside the yard
+    // phase B: nobody stands inside another, in the trough or through the fence (herd.js; one pass for all three, V1's
+    // fence undid the spacing). Two rounds a frame are enough, since each frame goes on from the one before; the first
+    // look at a pen solves it whole, and a pen that sleeps is not touched at all.
+    const rounds = Math.max(2, Math.min(8, Math.ceil(dt * 90)));        // (a resting view draws less often: more of the way at a time)
     for (const [home, list] of pens) {
-      if (list.length > 1 || home.avoid.length) separate(list, home.avoid, home.rect);
+      if (list.awake || list.fresh) packBodies(list, home.avoid, home.rect, { margin: railMargin, rounds: list.fresh ? 12 : rounds, gap: 1.35 });
       for (const e of list) {
         const a = e.a;
-        const L = halfLength(a);
-        if (L > 0.55 && a.p && a.def !== 'duck') {
-          // a big body (cow, horse, alpaca) keeps its muzzle and rump INSIDE the rails: the 0.25 m allowance put
-          // hindquarters through the fence (final release V-08); small ones may still lean over a little
-          const fit = fitBody(e.x, e.z, a.p.face, L, home.rect, BIG_BODIES.has(a.def) || L > 0.7 ? -0.1 : 0.25);
-          e.x = fit.x; e.z = fit.z;
-          if (fit.face !== a.p.face) a.p = { ...a.p, face: fit.face };
-        }
-        a.x = e.x; a.z = e.z;
+        a.pushX = e.x - a.p.x; a.pushZ = e.z - a.p.z;
+        a.pushed = true;
+        // whatever moved it, it never covers more ground in a frame than its legs would
+        const dx = a.p.x + a.pushX - a.x; const dz = a.p.z + a.pushZ - a.z;
+        const far = Math.hypot(dx, dz); const go = far > a.reach ? a.reach / far : 1;
+        a.x += dx * go; a.z += dz * go;
+        // somebody shoved aside uses its legs too
+        a.pace = a.reach === Infinity || !(dt > 0) ? 0 : (a.pace || 0) + (Math.min(2, (far * go) / dt) - (a.pace || 0)) * Math.min(1, dt * 6);
+        // in its bed: there, and not shoved into somebody else's (it waits for them to settle, but not for ever)
+        if (a.mode !== 'bed' || a.offX || a.offZ) { a.bedSince = clock; a.inBed = false; }
+        else if (a.reach === Infinity || (far < 0.12 && (Math.hypot(a.pushX, a.pushZ) < 0.25 || clock - a.bedSince > 6))) a.inBed = true;
+        const steps = !a.p.walking && a.mode !== 'eat' && a.pace > 0.3 && !a.inBed;
+        if (e.face !== a.p.face || steps) a.p = { ...a.p, face: e.face, walking: a.p.walking || steps, speed: steps ? a.pace : a.p.speed };
       }
     }
 
-    // phase C: draw
+    // phase C: draw (first, zoomed out: which animal of each pen carries the pen's bubble)
+    // (ten times a second: it puts every animal on the screen once, and a bubble stays with its animal anyway)
+    if (focus.dist < WIDE_DIST) needsIn = 0;
+    else if ((needsIn -= dt) <= 0) { needsIn = 0.1; placeNeeds(ridden); }
     for (const a of animals.values()) {
       const home = a.homeRec;
       // wave 5: hens waiting in the coop: not drawn, but the coop shows one hungry cloud over its door for all of them
-      if (home && a.hidden && a.def !== 'bee' && !ridden.has(a.id)) {
+      if (home && a.hidden && !a.off && a.def !== 'bee' && !ridden.has(a.id)) {
         a.drawn = true;
         drawNeeds(a, t, (home.door[1].y || 0) + 0.6, () => { frame = Math.max(frame, 1); }, true);
         continue;
       }
-      if (!home || a.def === 'bee' || ridden.has(a.id) || !a.p) continue;
+      if (!home || a.off || a.def === 'bee' || ridden.has(a.id) || !a.p) continue;
       const st = a.status; const p = a.p; const info = a.info || {};
       const speed = info.speed || 0.6;
       a.face += (((((p.face - a.face) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * (a.ioScale < 1 || a.ioLift ? 12 : 6));
       if (p.walking) frame = Math.max(frame, 1);
-      const scale = a.scale * (a.ioScale || 1);
+      // v2 S5.5 (load lane): an animal whose model is still on its way draws nothing (no lone shadow or bubble), then grows in
+      const key0 = a.skin ? null : keyFor(a.def, st.baby, a.id);
+      if (key0 && models.has(key0) && !models.isReady(key0)) { request(key0); a.late = clock; continue; }
+      const grown = a.late === undefined || motion !== 'full' ? 1 : Math.min(1, (clock - a.late) / ARRIVE.dur);
+      if (grown < 1) frame = 2; else a.late = undefined;
+      const scale = a.scale * (a.ioScale || 1) * (grown < 1 ? arriveScale(grown) : 1);
       // behaviours: afloat in the pond, up on a perch, rooting, wallowing in the mud
       const swim = a.def === 'duck' && home.water && Math.hypot(a.x - home.water.x, a.z - home.water.z) < home.water.r * 0.95;
       let lift = a.def === 'goat' || a.def === 'alpaca' ? perchY(a.x, a.z, home.perches) : 0;
       if (a.ioLift) lift = Math.max(lift, a.ioLift);
-      const idle = !p.walking && !st.eating && !asleep && motion !== 'still';
+      const idle = !p.walking && !st.eating && !a.sleeps && motion !== 'still';
       // wave 3: an alpaca rolls in the dust patch, cushes (lies down, legs folded under) now and then, pronks when
       // playful; a sleepy animal lies down often (Nursery personalities)
       const pers = personalityOf(a.o);
@@ -1196,7 +1354,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       }
       const wallow = a.def === 'pig' && idle && home.mud && Math.hypot(a.x - home.mud.x, a.z - home.mud.z) < home.mud.r * 0.8;
       const rooting = a.def === 'pig' && idle && !wallow && p.since > 0.3 && p.since < 3.2 && unit(hash32(a.id, p.seg, 'root')) < 0.6;
-      if (swim) lift = -0.11 * scale + Math.sin(clock * 2.2 + (hash32(a.id) % 100) / 10) * 0.012;
+      if (swim) lift = -0.11 * scale + Math.sin(clock * 2.2 + (a.h % 100) / 10) * 0.012;
       if (wallow) lift = -0.07;
       a.behave = swim ? 'swim' : wallow ? 'wallow' : rooting ? 'root' : bathe ? 'bathe' : lie ? 'cush' : pronk ? 'pronk' : p.trot ? 'trot' : lift > 0.2 ? 'perch' : null;
       // pet reaction: lean toward the hand, then settle (spring-ish decay)
@@ -1206,20 +1364,36 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       const sinceJig = clock - a.jigAt;
       const jig = sinceJig >= 0 && sinceJig < 0.5 ? Math.abs(Math.sin((sinceJig / 0.25) * Math.PI)) * 0.25 : 0;
       if (sinceReact < 1.2 || (sinceJig >= 0 && sinceJig < 0.6)) frame = 2;
+      // v2: asleep in its bed it lies down, and breathes; up again for a meal, a hand, the morning
+      const how = lieOf(a.def, st.baby);
+      const toBed = a.sleeps && a.inBed && !p.walking && !swim && how && sinceReact > 1.4 && !(sinceJig >= 0 && sinceJig < 0.6) && lift < 0.05;
+      const lieGoal = toBed ? 1 : 0;
+      if (a.lieK === undefined || motion === 'still') a.lieK = lieGoal;
+      else if (a.lieK !== lieGoal) {
+        a.lieK = lieGoal ? Math.min(1, a.lieK + dt / LIE_S) : Math.max(0, a.lieK - dt / LIE_S);
+        frame = Math.max(frame, WANT.MOVING);
+      }
+      const lieK = ease01(a.lieK);
+      a.lying = a.lieK > 0;
+      if (a.lying && a.skin && rigidSet(`animal:${a.def}`)) dropSkinned(a);      // its rigid twin does the folding
+      const breath = a.lying && motion !== 'still' ? Math.sin(clock * 1.5 + a.hBreath) * lieK : 0;
+      const squ = presses.size ? presses.k(a.id) : 0;
+      const squH = 1 - 0.1 * squ; const squW = 1 + 0.05 * squ;
       const isHopper = !!info.hop;
-      const wallowRoll = wallow ? 1.15 : bathe ? Math.sin(clock * 1.6 + (hash32(a.id) % 10)) * 1.05 : 0;
+      const wallowRoll = wallow ? 1.15 : bathe ? Math.sin(clock * 1.6 + (a.h % 10)) * 1.05 : 0;
       if (a.skin) {
         const s = a.skin;
+        s.holder.visible = true;
         const trotBob = p.trot && motion !== 'still' ? Math.abs(Math.sin(clock * 9)) * 0.06 : 0;
         s.holder.position.set(a.x, jig + lift + s.ground * scale + (a.cushY || 0) + pronk + trotBob, a.z);
         s.holder.rotation.set(0, a.face, lean + wallowRoll);
-        s.holder.scale.setScalar(scale);
+        s.holder.scale.set(scale * squW, scale * squH, scale * squW);
         // hoppers walk on a procedural leg swing over their idle (visual-22: a sheep walks, it does not jump)
         const legWalk = isHopper && s.legs.length === 4 && !s.actions.Walk;
         if (sinceReact < 0.05) { /* clip already started by pet() */ } else if (st.eating) playClip(a, 'Eat');
         else if (p.trot) playClip(a, 'Walk', { scale: 1.9 });                     // the show trot: a quick, high-stepping walk
         else if (p.walking) playClip(a, legWalk ? 'Idle' : isHopper ? 'Jump' : 'Walk', { scale: isHopper ? (legWalk ? 0.6 : 1.1) : Math.max(0.7, Math.min(1.6, p.speed / Math.max(0.2, speed) * 0.9)) });
-        else if (asleep || lie || bathe) playClip(a, s.actions.Graze ? 'Graze' : 'Idle', { scale: 0.35 });
+        else if (a.sleeps || lie || bathe) playClip(a, s.actions.Graze ? 'Graze' : 'Idle', { scale: 0.35 });
         else if (pronk && s.actions.Jump) playClip(a, 'Jump', { scale: 1.3 });
         else if (!s.base || s.clip === 'Walk' || s.clip === 'Jump' || s.clip === 'Eat' || p.seg !== a.lastSeg) {
           // horses: the plain idle and grazing (their Idle2 throws the head; it read as rearing in a still); a nursery
@@ -1254,42 +1428,41 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
         if (rooting && s.head) { s.holder.updateMatrixWorld(true); s.headPre = s.head.quaternion.clone(); tiltBone(s.head, a.face, 0.55 + Math.sin(clock * 14) * 0.12); }
         if (motion !== 'still') frame = Math.max(frame, 1);
       } else {
-        const key = keyFor(a.def, st.baby, a.id);
-        if (key) request(key);
+        const { key, chick } = lookOf(a, st.baby);
         const r = key ? rigidSet(key) : null;
-        const chick = st.baby && key === `animal:${a.def}:baby`;
         if (r) {
           // procedural motion: walking bob + waddle roll, idle pecks (birds) or slow head-low grazing tilt
-          const ph = clock * (p.walking ? 9 : 1) + (hash32(a.id) % 100) / 16;
+          const ph = clock * (p.walking ? 9 : 1) + (a.h % 100) / 16;
           let bob = 0; let roll = 0; let pitch = 0;
           if (swim) {
             // afloat: no waddle, a slow rock and an occasional dabble (head under, tail up)
-            roll = Math.sin(clock * 1.7 + (hash32(a.id) % 50)) * 0.05;
-            const dab = (clock + (hash32(a.id, 'dab') % 1000) / 200) % 7;
+            roll = Math.sin(clock * 1.7 + (a.h % 50)) * 0.05;
+            const dab = (clock + a.hDab / 200) % 7;
             if (!p.walking && dab < 0.9) pitch = Math.sin((dab / 0.9) * Math.PI) * 1.1;
           } else if (p.walking) {
             // a chick scurries in little hops
             bob = isHopper ? Math.abs(Math.sin(ph * 0.6)) * 0.18 : chick ? Math.abs(Math.sin(ph * 0.8)) * 0.07 : Math.abs(Math.sin(ph)) * 0.04;
             roll = Math.sin(ph) * (info.kind === 'rigid' ? 0.14 : 0.04);
-          } else if (!asleep && chick) {
+          } else if (!a.sleeps && chick) {
             // a chick's idle: now and then a peep (a double hop, beak up), else a quick peck at the straw
-            const pp = (clock + (hash32(a.id, 'peep') % 1000) / 250) % 3.1;
+            const pp = (clock + a.hPeep / 250) % 3.1;
             if (pp < 0.5) { bob = Math.abs(Math.sin((pp / 0.25) * Math.PI)) * 0.06; pitch = -0.32 * Math.sin((pp / 0.5) * Math.PI); }
             else if (pp > 1.8 && pp < 2.1) pitch = Math.sin(((pp - 1.8) / 0.3) * Math.PI) * 0.6;
-          } else if (!asleep) {
-            const pk = (clock + (hash32(a.id, 'pk') % 1000) / 333) % 2.2;
+          } else if (!a.sleeps) {
+            const pk = (clock + a.hPk / 333) % 2.2;
             if (info.kind === 'rigid' && pk < 0.35) pitch = Math.sin((pk / 0.35) * Math.PI) * 0.55;
             if (st.eating) pitch = 0.4 + Math.sin(clock * 12) * 0.12;
             if (rooting) pitch = 0.32 + Math.sin(clock * 14) * 0.06;
           }
-          if (asleep && info.kind === 'rigid') { bob = -0.03; }
-          const sy = asleep ? 0.86 : 1;
+          // (a rabbit is modelled sitting: it only settles a little lower)
+          const sy = (a.sleeps && !how ? 0.88 : 1) * (1 + breath * 0.045);
           e3.set(pitch, a.face, roll + lean + wallowRoll, 'YXZ');
           q.setFromEuler(e3);
           v.set(a.x, bob + jig + lift + (a.cushY || 0) + pronk, a.z);
-          sc.set(scale, scale * sy, scale);
+          sc.set(scale * (1 + breath * 0.03) * squW, scale * sy * squH, scale * squW);
           m4.compose(v, q, sc);
           ensureCap(r, r.n + 1);
+          setLieAt(r, r.n, how, lieK, a.leans);
           const cc = coatColors(a.def, coatId(a.o));
           const coat = cc ? [1, 1, 1] : coatOf(a.def, a.id);
           const bt = st.baby && !cc ? BABY_TINT[a.def] : null;            // wave 5: the bison calf's cinnamon coat
@@ -1297,7 +1470,8 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
           r.mesh.setColorAt(r.n, coatCol);
           setCoatAt(r, r.n, cc);
           r.mesh.setMatrixAt(r.n++, m4);
-          if (motion !== 'still' && (p.walking || !asleep)) frame = Math.max(frame, 1);
+          // (zoomed out nobody sees it breathe: a quiet night draws nothing then)
+          if (motion !== 'still' && (p.walking || !a.sleeps || focus.dist < WIDE_DIST)) frame = Math.max(frame, 1);
         }
       }
       // dirt from a rooting snout, ripples behind a swimming duck (ambient: never the interactive rate)
@@ -1315,7 +1489,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       a.drawn = true;
       // shadow (none under a swimmer: the water is its shadow)
       // the baby's own model (the chick) sizes its shadow and its bubble height, else the grown-up's
-      const b = models.boundsOf(keyFor(a.def, st.baby) || `animal:${a.def}`);
+      const b = lookOf(a, st.baby).bounds;
       if (!swim) {
         const len = Math.max(0.5, Math.max(b.max.x - b.min.x, b.max.z - b.min.z)) * scale * 1.1;
         e3.set(0, a.face, 0); q.setFromEuler(e3);
@@ -1323,7 +1497,8 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
         shadows.setMatrixAt(si++, m4);
       }
       // needs: product bubble (120 BPM bob), hungry thought cloud, or the working ring
-      drawNeeds(a, t, Math.max(0.6, b.max.y * scale) + 0.12 + Math.max(0, lift), () => { frame = Math.max(frame, 1); });
+      a.drop = lieDrop(how, lieK) * scale;
+      drawNeeds(a, t, Math.max(0.6, b.max.y * scale - a.drop) + 0.12 + Math.max(0, lift), () => { frame = Math.max(frame, 1); });
     }
 
     // bees: each colony is a little cloud round its hive, plus foragers shuttling to the flowers in reach
@@ -1331,6 +1506,8 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       if (a.def !== 'bee' || !a.homeRec) continue;
       const home = a.homeRec; const st = a.status;
       a.x = home.hive.x; a.z = home.hive.z;
+      a.placed = true;
+      if (a.off) continue;
       a.drawn = true;
       drawNeeds(a, t, (home.hive.y || 0.45) + 1.05, () => { frame = Math.max(frame, 1); });
       if (asleep || rain > 0.3 || motion === 'still') continue;
@@ -1340,7 +1517,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       const near = forage.filter((f) => Math.hypot(f.x - home.hive.x, f.z - home.hive.z) < BEE_REACH)
         .sort((f1, f2) => Math.hypot(f1.x - home.hive.x, f1.z - home.hive.z) - Math.hypot(f2.x - home.hive.x, f2.z - home.hive.z));
       const n = st.ready ? BEES.ready : BEES.swarm;
-      const tt = t / 1000; const seed = hash32(a.id) % 997;
+      const tt = t / 1000; const seed = a.h % 997;
       // a bee is 10 cm: drawn bigger the farther the camera, so the swarm reads as a buzz of dots at every zoom
       const beeScale = Math.min(BEES.scale, Math.max(0.9, focus.dist * 0.036));
       for (let j = 0; j < n + (near.length ? BEES.foragers : 0); j++) {
@@ -1350,6 +1527,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
         m4.compose(v.set(bp.x, bp.y, bp.z), q, sc.setScalar(beeScale));
         ensureCap(r, r.n + 1);
         setCoatAt(r, r.n, null);
+        setLieAt(r, r.n, null, 0);
         r.mesh.setMatrixAt(r.n++, m4);
       }
       frame = Math.max(frame, 1);
@@ -1360,6 +1538,10 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
       r.mesh.instanceMatrix.needsUpdate = true;
       if (r.mesh.instanceColor) r.mesh.instanceColor.needsUpdate = true;
       for (const k of ['iCoatA', 'iCoatB', 'iCoatM']) { const at = r.mesh.geometry.getAttribute(k); if (at) at.needsUpdate = true; }
+      // (by day nobody lies: nothing to send)
+      if (r.lies || r.laid) r.lie.needsUpdate = true;
+      if (r.laid && !r.lies) r.lie.array.fill(0);
+      r.laid = r.lies; r.lies = false;
     }
     // hide the bubbles of animals that were not drawn this frame (out riding)
     for (const a of animals.values()) if (!a.drawn && a.bubble && a.bubble.visible) { a.bubble.visible = false; a.bubbleKey = null; }
@@ -1381,7 +1563,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
         rec.home = a.o?.home ?? null;
         rec.x = a.x;
         rec.z = a.z;
-        rec.y = top * (a.scale || 1) + 0.3 + (a.ioLift || 0);
+        rec.y = top * (a.scale || 1) + 0.3 + (a.ioLift || 0) - (a.drop || 0);
         // L2-08: above its own need bubble (measured here: screen px per metre up and across, at the animal)
         if (a.bubble && a.bubble.visible && a.bubbleSz > 0) {
           const s0 = toScreenM(a.x, a.z, a.bubbleH);
@@ -1396,15 +1578,38 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     return frame;
   }
 
+  const presses = createPressFeel();             // v2 (S10): the animal under the finger gives
+
+  /** What an animal asks for on its bubble: 'ready', 'hungry' or null. */
+  function needOf(a) {
+    const st = a.status; const c = a.content;
+    return st.ready && c && c.product ? 'ready' : st.hungry && c && c.feed && !st.eating ? 'hungry' : null;
+  }
+  const penAt = { id: '', cx: 0, cz: 0 }; let needsIn = 0;          // (s until the bubbles' places are looked at again)
+  function placeNeeds(ridden) {
+    spots.begin();
+    for (const a of animals.values()) {
+      const home = a.homeRec;
+      if (!home || a.off || a.def === 'bee' || !a.o.home || ridden.has(a.id) || !(a.hidden || a.p)) continue;
+      const kind = needOf(a);
+      if (!kind) continue;
+      penAt.id = a.o.home; penAt.cx = (home.rect[0] + home.rect[2]) / 2; penAt.cz = (home.rect[1] + home.rect[3]) / 2;
+      spots.add(penAt, kind, a.id, a.x, a.z);
+    }
+    spots.settle(34);
+  }
   /** The need bubble over an animal (or over a hive) at height h. */
   function drawNeeds(a, t, h, wantFrame, pen = false) {
     const st = a.status;
     const product = a.content && a.content.product;
     const feed = a.content && a.content.feed;
-    let kind = st.ready && product ? 'ready' : (st.hungry && feed && !st.eating ? 'hungry' : null);
+    let kind = needOf(a);
+    let side = 0;
     if (kind) needCount++;
     const wide = focus.dist >= WIDE_DIST;
-    if (kind && (wide || pen) && a.o.home) {
+    if (kind && wide && a.o.home && a.def !== 'bee') {
+      if (spots.holds(a.o.home, kind, a.id)) side = spots.side(a.o.home, kind); else kind = null;
+    } else if (kind && (wide || pen) && a.o.home) {
       const pk = `${a.o.home}|${kind}`;
       if (penShown.has(pk)) kind = null; else penShown.add(pk);
     }
@@ -1416,8 +1621,10 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     bubbleFor(a, kind, kind === 'ready' ? product : kind === 'working' ? `ring${ring}` : feed, ring);
     if (a.bubble && a.bubble.visible) {
       const bob = kind === 'ready' && motion === 'full';
-      const bobY = bob ? Math.abs(Math.sin(clock * Math.PI * 2)) * BUBBLE_BOB : 0;
+      const bobY = bob ? Math.abs(Math.sin(WORLD.uTime.value * Math.PI * 2)) * BUBBLE_BOB : 0;
+      a.bubble.material.depthTest = !wide;           // (from close by it belongs to the one animal: behind a roof it hides with it)
       a.bubble.position.set(a.x, h + bobY, a.z);
+      a.bubble.center.x = 0.5 - side * 0.56;
       const sz = bubbleSize(BUBBLE_PX[kind], focus.dist);
       a.bubble.scale.set(sz, sz, sz);
       a.bubbleH = h;                                 // (the name tag stands above it: L2-08)
@@ -1434,6 +1641,8 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     /** D4: the name tags module (hover / open / stats). */
     nameTags() { return tags; },
     setFocus(x, z, dist = focus.dist) { focus.x = x; focus.z = z; focus.dist = dist; },
+    /** v2 (S10): this animal is under the finger now (null: none). */
+    press(id) { presses.press(id !== null && animals.has(id) ? id : null); },
     positionOf(id) { const a = animals.get(id); return a ? new THREE.Vector3(a.x, 0, a.z) : null; },
     pickables() {
       const out = [];
@@ -1442,7 +1651,7 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
         const baby = Boolean(a.status && a.status.baby);
         const b = models.boundsOf(keyFor(a.def, baby) || `animal:${a.def}`);
         const s = (baby ? babyScale(a.def) : 1) * (SPECIES_SCALE[a.def] || 1);
-        out.push({ id: a.id, x: a.x, z: a.z, r: Math.max(0.4, (b.max.z - b.min.z) * 0.5 * s), h: Math.max(0.5, b.max.y * s) });
+        out.push({ id: a.id, x: a.x, z: a.z, r: Math.max(0.4, (b.max.z - b.min.z) * 0.5 * s), h: Math.max(0.5, b.max.y * s - (a.drop || 0)) });
       }
       for (const [pid, p] of PET_PICKS) out.push({ id: `pet:${pid}`, pet: pid, x: p.x, z: p.z, r: p.r, h: p.h, asleep: Boolean(p.asleep) });
       return out;
@@ -1475,12 +1684,14 @@ export function createAnimalsView(layers, overlay, toScreenM, { now: nowFn } = {
     stats() {
       let sk = 0;
       for (const a of animals.values()) if (a.skin) sk++;
-      return { animals: animals.size, skinned: sk, rigid: animals.size - sk, tags: tags.stats() };
+      let off = 0;
+      for (const a of animals.values()) if (a.off) off++;
+      return { animals: animals.size, skinned: sk, rigid: animals.size - sk, tags: tags.stats(), pens: homes.size, pensOn, off };
     },
     /** Dev / lab: what each animal is doing ({ id, def, x, z, clip, skinned, status, behaviour }). */
     debug() {
       return [...animals.values()].map((a) => ({ id: a.id, def: a.def, x: +a.x.toFixed(2), z: +a.z.toFixed(2), clip: a.skin ? a.skin.clip : null,
-        skinned: !!a.skin, status: a.status, behaviour: a.behave || null }));
+        skinned: !!a.skin, status: a.status, behaviour: a.lying ? 'sleep' : a.behave || null, lie: +(a.lieK || 0).toFixed(2), off: Boolean(a.off), face: a.face, scale: a.scale }));
     },
     dispose() {
       for (const a of animals.values()) { dropSkinned(a); if (a.bubble) a.bubble.material.dispose(); }

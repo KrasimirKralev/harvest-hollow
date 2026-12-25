@@ -4,9 +4,12 @@
 //   node tools/inspect-models.mjs <dir> [--json out.json] [--fbx2gltf /path/FBX2glTF] [--tmp dir]
 // glTF/GLB are parsed directly. FBX is converted to GLB with FBX2glTF into --tmp first (this also
 // proves the file converts). OBJ is counted from its face lines.
+//   node tools/inspect-models.mjs public/assets/models --gate     exit 1 when a GLB carries accessors or meshes that
+// nothing in it uses (dead animation keys, a merged-away mesh: tools/glb-check.mjs)
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { deadWeight, glbJson } from './glb-check.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
@@ -183,6 +186,18 @@ function walk(dir, out = []) {
 }
 
 const files = walk(root).filter((f) => /\.(glb|gltf|fbx|obj)$/i.test(f)).sort();
+if (args.includes('--gate')) {
+  let bad = 0;
+  const glbs = files.filter((f) => /\.glb$/i.test(f));
+  for (const f of glbs) {
+    const d = deadWeight(glbJson(f));
+    if (!d.orphans.length && !d.meshes.length) continue;
+    bad++;
+    console.log(`DEAD WEIGHT ${path.relative(root, f)}: ${d.orphans.length} of ${d.accessors} accessors and ${d.meshes.length} meshes belong to nothing`);
+  }
+  console.log(`${glbs.length} GLB files, ${bad} with dead weight`);
+  process.exit(bad ? 1 : 0);
+}
 const results = [];
 for (const f of files) {
   const ext = path.extname(f).slice(1).toLowerCase();

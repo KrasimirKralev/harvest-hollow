@@ -1,7 +1,7 @@
 // Release 1.0, ui-shell: S8 the boot (feel#3, #4; astra#1; perf-a11y#16; critique#6). The painting and the logo are
 // asked for before the module preloads; a 32 x 18 copy of each painting is inline, under the painting, so the first
 // frame is never a flat colour; a real progress line; the slot picker's wordmark waits (lazy); the curtain stays until
-// the first view is drawn, capped at 6 s (25 s while the link brings under 200 KB/s), then a 500 ms cross-fade.
+// the first view is drawn, capped at 6 s (25 s while the link brings under 200 KB/s), then a 150 ms fade (version 2, lead decision 1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -48,10 +48,11 @@ test('S8: a real progress line (resources against the module preloads) and the s
   assert.match(html, /<img class="slot-logo"[^>]*loading="lazy">/);
 });
 
-test('S8: the curtain waits for the first view, 6 s at most, 25 s while the link is under 200 KB/s; a 500 ms fade', async () => {
+test('S8: the curtain waits for the first view, 6 s at most, 25 s while the link is under 200 KB/s; a 150 ms fade', async () => {
   const UI = await import('../public/js/ui/index.js');
   assert.equal(UI.CURTAIN.capMs, 6000);
-  assert.equal(UI.CURTAIN.fadeMs, 500);
+  assert.equal(UI.CURTAIN.fadeMs, 150, 'version 2, lead decision 1');
+  assert.match(css, /#boot\.lifting \{ opacity: 0; transition: opacity 150ms [^}]*pointer-events: none/, 'taps count from the lift');
   assert.equal(UI.curtainCap(85_000), 25_000, 'the owners\' Funnel at 85 KB/s');
   assert.equal(UI.curtainCap(199_999), 25_000);
   assert.equal(UI.curtainCap(200_000), 6000);

@@ -10,7 +10,7 @@ export default {
   // a coach step that waits for a farm level (QA r1 S-03): the deed that gets there
   'dock.coach.grow': 'Plant and harvest more to reach level {level} ({n} XP to go).',
   'dock.coach.ripeIn': 'ripe in {d}',
-  'dock.coach.harvestSeeding': 'Drag across the ripe Wheat: the Hand harvests it, even with a seed in it.',
+  'dock.coach.harvestSeeding': 'Drag across the ripe Wheat: it is harvested and its seed planted again.',
   // a make step whose job is queued (QA r2 S-06): when it is done, then where it waits
   'dock.coach.makeIn': 'ready in {d}, then collect it',
   'dock.coach.makeReady': 'ready: collect it',
@@ -74,14 +74,12 @@ export default {
   'dock.book.labelNeeds': 'Farm book (something needs you): this week, animals, the village and you',
   'dock.book.labelTodo': 'Farm book (something to do): this week, animals, the village and you',
   'dock.book.week': 'This week',
-  'dock.book.animals': 'Animals',
-  'dock.book.village': 'Village',
   'dock.book.you': 'You',
   'dock.book.together': 'Together',
   'dock.book.heartsLabel': 'Your hearts: {n}. Earned together',
   'dock.book.acorns': 'acorns',
   'dock.book.acornsLabel': 'The farm\'s acorns: {n}. Open the Acorn shop',
-  'dock.book.beauty': 'beauty ★ {stars}/{max}',
+  'dock.book.beauty': 'beauty {stars}/{max}',
   'dock.book.beautyLabel': 'Farm Beauty {n}, {stars} stars. Open Farm Beauty',
   // the toolbar of 3 (S2) and the phone's tool slot (S3)
   'dock.tools.slot': 'Tools',
@@ -93,6 +91,7 @@ export default {
   'dock.build.left': 'More of the build tray to the left',
   'dock.build.right': 'More of the build tray to the right',
   // the touch ✓ of a bought piece says its price (QA r1 S-06)
+  'dock.build.what': { one: '{thing}, {n} left', other: '{thing}, {n} left' },
   'dock.build.placeCost': 'Place · {coins}',
   'dock.build.placeCostLabel': 'Place it here for {coins} coins',
   // Together (S4) and the gift's door (M21)

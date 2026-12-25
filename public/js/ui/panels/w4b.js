@@ -137,6 +137,7 @@ export default function installW4b(ui, deps = {}) {
     if (mine) {
       // my crate: the lid pops, the loot flies to the HUD, then the card lists it (a fanfare: game/feedback.js)
       if (!local) return;                  // own actions arrive predicted once; a confirmed echo never repeats it
+      if (document.body.classList.contains('bringing')) return;    // "Bring it all in" counts it in its tally (QA r1 O-9)
       later(LOOT_CARD_DELAY_MS, () => ui.banner?.({
         id: `loot-${ev.id}`, kind: 'loot', ribbon: t('farm.loot.ribbon'), message: t('farm.loot.inside'),
         things: lootThings(ev).map((x, i) => ({ ...x, name: () => lootThings(ev)[i]?.name ?? x.name })), ttl: 7000, actions: [{ label: t('farm.loot.lovely'), kind: 'go', fn: () => {} }],
@@ -187,7 +188,7 @@ export default function installW4b(ui, deps = {}) {
       const z = ev.z;
       const look = Number.isFinite(x) && typeof view()?.focus === 'function'
         ? { label: t('farm.crate.show'), fn: () => view().focus(x, z) } : undefined;
-      ui.toast(t('farm.crate.dropped'), { kind: 'info', icon: 'coins', ms: 6000, action: look });
+      ui.toast(t('farm.crate.dropped'), { kind: 'info', icon: 'coins', ms: 6000, action: look, own: 'crate.dropped' });
     }
   }));
   return () => {

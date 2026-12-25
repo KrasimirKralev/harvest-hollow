@@ -141,13 +141,12 @@ test('Smart Hand: an empty plot opens the seed picker there (it never plants by 
   assert.equal(o(plots[0]).crop, null, 'with a seed chosen earlier the Hand still asks (live requests 2026-10-04)');
   assert.equal(cmds.at(-1).cmd, 'seedPicker');
   assert.equal(cmds.at(-1).crop, 'wheat', 'the picker knows the last seed');
-  // a press on an empty plot that drags asks which seed there too, nothing planted (QA r2 S-07: the drag the card
-  // promised panned the farm; test/rel-shell.stroke-r2.test.js)
+  // a press on an empty plot that drags moves the farm: no picker, nothing planted (v2, scope decision 14;
+  // test/rel-shell.stroke-r2.test.js)
   ptr.down(o(plots[1]).x, o(plots[1]).z);
   ptr.move(o(plots[1]).x + 3, o(plots[1]).z + 3);
   ptr.up(o(plots[1]).x + 3, o(plots[1]).z + 3);
-  assert.equal(cmds.length, 3, 'a bare-Hand drag from an empty plot opens the picker once');
-  assert.deepEqual([cmds.at(-1).cmd, cmds.at(-1).id], ['seedPicker', plots[1]]);
+  assert.equal(cmds.length, 2, 'a bare-Hand drag from an empty plot opens nothing');
   assert.equal(o(plots[1]).crop, null, 'and plants nothing');
   // the seeds that the Seed Bag plants do as before
   c.setTool('seed_bag', { crop: 'wheat' });
@@ -411,4 +410,33 @@ test('hammer: putting a picked-up object back on its own spot just cancels the m
   assert.equal(store.seq, seq, 'nothing sent');
   assert.equal(toasts.length, 0);
   assert.deepEqual(w.calls.hidden.at(-1), [plot, false], 'the original is visible again');
+});
+
+test('the golden soil brush taken up with the Hammer in hand: the Hand holds it, and a drag lays soil instead of building', async () => {
+  const { h, store, c, ptr } = await setup();
+  h.state.farm.xp = store.state.farm.xp = xpForLevel(20);
+  h.state.farm.wallet.coins = store.state.farm.wallet.coins = 1_000_000;
+  const plots = plotsSorted(store.state);
+  const o = (id) => store.state.farm.objects[id];
+  const row = plots.filter((id) => o(id).z === o(plots[0]).z);
+  const count = Object.keys(store.state.farm.objects).length;
+  c.setTool('hammer');
+  assert.ok(c.soil.start());
+  assert.equal(c.tool.id, 'hand');
+  assert.equal(c.mode, 'soil');
+  const was = store.state.farm.wallet.coins;
+  ptr.down(o(row[0]).x, o(row[0]).z);
+  ptr.move(o(row.at(-1)).x, o(row.at(-1)).z);
+  ptr.up(o(row.at(-1)).x, o(row.at(-1)).z);
+  assert.ok(row.every((id) => o(id).soil === 1));
+  assert.ok(was > store.state.farm.wallet.coins);
+  assert.equal(Object.keys(store.state.farm.objects).length, count, 'nothing was built');
+  h.flush();
+  assert.deepEqual(plain(store.state), plain(h.state), 'the server agrees');
+  c.pairing.start();
+  assert.equal(c.soil.active, false, 'the matchmaker takes over: one mode at a time');
+  assert.ok(c.soil.start());
+  assert.equal(c.pairing.active, false);
+  c.setTool('hammer');
+  assert.equal(c.soil.active, false, 'the Hammer puts the brush away');
 });

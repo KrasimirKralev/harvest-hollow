@@ -13,6 +13,7 @@ import path from 'node:path';
 import { Persist } from '../server/persist.js';
 import { loadFarm } from '../server/app.js';
 import { validateState } from '../shared/rules/state.js';
+import { seasonKey } from '../shared/rules/coop.js';
 import { CONTENT } from '../shared/content/index.js';
 import { ROOT } from './helpers.js';
 
@@ -88,14 +89,16 @@ const SAVE = path.join(ROOT, '.scratch/box-save-1013');
 const haveSave = fs.existsSync(path.join(SAVE, 'farm.json'));
 const noSave = !haveSave && `no owners' save at ${path.relative(ROOT, SAVE)}`;
 
-/** Boot a COPY of the owners' save on this build (the original is never touched). */
+/** Boot a COPY of the owners' save on this build (the original is never touched), a day after it was made: what season it
+ *  is comes from the save, never from the day the tests run (v2). */
 function bootSave() {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'rf-save-'));
   for (const f of ['farm.json', 'farm.journal.jsonl', 'farm.journal.archive.jsonl']) {
     if (fs.existsSync(path.join(SAVE, f))) fs.copyFileSync(path.join(SAVE, f), path.join(tmp, f));
   }
   const persist = new Persist(tmp, { log: quiet });
-  const farm = loadFarm(persist, { tz: 'Europe/Sofia', log: quiet });
+  const at = JSON.parse(fs.readFileSync(path.join(tmp, 'farm.json'), 'utf8')).savedAt + 86_400_000;
+  const farm = loadFarm(persist, { tz: 'Europe/Sofia', log: quiet, wall: () => at });
   return { ...farm, persist, done: () => { persist.close(); fs.rmSync(tmp, { recursive: true, force: true }); } };
 }
 
@@ -116,7 +119,7 @@ test('D5 on the owners\' save (L21): the Ribbon Track opens this season at need 
     const due = dueSystemActions(b.state, now).map((d) => d.type);
     assert.ok(due.includes('_track'), `due: ${due.join(', ')}`);
     b.engine.runDue();
-    assert.match(b.state.farm.track.s, /^\d{4}-autumn$/);
+    assert.equal(b.state.farm.track.s, seasonKey(b.state, now), 'the season of the day the farm is on');
     assert.equal(b.state.farm.track.need, 16_000);
   } finally { b.done(); }
 });

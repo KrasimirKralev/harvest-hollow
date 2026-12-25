@@ -48,7 +48,9 @@ test('S2-07: cancelling a placement gives the held tool back too', async () => {
   assert.deepEqual([c.tool.id, c.tool.seeding], ['hand', true]);
 });
 
-test('S2-07 mouse: a bare-Hand drag from an empty plot opens the seed picker there, no pan', async () => {
+// v2 (scope decision 14, glitch 3) turned S2-07 round: bare soil is a third of a phone's first view, and a drag there
+// opened a card over the farm instead of moving it. A drag pans, a tap asks which seed, a chosen seed plants the row.
+test('S2-07 (v2) mouse: a bare-Hand drag from an empty plot pans; no picker', async () => {
   const { store, c, ptr, w, commands } = await controllerRig();
   const o = (id) => store.state.farm.objects[id];
   assert.equal(c.tool.id, 'hand');
@@ -61,13 +63,14 @@ test('S2-07 mouse: a bare-Hand drag from an empty plot opens the seed picker the
   for (let i = 1; i < 3; i += 1) { ptr.move(o(row[i]).x, z); w.frame(); }
   ptr.up(o(row[2]).x, z);
   w.frame();
-  const pick = commands.filter((x) => x.cmd === 'seedPicker');
-  assert.equal(pick.length, 1, `the picker once (HEAD: ${pick.length}, the camera panned ${pans.length} times)`);
-  assert.equal(pick[0].id, row[0], 'at the stroke\'s first plot');
-  assert.equal(pans.length, 0, 'no pan');
+  assert.equal(commands.filter((x) => x.cmd === 'seedPicker').length, 0, 'no card over the farm');
+  assert.ok(pans.length > 0, 'the farm moved');
+  assert.deepEqual(row.filter((id) => o(id).crop), [], 'nothing planted');
+  ptr.click(o(row[0]).x, z);
+  assert.deepEqual(commands.filter((x) => x.cmd === 'seedPicker').map((x) => x.id), [row[0]], 'a click still asks which seed');
 });
 
-test('S2-07 touch: the same with a finger', async () => {
+test('S2-07 (v2) touch: the same with a finger', async () => {
   const { store, w, commands } = await controllerRig();
   const o = (id) => store.state.farm.objects[id];
   const first = emptyPlots(store.state)[0];
@@ -80,8 +83,11 @@ test('S2-07 touch: the same with a finger', async () => {
   for (let i = 1; i < 3; i += 1) { w.canvas.dispatch('pointermove', ev(o(row[i]).x, z)); w.frame(); }
   w.canvas.dispatch('pointerup', ev(o(row[2]).x, z));
   w.frame();
-  assert.equal(commands.filter((x) => x.cmd === 'seedPicker').length, 1, 'the picker at the plot (HEAD: a pan)');
-  assert.equal(pans.length, 0);
+  assert.equal(commands.filter((x) => x.cmd === 'seedPicker').length, 0, 'no card over the farm');
+  assert.ok(pans.length > 0, 'the farm moved');
+  w.canvas.dispatch('pointerdown', ev(o(row[0]).x, z));
+  w.canvas.dispatch('pointerup', ev(o(row[0]).x, z));
+  assert.deepEqual(commands.filter((x) => x.cmd === 'seedPicker').map((x) => x.id), [row[0]], 'a tap still asks which seed');
 });
 
 test('S2-07: a drag from grass still pans', async () => {

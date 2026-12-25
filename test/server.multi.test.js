@@ -315,7 +315,7 @@ test('two farms are isolated: state, deltas, chat and keys', async () => {
   const s = await multiServer();
   try {
     const A = await seatedFarm(s, 'Rowan', 'farma1');
-    const B = await seatedFarm(s, 'Desi', 'farmb1');
+    const B = await seatedFarm(s, 'Mia', 'farmb1');
     const vB = s.reg.rec(B.id).hh.engine.v;
     B.c.msgs.length = 0;
     A.c.send({ t: 'act', seq: 1, type: 'plant', args: { id: 'home.0.0', crop: 'wheat' } });

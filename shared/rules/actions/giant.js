@@ -22,7 +22,8 @@ import { cropOf, COOP, GROWTH, DEBRIS_RULES, isLive, levelFromXp } from '../../c
 import { ERR } from '../../net/protocol.js';
 import { tileOwner, objectOf } from '../grid.js';
 import { isReady } from '../time.js';
-import { intake, mulBp, starsOf, masteryEffects, collectionPerk, proofDeed } from '../economy.js';
+import { intake, mulBp, starsOf, collectionPerk, proofDeed } from '../economy.js';
+import { ribbonOf, ribbonUnits } from '../prized.js';
 import { restoreDeed } from './restoration.js';
 import { shareOut } from '../order.js';
 
@@ -141,22 +142,18 @@ export function giantChopCode(state, id, ctx) {
   return null;
 }
 
-/** Units the Giant at `anchor` yields when felled (pure): per plot 2 x (yield + 1) + its blue ribbon. */
-export function giantYield(state, anchor, ctx) {
+/** Units the Giant at `anchor` yields when felled (pure): per plot 2 x (yield + 1) + its blue ribbon (prized.js). */
+export function giantYield(state, anchor) {
   const crop = cropOf(state.farm.objects[anchor].crop.def);
-  const stars = starsOf(state, crop.id);
-  const fx = masteryEffects('crops', stars);
   const C = GROWTH.compost;
-  const chance = Math.min(C.maxBp, C.ribbonBp + C.perStarBp * Math.min(stars, 3) + fx.ribbonBp);
   return giantIds(state, anchor).map((id) => {
-    const o = state.farm.objects[id];
-    const ribbon = o.crop.golden === true || rolled(ctx, chance, 'ribbon', id, o.cycle);
-    return { id, qty: G.yieldMul * (crop.yield + C.bonusUnits) + (ribbon ? C.ribbonUnits : 0), ribbon };
+    const prize = ribbonOf(state, id, { giant: true });
+    return { id, qty: G.yieldMul * (crop.yield + C.bonusUnits) + ribbonUnits(prize, crop.yield), ribbon: prize !== null };
   });
 }
 
 /** Units felling the Giant at `anchor` would bring in (for the Barn room check). */
-export const giantUnits = (state, anchor, ctx) => giantYield(state, anchor, ctx).reduce((n, x) => n + x.qty, 0);
+export const giantUnits = (state, anchor) => giantYield(state, anchor).reduce((n, x) => n + x.qty, 0);
 
 /** The hit points the Giant at `anchor` has left after `ctx.pid` chops it now (<= 0: felled). Pure. */
 export function giantHpAfterChop(state, anchor, ctx) {
@@ -182,7 +179,7 @@ export function chopGiant(tx, ctx, anchor) {
   }
   const crop = cropOf(a.def);
   const fresh = ctx.now <= a.readyAt + crop.freshMs;
-  const out = giantYield(tx.state, anchor, ctx);
+  const out = giantYield(tx.state, anchor);
   const ids = out.map((x) => x.id);
   // who is credited with each of the nine harvests: chop shares, in plot order (RC-09)
   const credit = [];
@@ -202,7 +199,9 @@ export function chopGiant(tx, ctx, anchor) {
     if (x.ribbon) restoreDeed(tx, ctx, 'prized_crop', 1);
     tx.set(['farm', 'objects', x.id, 'crop'], null);
     tx.set(['farm', 'objects', x.id, 'cycle'], o.cycle + 1);
+    if (o.last !== crop.id) tx.set(['farm', 'objects', x.id, 'last'], crop.id);       // version 2: "the same again"
     tx.del(['farm', 'objects', x.id, 'compost']);
+    if (o.last !== crop.id) tx.set(['farm', 'objects', x.id, 'last'], crop.id);     // as in a harvest (farming.js)
     total += x.qty;
     tx.emit({ e: 'harvested', id: x.id, crop: crop.id, qty: x.qty, by: credit[k] ?? ctx.pid, planter, xp, xp100,
       fresh, ribbon: x.ribbon, bonus: x.qty - crop.yield, star: starsOf(tx.state, crop.id), giant: anchor });

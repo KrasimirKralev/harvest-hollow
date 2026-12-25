@@ -17,6 +17,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -29,11 +31,12 @@ const clients = Math.min(2, Math.max(1, Number(args.clients || 1)));
 const out = path.resolve(args.out || path.join(os.tmpdir(), `hh-shot-${port}.png`));
 const [w, h] = String(args.size || '1400x850').split('x').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const dataDir = args.data ? path.resolve(args.data) : fs.mkdtempSync(path.join(os.tmpdir(), 'hh-shot-'));
+const dataDir = args.data ? path.resolve(args.data) : scratchDir('hh-shot-');
 
 const server = spawn(process.execPath, ['server/index.js'], {
   cwd: ROOT, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
 });
+endWithMe(server);
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
@@ -44,7 +47,7 @@ try {
   for (let i = 0; i < 80 && !serverLog.includes('running at'); i++) await sleep(100);
   if (!serverLog.includes('running at')) throw new Error(`server did not start: ${serverLog}`);
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', `--window-size=${w},${h}`, '--mute-audio'],
   });
   const pages = [];
@@ -92,5 +95,4 @@ try {
   if (browser) await browser.close().catch(() => {});
   server.kill('SIGTERM');
   await new Promise((r) => server.once('exit', r));
-  if (!args.data) fs.rmSync(dataDir, { recursive: true, force: true });
 }

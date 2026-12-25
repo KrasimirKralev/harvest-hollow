@@ -12,7 +12,7 @@ import { econDue } from '../../shared/rules/actions/expansions.js';
 import { crateDue, cratesOn } from '../../shared/rules/actions/crates.js';
 import { pensDue } from '../../shared/rules/actions/pen.js';
 import { landDue, liveParcels } from '../../shared/rules/land.js';
-import { RELICS } from '../../shared/content/index.js';
+import { RELICS, MACHINES } from '../../shared/content/index.js';
 import { FARM_MIN, FARM_MAX } from '../../shared/content/config.js';
 import { mulberry32, plain, run, sys, T0, coopHarness } from '../helpers.js';
 import { farmAt, give, ledgerBalanced, MIN, placeDef, must } from './rules.js';
@@ -43,7 +43,18 @@ export const ECON_FUZZED = new Set(['plant', 'water', 'compost', 'harvest', 'upr
   // wave 4b: balloon crates, the Acorn shop's relics, queue reorder
   'openCrate', 'buyRelic', 'waterAll', 'farmhand', 'turnTime', 'reorder', 'saveFor',
   // wave 5: babies in the pen, the dog stays home
-  'pair', 'pairCancel', 'petStay']);
+  'pair', 'pairCancel', 'petStay',
+  // version 2 (rules lane): "keep N, sell the rest", the Machine Shed, Fertilizer on everything
+  'setKeep', 'buyMachine', 'runMachine', 'rememberLayout', 'refill', 'spreadFertilizer',
+  // version 2, input lane: harvest and planting in one stroke
+  'sweep']);
+
+/** The version 2 actions (test/invariants.v2.test.js accepts every one; elsewhere they stay out of the draw). */
+export const V2_FUZZED = Object.freeze(['setKeep', 'buyMachine', 'runMachine', 'rememberLayout', 'refill',
+  'spreadFertilizer']);
+
+/** Version 2's `sweep` (test/v2-input.sweep.test.js accepts it; elsewhere it stays out of the draw). */
+export const SWEEP_FUZZED = Object.freeze(['sweep']);
 
 /** The wave-5 actions (test/invariants.w5.test.js accepts every one; elsewhere they stay out of the draw). */
 export const W5_FUZZED = Object.freeze(['pair', 'pairCancel', 'petStay']);
@@ -150,6 +161,17 @@ export const enableW5 = (on = true) => { W5 = on; };
 const FOLLOW_W5 = { pair: ['pairCancel', 'pair', 'tend', 'upgradeHome'], buyAnimal: ['pair', 'buyAnimal'],
   pairCancel: ['pair'], petStay: ['petStay', 'feedPet'], upgradeHome: ['pair'] };
 
+/** The version 2 mix (test/invariants.v2.test.js), which also draws tend / feed with `buy`. Off by default. */
+let V2 = false;
+export const enableV2 = (on = true) => { V2 = on; };
+const FOLLOW_V2 = { buyMachine: ['runMachine', 'refill'], runMachine: ['runMachine', 'refill', 'sell', 'harvest'],
+  setKeep: ['harvest', 'collectTray', 'tend', 'setKeep'], plant: ['spreadFertilizer', 'rememberLayout', 'runMachine'],
+  sellSurplus: ['undoSurplus'], craft: ['cancel', 'craft'] };
+/** The sweep mix (test/v2-input.sweep.test.js): off by default, so the older files keep their sequences. */
+let SWEEP = false;
+export const enableSweep = (on = true) => { SWEEP = on; };
+const FOLLOW_SWEEP = { plant: ['hurry', 'sweep'], harvest: ['sweep', 'plant'], sweep: ['sweep', 'harvest', 'hurry', 'water'] };
+
 /** One random economy action with plausible arguments drawn from the state. */
 export function randomAction(rnd, s, recent = [], now = T0, last = null) {
   const pick0 = (list) => list[Math.floor(rnd() * list.length)];
@@ -173,8 +195,10 @@ export function randomAction(rnd, s, recent = [], now = T0, last = null) {
   // the wave-2 actions join on an M1b farm (L16+: the Ledger, Masterwork, Town Projects); an L12 farm keeps the M1a mix
   const types = [...ECON_FUZZED].filter((t) => (!M1B_FUZZED.includes(t) || (WAVE2 && level >= 16))
     && (!M2_FUZZED.includes(t) || (WAVE3 && level >= 28)) && (W4 || !W4_FUZZED.includes(t))
-    && (W4B || !W4B_FUZZED.includes(t)) && (W5 || !W5_FUZZED.includes(t)));
-  const follows = { ...FOLLOW, ...(W4 ? FOLLOW_W4 : {}), ...(W4B ? FOLLOW_W4B : {}), ...(W5 ? FOLLOW_W5 : {}) };
+    && (W4B || !W4B_FUZZED.includes(t)) && (W5 || !W5_FUZZED.includes(t)) && (V2 || !V2_FUZZED.includes(t))
+    && (SWEEP || !SWEEP_FUZZED.includes(t)));
+  const follows = { ...FOLLOW, ...(W4 ? FOLLOW_W4 : {}), ...(W4B ? FOLLOW_W4B : {}), ...(W5 ? FOLLOW_W5 : {}),
+    ...(V2 ? FOLLOW_V2 : {}), ...(SWEEP ? FOLLOW_SWEEP : {}) };
   const follow = last && follows[last] && rnd() < 0.5 ? pick0(follows[last]) : null;
   // a Giant on the farm joins the common moves (it takes six chops to fell)
   const common = ['plant', 'harvest', 'tend', 'collectTray', 'craft', 'sell', 'place', 'water',
@@ -185,7 +209,9 @@ export function randomAction(rnd, s, recent = [], now = T0, last = null) {
     : rnd() < 0.15 && k.building.some((id) => s.farm.objects[id].queue.filter((q) => q.s > now).length >= 2) ? 'reorder'
       : null;
   const w5 = W5 && rnd() < 0.1 ? pick0(W5_FUZZED) : null;
-  const type = follow ?? w4b ?? w5 ?? (rnd() < 0.3 ? pick0(common) : pick0(types));
+  const v2 = V2 && rnd() < 0.3 ? pick0(['runMachine', 'runMachine', ...V2_FUZZED]) : null;
+  const type = follow ?? w4b ?? w5 ?? v2 ?? (SWEEP && rnd() < 0.15 ? 'sweep' : null)
+    ?? (rnd() < 0.3 ? pick0(common) : pick0(types));
   const blocks = blocksOf(s);
   switch (type) {
     case 'plant': {
@@ -198,6 +224,10 @@ export function randomAction(rnd, s, recent = [], now = T0, last = null) {
     case 'compost':
       return [type, blocks.length && rnd() < 0.3 ? { ids: pick0(blocks) } : stroke([...k.plot, ...k.tree])];
     case 'harvest': return [type, stroke(k.plot)];
+    case 'sweep': {
+      const ids = some(k.plot, 1 + Math.floor(rnd() * 12));
+      return [type, { ids: ids.length ? ids : ['none.1.0'], crop: rnd() < 0.6 ? 'same' : pick(liveAt('crops', level)).id }];
+    }
     case 'uproot': {
       // mostly a growing crop (an empty plot is the refusal case): the M1a farm's crop list grew in wave 4
       const growing = k.plot.filter((id) => s.farm.objects[id].crop && !s.farm.objects[id].crop.giant);
@@ -209,14 +239,36 @@ export function randomAction(rnd, s, recent = [], now = T0, last = null) {
       if (giants.length && rnd() < 0.5) return [type, rnd() < 0.5 ? { id: pick0(giants) } : { ids: some(giants) }];
       return [type, stroke([...k.tree, ...k.debris, ...giants])];
     }
-    case 'seedBasket': case 'sellSurplus': case 'upgradeBarn': return [type, type === 'upgradeBarn' ? big : {}];
+    case 'sellSurplus': return [type, rnd() < 0.8 ? { goods: true } : {}];
+    case 'seedBasket': case 'upgradeBarn': return [type, type === 'upgradeBarn' ? big : {}];
     case 'buyAnimal': {
       // mostly species the farm can buy at its level (a locked one now and then: LOCKED is checked too)
       const open = liveAt('animals', levelFromXp(s.farm.xp));
       return [type, { def: pick(rnd() < 0.8 && open.length ? open : live('animals')).id, adult: rnd() < 0.5, ...big }];
     }
     case 'tend': case 'feed': case 'collect': case 'pet':
-      return [type, { ...stroke([...k.animal, ...k.home]), ...(rnd() < 0.5 ? { confirm: ['RESERVED'] } : {}) }];
+      return [type, { ...stroke([...k.animal, ...k.home]), ...(V2 && type !== 'collect' && type !== 'pet' && rnd() < 0.5
+        ? { buy: true, confirm: ['BIG_SPEND'] } : rnd() < 0.5 ? { confirm: ['RESERVED'] } : {}) }];
+    // ---- version 2 ----
+    case 'setKeep': {
+      const sell = items.filter((x) => lookup('items', x)?.sellable);
+      return [type, { item: sell.length && rnd() < 0.95 ? pick0(sell) : 'chicken_feed',
+        n: rnd() < 0.15 ? null : Math.floor(rnd() * 6) * 3 }];
+    }
+    case 'buyMachine': return [type, { id: pick0(MACHINES).id, ...big }];
+    case 'runMachine': {
+      const id = pick0(MACHINES).id;
+      if (id === 'tractor') {
+        const r = rnd();
+        return [type, { id, ...(r < 0.3 ? {} : r < 0.5 ? { crop: 'same' } : r < 0.7 ? { crop: 'layout' }
+          : { crop: pick(liveAt('crops', level)).id }) }];
+      }
+      return [type, { id, ...(id === 'feedcart' && rnd() < 0.5 ? { buy: true } : {}),
+        ...(rnd() < 0.7 ? { confirm: ['RESERVED', 'BIG_SPEND'] } : {}) }];
+    }
+    case 'rememberLayout': return [type, {}];
+    case 'refill': return [type, k.building.length && rnd() < 0.7 ? { ids: some(k.building, 1 + Math.floor(rnd() * 2)) } : {}];
+    case 'spreadFertilizer': return [type, k.plot.length && rnd() < 0.3 ? { ids: some(k.plot) } : {}];
     case 'bottle': {
       const babies = k.animal.filter((id) => s.farm.objects[id].adultAt > now);
       const id = babies.length ? pick(babies) : k.animal.length ? pick(k.animal) : 'none.1.0';
@@ -569,10 +621,12 @@ export function economyInvariants(s, start, where) {
 
 /**
  * The key-order / classified-events / round-trip / invariants fuzz. Returns the accepted action types (Map type ->
- * count). `goals` is the optional rules-goals mixer ({ goalsAction(rnd, state) }).
+ * count). `goals` is the optional rules-goals mixer ({ goalsAction(rnd, state, now) }); `onOk(type, args, result, state)`
+ * sees every accepted action; `t0` the clock's start and `moreDue(state, now)` further system actions that fell due
+ * (version 2: Winter Lights runs in December).
  */
 export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFarm, goals = null,
-  roundTripEvery = 5 } = {}) {
+  roundTripEvery = 5, onOk = null, t0 = T0, moreDue = () => [] } = {}) {
   const allEvents = new Set([...FX_EVENTS, ...CELEBRATIONS]);
   const accepted = new Map();
   for (const seed of seeds) {
@@ -581,7 +635,7 @@ export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFar
     plotCapAtStart.set(s, ownedCount(s, 'plot'));
     const startCoins = s.farm.wallet.coins + (s.farm.stats['coins.spent'] ?? 0) - (s.farm.stats['coins.earned'] ?? 0)
       - (s.farm.stats['coins.granted'] ?? 0) - (s.farm.stats['coins.refunded'] ?? 0);
-    let now = T0;
+    let now = t0;
     let seq = 0;
     let recent = [];
     let last = null;
@@ -596,7 +650,7 @@ export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFar
       }
       const due = [...(landDue(s) ? [{ type: '_land', args: {} }] : []), ...econDue(s, now),
         ...(W4B && crateDue(s, now) ? [{ type: '_crate', args: {} }] : []),
-        ...(W5 && pensDue(s, now).length ? [{ type: '_pen', args: {} }] : [])];
+        ...(W5 && pensDue(s, now).length ? [{ type: '_pen', args: {} }] : []), ...moreDue(s, now)];
       for (const a of due) {
         const r = sys(s, a.type, a.args, now);
         assert.equal(r.ok, true, `${a.type} due but refused ${r.code} ${r.err?.stack ?? ''}`);
@@ -605,7 +659,7 @@ export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFar
         if (twin) sys(twin, a.type, a.args, now);
         economyInvariants(s, startCoins, `seed ${seed} step ${i} ${a.type}`);
       }
-      const g = goals && rnd() < 0.25 ? goals.goalsAction(rnd, s) : null;
+      const g = goals && rnd() < 0.25 ? goals.goalsAction(rnd, s, now) : null;
       const [type, args] = g ?? randomAction(rnd, s, recent, now, last);
       const pid = rnd() < 0.5 ? 'p1' : 'p2';
       const ctx = { now, pid, cid: 'fuzz01', seq: ++seq };
@@ -617,6 +671,7 @@ export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFar
       assert.equal(a.code, b.code, `${type} ${JSON.stringify(args)}`);
       if (a.ok) {
         accepted.set(type, (accepted.get(type) ?? 0) + 1);
+        if (onOk) onOk(type, args, a, s);
         assert.deepEqual(a.tx.events, b.tx.events, `${type} events`);
         for (const ev of a.tx.events) assert.ok(allEvents.has(ev.e), `event '${ev.e}' is neither FX nor a celebration`);
         for (const ev of a.tx.events) {
@@ -635,10 +690,11 @@ export function fuzz({ seeds = [1, 2, 3, 4, 5, 6], steps = 150, start = startFar
 }
 
 /** Two clients act in random interleavings through the engine and SyncStores; all three states converge. */
-export function converge({ seeds = [1, 2, 3, 4, 5, 6], steps = 80, start = startFarm } = {}) {
+export function converge({ seeds = [1, 2, 3, 4, 5, 6], steps = 80, start = startFarm, goals = null, t0 = T0 } = {}) {
   for (const seed of seeds) {
     const rnd = mulberry32(seed * 7919);
     const h = coopHarness({ seed });
+    if (t0 > h.clock.now()) h.clock.advance(t0 - h.clock.now());
     // the same rich start on the server; both clients get it in a welcome
     const rich = start(seed);
     h.state.farm = structuredClone(rich.farm);
@@ -647,7 +703,7 @@ export function converge({ seeds = [1, 2, 3, 4, 5, 6], steps = 80, start = start
     for (let i = 0; i < steps; i++) {
       h.clock.advance(Math.floor(rnd() * 3 * MIN));
       const c = rnd() < 0.5 ? h.a : h.b;
-      const [type, args] = randomAction(rnd, c.store.state);
+      const [type, args] = (goals && rnd() < 0.25 ? goals.goalsAction(rnd, c.store.state, h.clock.now()) : null) ?? randomAction(rnd, c.store.state);
       c.store.act(type, args);
       // deliver a random amount of traffic in a random direction
       for (let k = Math.floor(rnd() * 3); k > 0; k--) {

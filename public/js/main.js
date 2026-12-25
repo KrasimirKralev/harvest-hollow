@@ -21,7 +21,9 @@
 // ONE store.onServerBatch() (one rewind, all changes, one replay). A 20 ms timer flushes when frames do not run
 // (a hidden tab). The clock sample of a pong is taken by the socket at receipt, never deferred.
 import { view } from './render/index.js';
+import { initIcons } from './render/icons.js';
 import { ui } from './ui/index.js';
+import { beat } from './ui/beat.js';
 import { audio, UNLOCK_EVENTS } from './audio.js';
 import { SyncStore } from './net/sync.js';
 import { Socket } from './net/socket.js';
@@ -29,7 +31,7 @@ import { contentGate, pageBuild, reloadPlan, unsavedOf, noteUnsaved, unsavedText
 import { createPeerTools } from './net/peers.js';
 // option 2 (release 1.0): where the static game files come from, and what to do when the public host fails us
 import { ASSET_BASE, onHost, selfUrl, noteHostFailure } from './net/asset-base.js';
-import { importFailed, noteImportFailure, recoverPlan } from './net/lazy.js';
+import { importFailed, noteImportFailure, recoverPlan, retryLost, filesLost } from './net/lazy.js';
 import { setFirstView, firstViewPacks, firstViewFiles, modelPath, rememberFirstView, prefetchRemembered, setModelsBusy, packStats } from './net/packs.js';
 import { pending as assetsPending } from './render/assets.js';
 import { models } from './render/models.js';
@@ -38,7 +40,7 @@ import { createAvatar } from './game/avatar.js';
 import { createFeedback } from './game/feedback.js';
 import { createMemory, forgetPictures } from './game/memory.js';
 import { createRest } from './game/rest.js';
-import { route } from './game/path.js';
+import { route, walkGrid } from './game/path.js';
 import { spawnAt, objFootprint } from '../../shared/rules/grid.js';
 import { createWalkMarker } from './game/walk-marker.js';
 import { createViewport } from './game/viewport.js';
@@ -150,7 +152,10 @@ function nameFirstFiles(pid) {
     const avatars = models.keys('avatar:').map((k) => models.info(k)?.file).filter(Boolean).map(modelPath);
     const files = firstViewFiles(store.state, spawnAt(store.state, pid), modelFileOf, { lead: HOME_BUILDINGS, after: avatars, seen });
     const lead = new Set(HOME_BUILDINGS.map(modelFileOf).filter(Boolean).map(modelPath));
-    setFirstView(null, files, files.filter((f) => lead.has(f)).length);
+    // v2 S5.5: what the boot's painting waits for comes before anything else, in the view's order
+    const wait = view.firstFiles().map(modelPath);
+    const rest = files.filter((f) => !wait.includes(f));
+    setFirstView(null, wait.length ? [...wait, ...rest] : files, wait.length || files.filter((f) => lead.has(f)).length);
   } catch (err) { console.warn('first-view files: the packs decide', err); }
 }
 let reloading = false;
@@ -191,6 +196,7 @@ function gate(code) {
   if (gated) return;
   gated = true;
   socket?.stop();
+  view.uncover();                                      // no welcome is coming to lift the painting off the world behind the card
   ui.hideSlots();
   const invite = code === 'INVITE' || ident.inviteFailed || (ident.sentJoin && code === ERR.PASSPHRASE);
   // what this device lost, most specific first: a spent new-key link, a key turned off, a used-up invite
@@ -262,7 +268,6 @@ function onWelcome(w) {
   }
   if (gate === 'mismatch') { ui.hideSlots(); ui.setConnection('mismatch'); return; }
   ui.hideSlots();
-  clock.seed(w.serverNow, performance.now());
   // the farm's mod (Harness Hollow): installed before the reset, so pending predictions replay on its content and every
   // panel re-reads it; a welcome without one puts the base game back (an undo to nothing, another farm)
   syncOverlay(w.mod);
@@ -281,7 +286,7 @@ function onWelcome(w) {
     // the farmer goes round buildings and fences (game/path.js); the router reads the predicted farm
     avatar = createAvatar({ view, send: (m) => socket.raw(m), pid: w.pid, route: (from, to) => (store.state ? route(store.state, from, to) : null),
       at: spawnAt(store.state, w.pid) });
-    controller = createController({
+    controller = createController({ ownTask: true,
       store, view, avatar, ui, audio,
       canvas: document.getElementById('world'),
       send: (m) => socket.raw(m),
@@ -397,6 +402,11 @@ function wireM2() {
   controller.pairing.on('pair', (p) => {
     if (!p.active) { chip.hide('pair'); return; }
     chip.show('pair', { text: p.text, icon: 'heart', tone: 'love', action: { label: t('common.cancel'), fn: () => controller.pairing.cancel() } });
+  });
+  // v2 (playui): the golden soil brush: the running price in the chip, where the finger does not hide it
+  controller.soil.on('soil', (s) => {
+    if (!s.active) { chip.hide('soil'); return; }
+    chip.show('soil', { text: s.text, icon: 'soil', tone: 'home', action: { label: t('v2-playui.soil.done'), fn: () => controller.soil.cancel() } });
   });
   controller.interior.on('change', (r) => {
     if (!r.inside && !r.going) { chip.hide('room'); return; }
@@ -536,8 +546,14 @@ function handle(m) {
 
 // ---- the per-frame inbox ----------------------------------------------------------------------------------
 const inbox = [];
+/** The socket opens while the world is still being set up (v2 S5.1): what the farm says waits here until the view can
+ *  show it, the connection's status until the words are in (boot() opens both). */
+let held = true;
+let heldStatus = [];
+let heldLink = false;
 let inboxQueued = false;
 let inboxTimer = null;
+const STROKE_INBOX_MS = 100;
 const isStoreMsg = (m) => m.t === MSG.DELTA || m.t === MSG.REJ || m.t === MSG.ACK;
 
 function flushInbox() {
@@ -556,13 +572,49 @@ function flushInbox() {
 }
 
 function onMessage(m) {
+  // at receipt, never when the held welcome is handled: the wait would become clock error
+  if (m.t === MSG.WELCOME) clock.seed(m.serverNow, performance.now());
   inbox.push(m);
-  if (inboxQueued) return;
+  if (held || inboxQueued) return;
   inboxQueued = true;
+  // v2 (moments): under a drag the answers come one a frame and each batch replays what still waits (15 ms on a phone):
+  // every STROKE_INBOX_MS instead, in a task of its own, never on top of the frame that carries the finger
+  if (beat.held) { inboxTimer = setTimeout(flushInbox, STROKE_INBOX_MS); return; }
   requestAnimationFrame(flushInbox);
   // no frame within 20 ms (a hidden tab, slow frames): flush anyway (qa2 SV-02: the 100 ms fallback was the playtest's
   // whole ack tail, p99 122-133 ms, on pages whose frames take longer than that); a real GPU's rAF still wins
   inboxTimer = setTimeout(flushInbox, 20);
+}
+
+function onStatus(s) {
+  if (heldStatus) { heldStatus.push(s); return; }
+  store.setOnline(s === 'open');
+  ui.setConnection(s);
+  if (s === 'open') retryLost();
+  if (farm.multi) farmProbe(s);
+}
+
+/** v2: the network is gone but the socket does not know yet: only the chip says so (the store stays as it is). */
+function onLink(down) {
+  if (heldStatus) { heldLink = down; return; }
+  ui.setConnection(down ? 'reconnecting' : 'open');
+  if (!down) retryLost();
+}
+
+/** The words are in: the connection line says where the socket stands. */
+function sayStatus() {
+  const list = heldStatus ?? [];
+  heldStatus = null;
+  for (const s of list) onStatus(s);
+  if (heldLink) onLink(true);
+}
+
+/** The view is up: the welcome (or the slot list, or a refusal) that waited is handled now, in this task. */
+function openInbox() {
+  held = false;
+  if (!inbox.length) return;
+  inboxQueued = true;
+  flushInbox();
 }
 
 // ---- audio: after the farm is up, or at the first gesture, whichever comes first (SV-05) -------------------------
@@ -586,6 +638,8 @@ for (const ev of UNLOCK_EVENTS) window.addEventListener(ev, onFirstGesture, { ca
 function startAudioSoon() {
   const idle = window.requestIdleCallback ? (fn) => window.requestIdleCallback(fn, { timeout: 3000 }) : (fn) => setTimeout(fn, 300);
   setTimeout(() => idle(startAudio), 800);
+  // v2: where the farmer can walk, worked out while nothing happens and not under the first finger (40 ms of a phone)
+  setTimeout(() => idle(() => { if (store.state) walkGrid(store.state); }), 1600);
 }
 
 // ---- a game file that did not arrive: option 2's host, or any lazy import() (net/lazy.js, QA r4 I4-01) -------------
@@ -628,9 +682,14 @@ function assetsFailedNotice() {
   // after the lift: under the curtain nobody reads it, and over the welcome-back sheet it goes above the panels
   if (!lifted()) { setTimeout(assetsFailedNotice, 500); return; }
   assetsWait = false;
+  if (!filesLost()) return;
   assetsNotice = ui.notice(() => t(ASSET_BASE ? 'boot.assets.failed' : 'boot.assets.retry'),
     { action: { label: () => t('boot.assets.reload'), fn: reloadWhenUp }, ms: 10 * 60_000, urgent: true });
+  // a socket that sat the dead spot out says nothing when the line is back: asked again while the notice stands
+  const again = setInterval(() => { if (filesLost() && assetsNotice?.isConnected) retryLost(); else clearInterval(again); }, 10_000);
 }
+// everything came after all (the line is back): nothing to reload for, and the card lay over the dock for 10 minutes
+addEventListener('hh:assets-back', () => assetsNotice?.remove());
 addEventListener('hh:assets-failed', async () => {
   if (reloading || assetsWait || assetsNotice?.isConnected) return;
   assetsWait = true;
@@ -674,11 +733,20 @@ async function boot() {
     const hint = document.querySelector('meta[name="hh-first-packs"]')?.getAttribute('content')?.split(',').filter(Boolean) ?? null;
     prefetchRemembered(undefined, hint).catch(() => { /* the welcome's order takes over */ });
   }
+  // the farm first (v2 S5.1): the socket used to open only once the world was set up, a round trip and the server's
+  // work after it; now both run at the same time and the welcome waits in the inbox for the view
+  socket = new Socket({ url: farm.wsUrl(location), clock, onMessage, onOpen: () => hello(), onStatus, onLink });
+  window.__hh.net = socket;
+  socket.connect();
+  const words = i18nReady().then(sayStatus);
+  // the HUD is drawn with the welcome: the icons' list (their versioned addresses) must be in by then, or every icon is
+  // asked for without its version and again with it. A list that does not come holds nothing up for long
+  const icons = Promise.race([initIcons().catch(() => { /* icons.js said so */ }), new Promise((r) => setTimeout(r, 4000))]);
   // ?quality=low|medium|high|eco|auto (tests, a slow partner PC); otherwise the view's default / remembered tier
   const q = ['low', 'medium', 'high', 'eco', 'auto'].includes(params.get('quality')) ? params.get('quality') : 'auto';
   // eco is the low tier plus capped frame rates: the renderer's MSAA is chosen at init, so init low, then eco (UI-16)
   // the player's language is in before anything says a word (i18n: Bulgarian loads only when chosen, in parallel)
-  await Promise.all([view.init(canvas, { quality: q === 'eco' ? 'low' : q, now: serverNow, overlay: document.getElementById('overlay') }), i18nReady()]);
+  await Promise.all([view.init(canvas, { quality: q === 'eco' ? 'low' : q, now: serverNow, overlay: document.getElementById('overlay'), covered: true }), words, icons]);
   if (q === 'eco') view.setQuality('eco');
   store.on('change', (ch) => view.sync(ch.ids, ch.topics));
   store.on('fx', ({ ev, by, local }) => view.fx.play(ev, undefined, feedback ? feedback.fxMeta(by, local, ev) : { by, local }));
@@ -702,17 +770,14 @@ async function boot() {
     if (show || pendingShown) ui.setPending(show ? { n: hh.pending, oldestMs: hh.oldestMs, online: hh.online } : null);
     pendingShown = show;
   }, 400);
-  const url = farm.wsUrl(location);
-  socket = new Socket({ url, clock, onMessage, onOpen: () => hello(),
-    onStatus: (s) => { store.setOnline(s === 'open'); ui.setConnection(s); if (farm.multi) farmProbe(s); } });
-  window.__hh.net = socket;
-  socket.connect();
-  // multi mode: leaving for the landing page (Settings > All farms) can keep this page in the back/forward cache with
-  // its socket open, so the partner saw me "playing right now" and the farm never went to sleep. Close it there; the
-  // reconnect (its timer frozen with the page) says hello again if the page is brought back.
-  if (farm.multi) addEventListener('pagehide', (e) => { if (e.persisted && !gated) socket.drop(); });
+
+  // leaving for another page (multi mode: Settings > All farms) can keep this one in the back/forward cache with its socket
+  // open, so the partner saw me "playing right now" for minutes and a farm never went to sleep (one farm for two: QA r2 D-7).
+  // Close it there; the reconnect (its timer frozen with the page) says hello again if the page is brought back.
+  addEventListener('pagehide', (e) => { if (e.persisted && !gated) socket.drop(); });
   // "Delete this farm now" on this screen (ui/privacy.js): the same gate the server's deny DELETED shows the partner
   if (farm.multi) addEventListener(FARM_DELETED_EVENT, () => gate('DELETED'));
+  openInbox();
 }
 
 /**
@@ -814,6 +879,7 @@ window.addEventListener('keydown', (e) => {
 
 boot().catch((err) => {
   console.error('boot failed', err);
+  socket?.stop();                                     // the farm must not show a farmer whose page never came up
   const p = document.createElement('p');
   p.style.cssText = 'position:fixed;top:40%;width:100%;text-align:center;font:600 18px system-ui';
   p.textContent = t('shell.boot.failed');

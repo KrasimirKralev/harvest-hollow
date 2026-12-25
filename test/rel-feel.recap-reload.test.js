@@ -3,7 +3,7 @@
 // 10 s grace never stamps it), and the card's "shown for this absence" memory was a module variable a reload resets.
 // The card now remembers, per farmer and device, which absence it was shown for, and when this device last saw the
 // farmer here: a reload after play (or after the card was closed) says nothing; a real absence still gets it once.
-// The sibling call site, the unlock tour on a welcome (ui/levelup.js), reads the same absence.
+// (v2: the unlock tour on a welcome, ui/levelup.js, is no card any more: test/life.news.test.js.)
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom } from './ui-qa2-dom.js';
@@ -23,16 +23,18 @@ const { createRecap } = await import('../public/js/ui/recap.js');
 
 const MIN = 60_000;
 
-/** One page load: a recap module on `s` at the clock `clock.now`; returns how many times it opened the card. */
+/** One page load: a recap module on `s` at the clock `clock.now`; returns how many times it opened the card, and
+ *  close(): the farmer answers it ("Let's farm!", the x, a swipe, Back: the shell calls onClose for each). */
 function page(s, clock) {
   let opened = 0;
+  let spec = null;
   const S = {
     store: { state: s, pid: 'p1', now: () => clock.now, on() {}, subscribe() {} },
-    ui: { panels: { register() {}, top: () => null, has: () => false, open: (n) => { if (n === 'recap') opened++; } } },
+    ui: { panels: { register(n, x) { if (n === 'recap') spec = x; }, top: () => null, has: () => false, open: (n) => { if (n === 'recap') opened++; } } },
     controller: { do() {} },
   };
   const r = createRecap(S);
-  return { r, opened: () => opened };
+  return { r, opened: () => opened, close: () => spec.onClose() };
 }
 
 /** A farm where p1 has something to see on the card (crops ripened while away). */
@@ -55,6 +57,7 @@ test('L2-01: a reload after the card was shown (the same absence) shows no card'
     p1.r.onWelcome();
     mock.timers.tick(1000);
     assert.equal(p1.opened(), 1, 'a real absence: the card once');
+    p1.close();
     // "Let's farm!", 20 s of play, then a reload: a new page, the server's lastSeenAt unchanged
     clock.now += 20_000;
     mock.timers.tick(20_000);
@@ -100,6 +103,7 @@ test('L2-01: the next real absence (a newer lastSeenAt, or this device away 10+ 
     p1.r.onWelcome();
     mock.timers.tick(1000);
     assert.equal(p1.opened(), 1);
+    p1.close();
     clock.now += 30 * MIN;
     mock.timers.tick(30 * MIN);
     // the farmer left for real: the server stamped a new lastSeenAt; back 2 hours later
@@ -109,6 +113,7 @@ test('L2-01: the next real absence (a newer lastSeenAt, or this device away 10+ 
     p2.r.onWelcome();
     mock.timers.tick(1000);
     assert.equal(p2.opened(), 1, 'a new absence: the card');
+    p2.close();
     const p3 = page(s, clock);
     p3.r.onWelcome();
     mock.timers.tick(1000);
@@ -126,6 +131,7 @@ test('L2-01: a page closed with the socket still open (a phone in the background
     p1.r.onWelcome();
     mock.timers.tick(1000);
     assert.equal(p1.opened(), 1);
+    p1.close();
     clock.now += 5 * MIN;
     mock.timers.tick(5 * MIN);
     // the page went to the background and its timers stopped (nothing ticks); 30 minutes later it reloads, and the
@@ -135,5 +141,37 @@ test('L2-01: a page closed with the socket still open (a phone in the background
     p2.r.onWelcome();
     mock.timers.tick(1000);
     assert.equal(p2.opened(), 1, 'away 30 minutes from this device: welcome back');
+  } finally { mock.timers.reset(); }
+});
+
+test('CL-2 (v2, QA r1): a page load while the card is up offers it again, for the whole absence; once answered, never', () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  store0.clear();
+  try {
+    const s = farm({ lastSeenAt: T0 });
+    const clock = { now: T0 + 3 * 3600_000 };
+    const p1 = page(s, clock);
+    p1.r.onWelcome();
+    mock.timers.tick(1000);
+    assert.equal(p1.opened(), 1);
+    // nobody answered; the page stamps "here" for a minute, the phone drops the tab, the server stamps a new lastSeenAt
+    clock.now += 60_000;
+    mock.timers.tick(60_000);
+    s.players.p1.lastSeenAt = clock.now;
+    clock.now += 40_000;
+    const p2 = page(s, clock);
+    p2.r.onWelcome();
+    mock.timers.tick(1000);
+    assert.equal(p2.opened(), 1, 'the card is back');
+    // a reconnect of the same page brings no second one
+    p2.r.onWelcome();
+    mock.timers.tick(1000);
+    assert.equal(p2.opened(), 1);
+    p2.close();
+    clock.now += 40_000;
+    const p3 = page(s, clock);
+    p3.r.onWelcome();
+    mock.timers.tick(1000);
+    assert.equal(p3.opened(), 0, 'answered');
   } finally { mock.timers.reset(); }
 });

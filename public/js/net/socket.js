@@ -27,6 +27,12 @@
 //                           server says nothing but its answer to the hello (and ignores pings), a modded farm's worker
 //                           on a loaded host can take a while to welcome, and a farmer may sit on the slot picker for
 //                           minutes; judging that silence dropped a slow welcome every 22 s, for ever.
+//   offline (v2):           the browser says the network is gone (a tunnel, a lift, flight mode): one ping at once, and
+//                           when OFFLINE_MS later nothing was heard, onLink(true): the screen says "Reconnecting" now
+//                           instead of after 22 s of silence. Only words: the socket stays, the moves stay queued, and
+//                           the first frame that arrives takes them back (onLink(false)). A game on this very computer
+//                           answers the ping and says nothing. No answer within PONG_DEADLINE_MS is a dead socket, as
+//                           above. On `online` a waiting reconnect goes at once.
 import { MSG, LIMITS, CLOSE } from '../../../shared/net/protocol.js';
 
 /** A quiet reconnect (CLOSE.MOD_RELOAD) shows 'reconnecting' only after this long. */
@@ -41,6 +47,8 @@ export const DEAD_AFTER_MS = Math.round(2.2 * LIMITS.PING_EVERY_MS);
 export const LIVENESS_TICK_MS = 1000;
 /** After `online` or the page becoming visible: a ping, and this long for any answer. */
 export const PONG_DEADLINE_MS = 5000;
+/** After `offline`: this long without a frame before the screen says so (some phones report it for a moment). */
+export const OFFLINE_MS = 500;
 /**
  * A socket still connecting after this long is abandoned and tried again (a black-holed network). Longer than the
  * slowest legitimate handshake: a multi-mode farm that moves into its worker for a mod is accepted only once its boot
@@ -55,11 +63,12 @@ export class Socket {
    * @param {import('../../../shared/net/clock.js').ClockSync} o.clock
    * @param {(msg: object) => void} o.onMessage
    * @param {(status: string) => void} [o.onStatus]
+   * @param {(down: boolean) => void} [o.onLink]   the open socket is unheard while the browser is offline / heard again
    * @param {() => void} [o.onOpen]   send the hello here
    * @param {() => number} [o.now]     a monotonic clock in ms (tests); performance.now() by default
    */
-  constructor({ url, clock, onMessage, onStatus = () => {}, onOpen = () => {}, now = () => performance.now() }) {
-    Object.assign(this, { url, clock, onMessage, onStatus, onOpen, now });
+  constructor({ url, clock, onMessage, onStatus = () => {}, onLink = () => {}, onOpen = () => {}, now = () => performance.now() }) {
+    Object.assign(this, { url, clock, onMessage, onStatus, onLink, onOpen, now });
     this.ws = null;
     this.status = 'connecting';
     this.attempt = 0;
@@ -71,9 +80,13 @@ export class Socket {
     this.pace = { rate: rate * 0.9, burst: Math.floor(burst * 0.9), tokens: Math.floor(burst * 0.9), at: this.now() };
     this.paceTimer = null;
     this.lastRx = this.now();
+    this.frames = 0;               // received so far (the `offline` probe asks: anything since?)
     this.liveTimer = null;
     this.deadline = null;
     this.connectTimer = null;
+    this.retryTimer = null;        // the reconnect that waits for its turn
+    this.offlineTimer = null;
+    this.linkDown = false;         // onLink(true) was said for this socket
     this.welcomed = false;         // the current socket got its welcome: the liveness rules apply from then on
     // After a suspend performance.now() did not advance: drop the old samples and re-measure at once with a
     // burst, instead of trusting a stale offset for up to 8 pings (review-m0 L1). The socket may have died while
@@ -91,6 +104,20 @@ export class Socket {
     // the network came back (a new Wi-Fi, mobile data): the old socket is probably gone
     globalThis.addEventListener?.('online', () => {
       if (this.open && this.welcomed) { this.ping(); this.expectAnswer(); }
+      else if (this.retryTimer) { this.attempt = 0; this.connect(); }
+    });
+    globalThis.addEventListener?.('offline', () => {
+      if (!this.open || !this.welcomed || this.offlineTimer || this.linkDown) return;
+      const ws = this.ws;
+      const heard = this.frames;
+      this.expectAnswer();
+      this.ping();
+      this.offlineTimer = setTimeout(() => {
+        this.offlineTimer = null;
+        if (this.ws !== ws || this.frames !== heard) return;       // closed meanwhile (its own status), or answered
+        this.linkDown = true;
+        this.onLink(true);
+      }, OFFLINE_MS);
     });
   }
 
@@ -98,6 +125,8 @@ export class Socket {
 
   connect() {
     if (this.stopped) return;      // a reconnect timer that outlived stop() (the close raced the farm's refusal)
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     const ws = new WebSocket(this.url);
     this.ws = ws;
     clearTimeout(this.connectTimer);
@@ -121,7 +150,9 @@ export class Socket {
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;  // a detached socket (declared dead) that spoke after all
       this.lastRx = this.now();
+      this.frames++;
       if (this.deadline) { clearTimeout(this.deadline); this.deadline = null; }
+      if (this.linkDown) { this.linkDown = false; this.onLink(false); }
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
@@ -165,8 +196,11 @@ export class Socket {
     clearTimeout(this.pingTimer);
     clearTimeout(this.connectTimer);
     clearTimeout(this.deadline);
+    clearTimeout(this.offlineTimer);
     this.connectTimer = null;
     this.deadline = null;
+    this.offlineTimer = null;
+    this.linkDown = false;       // setStatus below says it from here
     this.unwatch();
     this.batch = [];             // the store re-sends every pending action after the next welcome
     if (this.stopped) return;    // stop(): the farm said no (multi mode's private page), knocking again changes nothing
@@ -174,13 +208,13 @@ export class Socket {
       // the farm reloads with its new mod: back at once, and the banner only if that takes a while
       clearTimeout(this.quietTimer);
       this.quietTimer = setTimeout(() => { this.quietTimer = null; if (!this.open) this.setStatus('reconnecting'); }, QUIET_RECONNECT_MS);
-      setTimeout(() => this.connect(), 50);
+      this.retryTimer = setTimeout(() => this.connect(), 50);
       return;
     }
     this.setStatus('reconnecting');
     const steps = LIMITS.RECONNECT_MS;
     const delay = steps[Math.min(this.attempt++, steps.length - 1)];
-    setTimeout(() => this.connect(), delay);
+    this.retryTimer = setTimeout(() => this.connect(), delay);
   }
 
   /** The liveness check while open: nothing received for DEAD_AFTER_MS is a dead socket. */
@@ -270,6 +304,8 @@ export class Socket {
     clearTimeout(this.pingTimer);
     clearTimeout(this.connectTimer);
     clearTimeout(this.deadline);
+    clearTimeout(this.offlineTimer);
+    clearTimeout(this.retryTimer);
     this.unwatch();
     if (this.ws) this.ws.close();
   }

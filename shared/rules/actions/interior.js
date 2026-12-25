@@ -13,7 +13,8 @@
 // slots wide. INTERIOR.wallBlocked slots take no piece (the chimney breast) and INTERIOR.keepClear floor rects take no
 // object-layer piece (the door and the hearth; a rug may lie there).
 //
-//   furnish {def, x?, z?, rot?, wall?, at?}   place a piece: a copy from the room's tray for free, else bought.
+//   furnish {def, x?, z?, rot?, wall?, at?, max?}  place a piece: a copy from the room's tray for free, else bought
+//                                             (`max`: the price on the farmer's screen, 0 for a copy in the tray).
 //                                             Floor / object pieces take x, z, rot; wall pieces take wall + at.
 //   furnishMove {id, x?, z?, rot?, wall?, at?}  move a placed piece (fixed pieces only when `movable`)
 //   furnishStore {id}                         back into the room's tray (never a fixed piece)
@@ -26,7 +27,7 @@ import { ERR } from '../../net/protocol.js';
 import { V } from '../schema.js';
 import { projectDone, refund } from '../economy.js';
 import { interiorCells } from '../interior-cells.js';
-import { payCode, pay } from './decor.js';
+import { payCode, pay, takenCode, PRICE_SEEN } from './decor.js';
 
 const WALLS = ['back', 'left'];
 const PLACE = { x: V.opt(V.int(0, 63)), z: V.opt(V.int(0, 63)), rot: V.opt(V.rot), wall: V.opt(V.oneOf(...WALLS)),
@@ -102,7 +103,7 @@ export function furnishPrice(state, def) {
 }
 
 export const furnish = {
-  schema: { def: V.content('furniture'), ...PLACE },
+  schema: { def: V.content('furniture'), ...PLACE, max: V.opt(PRICE_SEEN) },
   check(state, a, ctx) {
     if (!interiorOpen(state)) return ERR.LOCKED;
     const def = furn(a.def);
@@ -110,6 +111,8 @@ export const furnish = {
     const spot = spotArgs(def, a);
     if (!spot) return ERR.BAD_ARGS;
     const p = furnishPrice(state, def);
+    const taken = takenCode(state, a, p);
+    if (taken) return taken;
     if (p.code) return p.code;
     const c = furnishCode(state, def, spot);
     if (c) return c;

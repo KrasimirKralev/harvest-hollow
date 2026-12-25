@@ -73,11 +73,16 @@ test('R4-01: one lookup on a desktop: the rotated grid, plus the grid turned 45 
   assert.match(L.body, /\* 0\.125;/, 'the 8-tap mean');
   assert.ok(!/interleavedGradientNoise\( gl_FragCoord/.test(L.body), 'no screen-space noise (visual-16\'s weave)');
   assert.match(L.key, /^t4w/, `its own program key (${L.key})`);
-  const phone = lookup({ taps: 4, wideAbove: 0, maxRadius: Infinity });
-  assert.equal(phone.base.length + phone.wide.length, 4, 'a phone\'s lookup is the 4-tap grid (G4 budget)');
-  assert.equal(phone.key, 't4');
+  // version 2, phase 2: a phone's boot look (radius 2) keeps the 4-tap grid (G4 budget); its proven top look (3 and more)
+  // takes the second grid too, laid inside the first
+  const phone = lookup({ taps: 4, ...G.SHADOW_SOFT });
+  assert.equal(phone.base.length, 4);
+  assert.ok(phone.above > 2 * 1.5, `the boot look stays under it (${phone.above})`);
+  const soft = gaps(tapsAt(phone, G.SHADOW_SOFT.maxRadius));
+  assert.ok(soft.worst <= 2.6 && soft.mean <= 2.2, `no flat band at the widest blur: ${soft.mean.toFixed(2)} mean, ${soft.worst.toFixed(2)} worst`);
+  assert.match(phone.key, /^t4w.*r0\.55$/);
   const idx = src('index.js');
-  assert.match(idx, /Object\.assign\(SHADOW_KERNEL, profile\.kind === 'desktop' \? SHADOW_WIDE : \{ wideAbove: 0, maxRadius: Infinity \}\)/, 'index.js sets it from the profile before the first frame');
+  assert.match(idx, /Object\.assign\(SHADOW_KERNEL, profile\.kind === 'desktop' \? SHADOW_WIDE : SHADOW_SOFT\)/, 'index.js sets it from the profile before the first frame');
   assert.match(idx, /R\.sun\.shadow\.radius = shadowRadiusFor\(/, 'the sky update takes the capped radius');
 });
 

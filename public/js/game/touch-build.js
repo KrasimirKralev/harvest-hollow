@@ -14,11 +14,11 @@
 import { svgIcon } from '../ui/dom.js';
 import { footprint } from '../../../shared/rules/grid.js';
 import { defOf } from '../../../shared/content/index.js';
-import { t, onLang, fmtNum } from '../i18n/index.js';
+import { t, tn, N, onLang, fmtNum } from '../i18n/index.js';
 import { placeWhy } from '../ui/toolbar.js';
 
 const CSS = `
-.touch-build { position: fixed; left: 0; top: 0; z-index: 20; display: flex; gap: 14px; align-items: center;
+.touch-build { position: fixed; left: 0; top: 0; z-index: 20; display: flex; gap: 18px; align-items: center;
   padding: 7px 10px; border-radius: 999px; background: rgba(62, 38, 18, .38); backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px); pointer-events: none; touch-action: manipulation; will-change: transform;
   animation: touch-build-in 180ms cubic-bezier(.34, 1.56, .64, 1) both; }
@@ -31,15 +31,16 @@ const CSS = `
 .touch-build .tb-place { width: 60px; height: 60px; }
 .touch-build .glyph { pointer-events: none; }
 /* wave 4 (owner wish C, "rotate discoverably"): each round button says what it does under it */
-.touch-build { padding-bottom: 21px; }
+.touch-build { padding-bottom: 23px; }
 .touch-build .btn--round { position: relative; overflow: visible; }
 .touch-build .tb-cap { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px;
-  font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; color: #fff8e6; text-shadow: 0 1px 2px rgba(40, 22, 8, .9);
+  font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; color: #fff8e6; text-shadow: 0 1px 2px rgba(40, 22, 8, .9);
   pointer-events: none; letter-spacing: .01em; }
 .touch-build .tb-place .tb-cap { margin-top: -2px; }   /* the bigger ✓ hangs 4 px lower: one line for the three words */
 /* a red ghost says why under the bar, as a mouse player's hint does (QA r4 S4-06, S4-12) */
 .touch-build .tb-why { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); width: max-content; max-width: min(300px, 92vw);
   padding: 3px 10px; border-radius: 999px; font: 700 13px/1.25 var(--font-ui); text-align: center; color: #fff; background: rgba(150, 30, 20, .9); }
+.touch-build .tb-why.tb-what { background: rgba(62, 38, 18, .72); white-space: nowrap; }
 @keyframes touch-build-in { from { opacity: 0; scale: .7; } to { opacity: 1; scale: 1; } }
 @media (prefers-reduced-motion: reduce) { body:not(.motion-set) .touch-build { animation: none; } }
 body.motion-reduced .touch-build { animation: none; }
@@ -157,8 +158,11 @@ export function createTouchBuild({ controller, view, ui = null, doc = document }
     if (!show) return;
     // a red ghost cannot go down: the ✓ says so, and the line under the bar says why
     place.setAttribute('aria-disabled', String(!b.valid));
-    const w = placeWhy(b);
+    // a green one of ours says what goes down and how many are left: the second piece of a prize came unnamed (QA r3 T3-5)
+    const red = placeWhy(b);
+    const w = red || (b.left > 0 ? tn('dock.build.what', b.left, { thing: N(b.def) }) : '');
     if (why.textContent !== w) { why.textContent = w; why.hidden = !w; lastT = ''; }
+    why.classList.toggle('tb-what', !red);
     // a bought piece says its price on the ✓ ("Place · 270", QA r1 S-06): ✓ again must never spend in silence
     const priced = !b.moveId && Number.isFinite(b.cost) && b.cost > 0;
     const cap = priced ? t('dock.build.placeCost', { coins: fmtNum(b.cost) }) : t(place.dataset.caption);

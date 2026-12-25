@@ -4,8 +4,8 @@
 // Both name the targets here, so a lost race on an order reads the same as one on a plot. Pure, no dependency.
 //
 // A target is an object id (`args.id`, `args.ids[]`, and a few actions' other object-id arguments) or a shared board
-// row addressed by a number: `order:<slot>`, `folk:<i>`, `barge:<i>`, `restore:<project>:<bundle>:<slot>`. A row key
-// holds a ':', which an object id (/^[a-z0-9.]+$/) never does, so the two can never collide.
+// row addressed by a number: `order:<slot>`, `folk:<i>`, `barge:<i>`, `prize:<step>` (the festival's ladder),
+// `restore:<project>:<bundle>:<slot>`. A row key holds a ':', which an object id (/^[a-z0-9.]+$/) never does, so the two can never collide.
 
 /** Targets read from one action at most (a drag stroke's `ids` is schema-capped far below this). */
 export const TARGETS_MAX = 256;
@@ -16,6 +16,7 @@ const ROW_OF_TYPE = Object.freeze({
   orderFlag: ['order', 'slot'], orderRush: ['order', 'slot'],
   folkFill: ['folk', 'i'], folkFlag: ['folk', 'i'],
   bargeLoad: ['barge', 'i'], bargeFlag: ['barge', 'i'],
+  eventPrize: ['prize', 'n'],
 });
 /** The same rows by the event the accepted action emits (what a partner's screen sees). */
 const ROW_OF_EVENT = Object.freeze({
@@ -23,6 +24,7 @@ const ROW_OF_EVENT = Object.freeze({
   orderFlagged: ['order', 'slot'], orderRushed: ['order', 'slot'],
   folkFilled: ['folk', 'i'], folkFlagged: ['folk', 'i'],
   bargeLoaded: ['barge', 'i'], bargeFlagged: ['barge', 'i'],
+  eventPrize: ['prize', 'n'],
 });
 /** Restoration bundle slots ({ project, bundle, slot }), by action and by event. */
 const BUNDLE_TYPES = new Set(['donate', 'restoreFlag']);

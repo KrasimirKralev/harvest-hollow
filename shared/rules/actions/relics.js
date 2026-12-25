@@ -5,8 +5,8 @@
 //                      a placed relic (Golden Sprinkler, Growth Totem, Rainbow Tree) arrives in the build tray
 //   waterAll {}        the Golden Watering Can: waters every growing crop and tree that has not been watered this
 //                      cycle (the same watering as the can's stroke; partner tends stay the partner's)
-//   farmhand {}        the Farmhand, once a farm day: tends every animal (collects their goods, feeds the hungry ones;
-//                      kept feed is never used)
+//   farmhand {}        the Farmhand, once a farm day: tends every animal (collects their goods, feeds the hungry ones
+//                      with his own feed: version 2, none is taken from the Barn)
 //   turnTime {}        the Time Turner, once a farm day: every production queue on the farm finishes now
 //   saveFor {relic?}   the relic THIS player saves for (players[pid].save; no `relic` = let the tracker pick): the
 //                      Goal Tracker's "Saving for the Golden Barn: 72 / 250 Acorns" card follows it
@@ -22,7 +22,7 @@ import { stash } from '../economy.js';
 import { hasRelic, relicUsedToday } from '../relics.js';
 import { payCode, pay } from './decor.js';
 import { water, waterPlan } from './farming.js';
-import { tendOne, tendable } from './animals.js';
+import { farmhandRound, farmhandPlan, sendFarmhand } from './animals.js';
 import { giantAnchorOf } from './giant.js';
 
 export { relicView, hasRelic } from '../relics.js';
@@ -100,10 +100,7 @@ export const waterAll = {
 };
 
 /** The animals the Farmhand would tend now (sorted ids), for the check and the panel's "N animals" line. */
-export function farmhandTargets(state, ctx) {
-  const objs = state.farm.objects;
-  return sortedKeys(objs).filter((id) => typeof objs[id].home === 'string' && tendable(state, ctx, id));
-}
+export const farmhandTargets = farmhandRound;
 
 /** Mark a once-a-day relic used on today's farm day. */
 function usedToday(tx, ctx, id) {
@@ -115,15 +112,11 @@ export const farmhand = {
   check(state, a, ctx) {
     if (!hasRelic(state, 'farmhand')) return ERR.LOCKED;
     if (relicUsedToday(state, 'farmhand', ctx.now)) return ERR.COOLDOWN;
-    return farmhandTargets(state, ctx).length ? null : ERR.NOT_READY;
+    const p = farmhandPlan(state, ctx);
+    return p.ok.length ? null : p.code ?? ERR.NOT_READY;
   },
   apply(tx, a, ctx) {
-    let n = 0;
-    // one animal at a time, in id order, each against the Barn as the ones before it left it
-    for (const id of sortedKeys(tx.state.farm.objects)) {
-      if (typeof tx.state.farm.objects[id]?.home !== 'string') continue;
-      if (tendOne(tx, ctx, id)) n++;
-    }
+    const n = sendFarmhand(tx, ctx);
     usedToday(tx, ctx, 'farmhand');
     tx.emit({ e: 'farmhandDone', n, by: ctx.pid });
   },

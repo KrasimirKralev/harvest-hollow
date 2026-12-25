@@ -71,6 +71,7 @@ export default {
   'shell.hearts.tend': '{name} tended your crops',
   'shell.hearts.highFive': 'High five!',
   'shell.hearts.keepsake': 'A keepsake from {name}',
+  'shell.highFiveFar': '{name} wants a high five ✋ Stand side by side and press it together',
   'shell.highFiveWait': '{name} holds up a hand for a high five ✋ (T)',
 
   // index.html: the HUD skeleton's names for screen readers and its tips

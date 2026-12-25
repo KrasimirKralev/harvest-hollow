@@ -8,6 +8,9 @@
 //   node tools/real-sim.mjs --checks                 seeds 7, 11 and 23 (in parallel), 32 evenings each; prints the
 //                                                    checks, exit 1 on a FAIL (about 2 minutes on the dev PC)
 //   node tools/real-sim.mjs --checks --keep <dir> also keeps each seed's JSON there (real-sim-s<seed>.json)
+//   node tools/real-sim.mjs --checks --machines   the same couple also buys and runs the Machine Shed (version 2): it
+//                                                    pays a tier when the till holds twice its price after an evening,
+//                                                    and one tap of a machine is one of the minute's 12 attention points
 //   node tools/real-sim.mjs --seed 7 [--evenings 32] [--model real|bot] [--json out.json] [--quiet] [--verbose]
 //
 // Models:
@@ -24,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dropAtExit, endWithMe } from './scratch-dir.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
   if (a.startsWith('--')) acc.push([a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : true]);
@@ -69,15 +73,15 @@ async function checks() {
   const self = fileURLToPath(import.meta.url);
   const t0 = Date.now();
   const runs = await Promise.all(seeds.map((seed) => new Promise((resolve, reject) => {
-    const out = path.join(os.tmpdir(), `hh-real-sim-${process.pid}-${seed}.json`);
+    const out = dropAtExit(path.join(os.tmpdir(), `hh-real-sim-${process.pid}-${seed}.json`));
     const child = spawn(process.execPath, [self, '--seed', String(seed), '--evenings', String(args.evenings ?? 32),
-      '--model', MODEL_ARG, '--json', out, '--quiet', ...(args.root ? ['--root', args.root] : [])],
+      '--model', MODEL_ARG, '--json', out, '--quiet', ...(args.root ? ['--root', args.root] : []), ...(args.machines ? ['--machines'] : [])],
     { stdio: ['ignore', 'ignore', 'inherit'] });
+    endWithMe(child);
     child.on('exit', (code) => {
       if (code !== 0) { reject(new Error(`real-sim seed ${seed} exited ${code}`)); return; }
       const j = JSON.parse(fs.readFileSync(out, 'utf8'));
       if (args.keep) fs.renameSync(out, path.join(String(args.keep), `real-sim-s${seed}.json`));
-      else fs.rmSync(out, { force: true });
       resolve(j);
     });
   })));
@@ -108,8 +112,20 @@ async function checks() {
     for (const t of e.proof) if (t.verb !== 'own' && !src.includes(`proofDeed(tx, '${t.verb}'`)) stuck.push(`${e.id}:${t.verb}`);
   }
   check('every live expansion proof is counted by a rule', stuck.length === 0, stuck.join(', ') || 'all');
-  check('land keeps opening past Fairground Lane (k = 6)', runs.every((r) => r.expansions.length > 7 || r.level < 17),
-    by((r) => `${r.expansions.length - 1} bought`));
+  // The couple here pays the village before the land: wrapUp gives it all above half an evening's coins, so Riverside Woods
+  // (370,000) is bought only in an evening that finds or earns its whole price, and a rare seed has none in 30 evenings:
+  // 4 of 80 with the ten-second first wheat, 2 of 80 without (docs/agent-notes/v2-fix-rules.md "0-1"). So two of the three
+  // seeds must buy on, and in the third only the couple's own choice may hold the land: its proof is done, nothing but
+  // coins or planks is missing, and since level 17 the village got more than the land costs.
+  const buysOn = (r) => r.expansions.length > 7 || r.level < 17;
+  const chose = (r) => {
+    const next = r.diag.nextExpansion;
+    const village = r.spendLog.filter((x) => x.what === 'townFund' && x.evening >= r.levelAt[17].evening).reduce((n, x) => n + x.coins, 0);
+    return [null, 'NO_ITEMS'].includes(next.code) && next.proof.every((x) => x.done) && village > next.cost;
+  };
+  check('land keeps opening past Fairground Lane (k = 6): 2 seeds of 3, the third only by choice',
+    runs.filter(buysOn).length * 3 >= runs.length * 2 && runs.every((r) => buysOn(r) || chose(r)),
+    by((r) => `${r.expansions.length - 1} bought${buysOn(r) ? '' : chose(r) ? ` (the village first${r.diag.nextExpansion.code ? ', planks or crates missing' : ''})` : ' (HELD)'}`));
   check('treasury above 15 E-h in < 10 % of play', runs.every((r) => r.over15 < 0.1 * r.playMinutes),
     by((r) => `${(100 * r.over15 / r.playMinutes).toFixed(1)} %`));
   // the "always something meaningful" targets of RC-11 / RC-12: reported, gate only with --strict
@@ -132,6 +148,12 @@ async function checks() {
   for (const r of runs) {
     console.log(`  s${r.seed}: end L${r.level}, Fair ${r.fair.map((x) => x.medal ?? '-').join(' ')}; levels at day `
       + Object.entries(r.levelAt).filter(([L]) => Number(L) >= 15).map(([L, v]) => `L${L}@${dayOfEvening(v.evening)}`).join(' '));
+  }
+  if (args.machines) {
+    for (const r of runs) {
+      console.log(`  s${r.seed} machines: ${r.machines.bought.map((x) => `${x.id} ${x.tier}@L${x.L}`).join(', ') || 'none'}; runs `
+        + `${Object.entries(r.machines.runs).map(([k, n]) => `${k} ${n}`).join(', ')}; coins ${r.machines.coins.toLocaleString('en-US')}`);
+    }
   }
   const fails = rows.filter((x) => !x.ok && x.gate).length;
   console.log(fails ? `${fails} check(s) FAILED` : 'all gating checks pass');
@@ -388,6 +410,50 @@ function m1bTurn(pid, budget = 3) {
   return { used: budget - left, done };
 }
 
+// ---- the Machine Shed (version 2, --machines) ------------------------------------------------------------------------
+const shed = { bought: [], runs: {}, coins: 0 };
+const SHED_OF = { p1: ['tractor', 'shaker'], p2: ['feedcart', 'foreman'] };
+/** The crop the player would plant on the plots a run frees: the bot's own choice on the field as it will be. */
+function tractorCrop(pid) {
+  const next = structuredClone(state);
+  for (const o of Object.values(next.farm.objects)) if (o.crop && !o.crop.giant && o.crop.readyAt <= now()) o.crop = null;
+  return BOT.candidates(next, now(), pid, { dom: dom[pid] }).list.find((x) => x.type === 'plant')?.args.crop ?? 'same';
+}
+/**
+ * One player's machines at the start of a minute; returns the attention used (a tap each). The Foreman fills the
+ * workshops before the couple leaves (the last five minutes): "the same again" all evening long would take the slots
+ * and the goods their orders need.
+ */
+function machineTurn(pid) {
+  if (!args.machines) return 0;
+  let used = 0;
+  for (const id of SHED_OF[pid]) {
+    if (!state.farm.machines?.[id] || (id === 'foreman' && MINUTES - minute > 5)) continue;
+    const a = { id, ...(id === 'tractor' ? { crop: tractorCrop(pid) } : {}) };
+    if (check(pid, 'runMachine', a) !== null) continue;
+    const r = engine.act({ pid, cid: `${pid}cid00` }, { seq: players.find((x) => x.pid === pid).nextSeq(), type: 'runMachine', args: a });
+    if (r && r.t === 'rej') continue;
+    used++;
+    shed.runs[id] = (shed.runs[id] ?? 0) + 1;
+  }
+  return used;
+}
+/** After an evening: every tier the till can pay twice, the cheapest first. */
+function buyMachines() {
+  if (!args.machines) return;
+  for (let more = true; more;) {
+    more = false;
+    const next = C.MACHINES.map((m) => ({ id: m.id, row: m.tiers[state.farm.machines[m.id]?.tier ?? 0] }))
+      .filter((x) => x.row && x.row.lvl <= L() && x.row.coins * 2 <= state.farm.wallet.coins).sort((x, y) => x.row.coins - y.row.coins)[0];
+    if (!next) return;
+    const r = engine.act({ pid: 'p1', cid: 'p1cid00' }, { seq: players[0].nextSeq(), type: 'buyMachine', args: { id: next.id, confirm: ['BIG_SPEND'] } });
+    if (r && r.t === 'rej') return;
+    shed.bought.push({ evening: evening + 1, id: next.id, tier: state.farm.machines[next.id].tier, L: L() });
+    shed.coins += next.row.coins;
+    more = true;
+  }
+}
+
 // ---- duets (both online, both press Cook within 3 s): what an order or a card asks for -----------------------------
 function duetTurn() {
   if (args.noDuet) return 0;
@@ -517,7 +583,8 @@ for (evening = 0; evening < EVENINGS; evening++) {
     let bothIdle = true; let bothDead = true;
     for (const p of players) {
       const saw = new Set();
-      const r = await BOT.turn(p, { minsLeft: MINUTES - minute, wrap: MINUTES - minute <= 5, dom: dom[p.pid],
+      const taps = machineTurn(p.pid);
+      const r = await BOT.turn(p, { ops: BOT.OPS_PER_MINUTE - taps, minsLeft: MINUTES - minute, wrap: MINUTES - minute <= 5, dom: dom[p.pid],
         waited: (k) => seenBefore[p.pid].has(k), sawKeys: saw, style: 'patient' });
       seenBefore[p.pid] = saw;
       const m = m1bTurn(p.pid);
@@ -544,6 +611,7 @@ for (evening = 0; evening < EVENINGS; evening++) {
   }
   minute = 60;
   wrapUp();
+  buyMachines();
   tapLedger();
   const mine = rewards.filter((x) => x.evening === evening && x.minute >= 0 && x.minute < MINUTES);
   const gap = (rows) => {
@@ -595,7 +663,7 @@ const summary = {
   acorns: state.farm.wallet.acorns, levelAt, perEvening,
   treasury: Object.fromEntries(Object.entries(treasury).map(([lv, t]) => [lv, { minutes: t.n, mean: Math.round(t.sum / t.n), max: t.max, maxEh: +(t.max / levelRow(Number(lv)).E).toFixed(2), meanEh: +(t.sum / t.n / levelRow(Number(lv)).E).toFixed(2) }])),
   flows: sumFlows, flowsByLevel: flows, fair: fairLog, barge: bargeLog, town: townLog, restore: restLog, folk,
-  spendLog, crafted, owned, ordersFilled, evCount, quests: Object.keys(state.farm.quests.done),
+  machines: shed, spendLog, crafted, owned, ordersFilled, evCount, quests: Object.keys(state.farm.quests.done),
   restoreDone: Object.keys(state.farm.restore ?? {}).filter((k) => state.farm.restore[k]?.done !== undefined || ECO.projectDone?.(state, k)),
   townBuilt: state.farm.town?.n ?? 0, expansions: state.farm.expansions, barn: state.farm.barn,
 };

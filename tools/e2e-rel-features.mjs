@@ -37,12 +37,13 @@
 //   node tools/e2e-rel-features.mjs --port 4491 [--save <dir>] [--small] [--screens dir] [--slow N] [--fresh-port 4490]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION } from '../shared/net/protocol.js';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -58,7 +59,6 @@ const SLOW = Math.max(1, Number(args.slow || process.env.HH_E2E_SLOW || 1));
 const TZ = 'Europe/Sofia';
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) fs.mkdirSync(SCREENS, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmpRoot = process.env.TMPDIR || os.tmpdir();
 
 const steps = [];
 const errors = [];
@@ -74,6 +74,7 @@ function startServer(p, dataDir) {
   let log = '';
   const env = { ...process.env, PORT: String(p), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: TZ };
   const child = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  endWithMe(child);
   child.stdout.on('data', (d) => { log += d; });
   child.stderr.on('data', (d) => { log += d; });
   const s = { child, log: () => log };
@@ -237,14 +238,14 @@ async function main() {
   if (!fs.existsSync(path.join(SAVE, 'farm.json'))) throw new Error(`no save at ${SAVE}`);
   const owners = JSON.parse(fs.readFileSync(path.join(SAVE, 'farm.json'), 'utf8')).state;
   const nameOf = (pid) => owners.players[pid]?.name ?? pid;
-  const dataDir = fs.mkdtempSync(path.join(tmpRoot, 'hh-e2e-relf-'));
+  const dataDir = scratchDir('hh-e2e-relf-');
   for (const f of ['farm.json', 'farm.journal.jsonl', 'farm.journal.archive.jsonl']) {
     if (fs.existsSync(path.join(SAVE, f))) fs.copyFileSync(path.join(SAVE, f), path.join(dataDir, f));
   }
   const srv = startServer(port, dataDir);
   await up(srv);
   const tokens = { p1: await claim(port, 'p1', nameOf('p1'), true), p2: await claim(port, 'p2', nameOf('p2'), true) };
-  browser = await puppeteer.launch({ executablePath: '/opt/google/chrome/chrome', headless: 'new',
+  browser = await puppeteer.launch({ executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio',
       '--window-size=1366,768'] });
   // the desktop farmer alone first (with both online the NOW card is Golden Hour, which has its own step)
@@ -513,7 +514,7 @@ async function main() {
   // 7. D3 by the farmer's own click / tap on the NOW card (QA r1 F-03: the step used to read goals(all) and run the
   // later candidate whatever NOW showed, so it passed while NOW said "Tend 48 animals" and never met F-01's question)
   const laterByCard = async ({ who, lang, device, h, coins, partner = false }) => {
-    const qDir = fs.mkdtempSync(path.join(tmpRoot, 'hh-e2e-relf-quiet-'));
+    const qDir = scratchDir('hh-e2e-relf-quiet-');
     await quietCopy(JSON.parse(fs.readFileSync(path.join(SAVE, 'farm.json'), 'utf8')), qDir, { coins });
     const qs = startServer(freshPort, qDir);
     await up(qs);
@@ -701,7 +702,7 @@ async function main() {
   }
 
   // 10. M1b on a fresh farm (a second server)
-  const freshDir = fs.mkdtempSync(path.join(tmpRoot, 'hh-e2e-relf-fresh-'));
+  const freshDir = scratchDir('hh-e2e-relf-fresh-');
   const fresh = startServer(freshPort, freshDir);
   await up(fresh);
   const tokF = await claim(freshPort, 'p1', 'Ana', false);

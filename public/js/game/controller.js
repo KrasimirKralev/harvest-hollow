@@ -98,13 +98,17 @@
 //   controller.on(name, fn) -> unsubscribe
 //        'tool'    { ...tool }
 //        'hover'   pick | null                          (ui.tooltip; fired when the hovered tile/object changes)
-//        'stroke'  { verb, count, item, active }        drag-paint progress ("painting: Carrot x 14"); active false = end
+//        'stroke'  { verb, count, item, active }        drag-paint progress ("painting: Carrot x 14"); active false = end.
+//                                                       verb 'sweep' (v2) adds { harvested, planted, bare, full, seed }
+//        'finger'  { down, n }                          a finger (or the mouse button) is on the farm / let go (v2: the
+//                                                       ui's celebrations wait for it: beat.hold)
 //        'invalid' { id, code, by?, race? }             a click that did nothing (shake + bonk + reason); race: true
 //                                                       when the partner got there first (no shake, no bonk)
 //        'command' { cmd: 'emotes' | 'ping' | 'seedTray' | 'seedPicker' | 'panel', name?, args? }   things the ui opens
 //                                                       (T, G, the Seed Bag with no seed chosen, a building / home /
-//                                                       landmark click); seedPicker { id, x, z, crop }: the Hand on an
-//                                                       empty plot, the picker opens at that plot (ui/seeds.js)
+//                                                       landmark click); seedPicker { id, x, z, crop, cx, cy }: the Hand
+//                                                       on an empty plot, the picker opens at that plot (ui/seeds.js);
+//                                                       cx, cy: where the press was (client px, null from the keyboard)
 //        'build'   { def, rot, moveId, x, z, valid, code, pickUp?, moveBack?, masterwork?, set? } | null   placement
 //                                                       state (ui hints, cost label); pickUp: the default Hammer would
 //                                                       lift that object, moveBack: it can also go back where it stood
@@ -118,8 +122,10 @@
 //        'input'   { kind: 'mouse' | 'pen' | 'touch' }  the player switched between mouse and touch (touch hints, the
 //                                                       build bar of game/touch-build.js)
 // Touch (mobile wave; game/touch.js has the model): a tap is a click with the tool in hand (on open ground it also
-// walks the farmer there); a one-finger drag from an actionable target paints, from anywhere else pans (with a glide
-// when it lets go); two fingers pan, pinch-zoom and twist the view in 90° snaps; a 450 ms press shows the tooltip
+// walks the farmer there); a one-finger drag from an actionable target paints, from anywhere else (bare soil and growing
+// crops under the bare Hand too, v2) pans, with a glide when it lets go; the Hand's drag from a ripe plot SWEEPS: harvest
+// and plant again, the same or the chosen seed (`setSweepSeed`), and the view follows a stroke that reaches its edge; two
+// fingers pan, pinch-zoom and twist the view in 90° snaps; a 450 ms press shows the tooltip
 // instead of acting (with the Hammer on a placed thing: its Pin / Move back hint); a double tap on the same thing
 // focuses the camera. Build mode: a tap moves the ghost, a drag on the ghost carries it above the finger, a tap on
 // the ghost (or ✓) places it. Touch never emits 'hover' except for a long press (the tooltip).
@@ -136,8 +142,16 @@ import * as GRID from '../../../shared/rules/grid.js';
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { buyPrice } from '../../../shared/rules/actions/decor.js';
 import * as decorRules from '../../../shared/rules/actions/decor.js';
-import { animalPrice, animalBuyPlan } from '../../../shared/rules/actions/animals.js';
+import { animalPrice, animalBuyPlan, homeGrowth } from '../../../shared/rules/actions/animals.js';
+import { nextTier } from '../../../shared/rules/actions/machines.js';
+import { nextBarnUpgrade } from '../../../shared/rules/actions/storage.js';
+import { slotPrice } from '../../../shared/rules/actions/crafting.js';
+import { upgradeView } from '../../../shared/rules/actions/upgrades.js';
+import { furnishPrice } from '../../../shared/rules/actions/interior.js';
+import { rushPrice } from '../../../shared/rules/actions/orders.js';
 import * as beauty from '../../../shared/rules/actions/beauty.js';
+import { MAX_BATCH } from '../../../shared/rules/economy.js';
+import { SAME } from '../../../shared/rules/actions/farming.js';
 import { MSG, LIMITS, ERR, SOFT, EMOTES } from '../../../shared/net/protocol.js';
 import { actionTargets, eventRow } from '../../../shared/net/targets.js';
 import {
@@ -153,6 +167,7 @@ import { TILE_M } from '../../../shared/content/config.js';
 import { createFishing, pondSpots } from './fishing.js';
 import * as i18n from '../i18n/index.js';
 import { createPairing } from './pairing.js';
+import { createSoilBrush } from './soil-brush.js';
 import { createInterior, interiorOpenNow } from './interior.js';
 import { orbitStep, tiltIntent, canOrbit, quarterSteps, ORBIT } from './camera-input.js';
 
@@ -178,6 +193,17 @@ export const PLACE_PANELS = Object.freeze({ horseshow: Object.freeze(['horseShow
  * Prediction is unaffected (local and instant); only the partner sees the stroke in steps of this size, which sit
  * close to the ~150 ms their view of my cursor already lags (presence interpolation). */
 export const STROKE_SEND_MS = 250;
+/** v2: how often a stroke sends the farmer after the finger (each time a way through the farm is looked for). */
+const WALK_MS = 400;
+/** Points of a stroke closer together than this (CSS px) are one point: a plot is ~60 px across. */
+export const STROKE_STEP_PX = 10;
+/** A stroke at the edge of the screen: the view stops following after this many tiles without a deed. */
+const EDGE_IDLE = 5;
+/** A stroke that began inside the edge band drives the view only once it went this far toward the edge (CSS px). */
+const EDGE_PULL = 16;
+/** … and only when the finger stays there this long (ms): a row that ends near the edge is finished on a farm that holds still. */
+const EDGE_WAIT_MS = 260;
+const EDGE_EASE_MS = 300;
 const PING_MS = COOP?.pings?.perMs ?? 1000;
 const REPEAT_PLACE = new Set(['plot', 'decor']);       // kinds that stay in build mode after a placement
 const ANIMAL_VERBS = new Set(['tend', 'collect', 'pet', 'bottle']);
@@ -274,11 +300,54 @@ export function standing(a, b, yaw = Math.PI / 4) {
   return across < half(a) + 0.35 ? 'front' : 'partial';
 }
 
+/** A building this many tiles in front of a plot, on the way to the eye, still takes its taps (the Feed Mill's silo). */
+const COVER_TILES = 4;
+/**
+ * Would footprint `a` stand between the eye and one of `plots` ([{ x, z }] tiles)? Version 2, a stranger's first farm: the
+ * free Feed Mill went in front of the field's corner, and a sweep that began there moved the farm instead. Pure.
+ */
+export function coversPlots(a, plots, yaw = Math.PI / 4) {
+  const cam = [Math.sin(yaw), Math.cos(yaw)];
+  const deep = (a.w / 2) * Math.abs(cam[0]) + (a.d / 2) * Math.abs(cam[1]);
+  return plots.some((p) => {
+    const near = (a.x + a.w / 2 - p.x - 0.5) * cam[0] + (a.z + a.d / 2 - p.z - 0.5) * cam[1];
+    return near > 0 && near < deep + COVER_TILES && standing(a, { x: p.x, z: p.z, w: 1, d: 1 }, yaw) !== 'side';
+  });
+}
+
+/** How many tiles of ground a house hides behind itself: half its depth. (Not a tree: a path laid through an orchard goes on.) */
+const shadeOf = (def, w, d) => ((def.kind === 'building' || def.kind === 'landmark') && Math.min(w, d) > 1 ? Math.max(w, d) / 2 : 0);
+/**
+ * Would footprint `a` be hidden behind one of `tall` ([{ x, z, w, d, shade }]) from the eye? Version 2: the ghost of a prize's
+ * second piece stood wholly behind the snowy Barn, and ✓ hung it where nobody can see it (QA r3 T3-5). Pure.
+ */
+export function hiddenBehind(a, tall, yaw = Math.PI / 4) {
+  const cam = [Math.sin(yaw), Math.cos(yaw)];
+  const lat = [Math.cos(yaw), -Math.sin(yaw)];
+  const half = (f, v) => (f.w / 2) * Math.abs(v[0]) + (f.d / 2) * Math.abs(v[1]);
+  return tall.some((b) => {
+    const dx = (b.x + b.w / 2) - (a.x + a.w / 2);
+    const dz = (b.z + b.d / 2) - (a.z + a.d / 2);
+    const near = dx * cam[0] + dz * cam[1];                   // how much nearer to the eye it stands
+    return b.shade > 0 && near > 0 && near < half(b, cam) + b.shade
+      && Math.abs(dx * lat[0] + dz * lat[1]) < half(b, lat) + half(a, lat) * 0.4;
+  });
+}
+
+/** What the next step of each "one step further" purchase costs now (sent as `max`, see withMax; QA v2 r1 T-2). */
+const NEXT_STEP = {
+  buyMachine: (state, a) => nextTier(state, a.id)?.coins,
+  upgradeBarn: (state) => nextBarnUpgrade(state)?.cost,
+  upgradeSlot: (state, a) => slotPrice(state.farm.objects[a.id]),
+  upgradeHome: (state, a) => homeGrowth(state, a.id).coins,
+  upgradeObject: (state, a) => upgradeView(state, a.id)?.next?.coins,
+};
+
 export function createController({
-  store, view, avatar, canvas, send, toast, ui = null, audio = null, peerTool = () => null,
+  store, view, avatar, canvas, send, toast, ui = null, audio = null, peerTool = () => null, ownTask = false,
 }) {
   const events = { tool: new Set(), hover: new Set(), stroke: new Set(), invalid: new Set(), command: new Set(), build: new Set(),
-    ride: new Set(), photo: new Set(), walk: new Set(), input: new Set() };
+    ride: new Set(), photo: new Set(), walk: new Set(), input: new Set(), finger: new Set() };
   const emit = (name, payload) => {
     for (const fn of [...events[name]]) {
       try { fn(payload); } catch (err) { console.error(`controller listener '${name}' failed`, err); }
@@ -297,6 +366,9 @@ export function createController({
   let lastNdc = null;
   let down = null;               // pointer gesture in progress
   let stroke = null;             // drag-paint stroke in progress
+  let walkAt = -Infinity;        // v2: when the farmer last set out in this stroke, and where they still have to go
+  let walkLeft = null;
+  let walkTimer = null;
   let shift = false;
   let lastPingAt = -Infinity;
   let pendingSit = null;         // the bench id the farmer is walking to (sitDown)
@@ -305,6 +377,8 @@ export function createController({
   let setPlan = null;            // { id } the decor set being placed piece by piece (placeSet)
   let releaseTimer = null;       // the held stroke frames go out when it fires (or when the stroke ends)
   let ghostShown = false;
+  let bare = false;              // the Hammer's own ghost (a plot nobody asked for), not the Market's
+  let moving = false;            // the Hammer was taken up to move things (the tray's "Move")
   const held = new Set();        // pan keys held
   // GDD §7.3 settings: edge scroll; the mobile wave's vibration pulses and screen wake lock (both on by default)
   // wave 4 (wish H): rotateDrag, a right-drag turns and tilts the view instead of panning (off: as always)
@@ -328,7 +402,7 @@ export function createController({
   const brush = () => (tool.id === 'hand' || tool.id === 'hammer' ? [1, 1] : brushOf(store.state, tool.id));
 
   function publicTool() {
-    return { id: tool.id, crop: tool.crop, seeding: tool.seeding, spread: tool.spread, brush: brush(), build: tool.build ? { ...tool.build } : null };
+    return { id: tool.id, crop: tool.crop, seeding: tool.seeding, sweep: seedOfSweep(), spread: tool.spread, brush: brush(), build: tool.build ? { ...tool.build } : null };
   }
 
   function setTool(id, opts = {}) {
@@ -342,21 +416,38 @@ export function createController({
     if (opts.crop && cropOf(opts.crop)) { tool.crop = opts.crop; session.set('hh.crop', opts.crop); }
     if (opts.spread === 'compost' || opts.spread === 'fertilizer') { tool.spread = opts.spread; session.set('hh.spread', opts.spread); }
     // another tool in hand: the farmer gets up from the dock, the matchmaking ends (M2)
+    soil.cancel();
     if (tid !== tool.id) { leaveDock('tool'); pairing.cancel(); if (tid !== 'hand' && tid !== 'hammer') interior.leave('tool'); }
     const leavingBuild = tool.id === 'hammer' && tid !== 'hammer';
     if (leavingBuild || (tid === 'hammer' && !opts.def)) endBuild();
     if (tid === 'hammer' && tool.id !== 'hammer') heldBefore = { id: tool.id, crop: tool.crop, seeding: tool.seeding };
     else if (tid !== 'hammer') heldBefore = null;
     tool.id = tid;
+    moving = tid === 'hammer' && opts.move === true;
     // the Hand keeps a seed only when it is handed one (the picker): any other choice of the Hand puts it away
     tool.seeding = tid === 'hand' && opts.plant === true && Boolean(tool.crop);
     endStroke();
     if (tid === 'hammer' && opts.def) startBuild(opts.def, { rot: opts.rot ?? 0 });
     else if (tid === 'hammer' && !tool.build) startBuild('plot', { rot: 0, quiet: true });
     canvas.style.cursor = cursorFor(tid);
+    keepTool();
     refreshHighlight();
     emit('tool', publicTool());
     return true;
+  }
+
+  // v2: a reload (a new build, a page the phone dropped) hands the same tool back. Per tab, and never the Hammer: a farm
+  // that wakes up in build mode is a surprise
+  function keepTool() {
+    if (tool.id !== 'hammer') session.set('hh.tool', { id: tool.id, seeding: tool.seeding, sweep: sweepSeed });
+  }
+  function takeTool() {
+    const was = session.get('hh.tool');
+    if (!was || typeof was !== 'object' || tool.id !== 'hand' || tool.seeding) return;
+    const id = resolveTool(was.id);
+    if (typeof was.sweep === 'string') setSweepSeed(was.sweep);
+    if (!id || id === 'hammer' || !toolUnlocked(store.state, id) || (id === 'hand' && !was.seeding)) return;
+    setTool(id, id === 'hand' ? { plant: true } : {});
   }
 
   // ---- lost races seen locally (CL-04) --------------------------------------------------------------------------
@@ -452,12 +543,27 @@ export function createController({
    * The coins a purchase costs on THIS screen right now, sent as `max` so the server never charges more than the
    * player saw: two farmers buying the n-th hen at once must not pay 1,170 and silently 1,287 (coop-robust-13,
    * RC-18; above `max` the server asks again with the soft code PRICE). Only when this build's rules take `max`.
+   * What the screen shows for nothing goes with 0: a piece from the tray, also when the partner took the last one while it
+   * was in my hand, and the day's free order. The second of two farmers paid 2,400 for a free prize (QA v2 r2 D-2).
    */
   function withMax(type, args) {
     if (!args || args.max !== undefined || !ACTIONS[type]?.schema || !Object.hasOwn(ACTIONS[type].schema, 'max') || !store.state) return args;
     let coins = 0;
+    let free = false;
     try {
-      if (type === 'place') coins = buyPrice(store.state, args.def).coins;
+      if (type === 'place') {
+        const b = tool.build;
+        // (a big spend I just said yes to named its price)
+        free = placeCost(args.def) === 0 || Boolean(b?.free && !b.moveId && b.def === args.def && !args.confirm?.includes(ERR.BIG_SPEND));
+        coins = buyPrice(store.state, args.def).coins;
+      } else if (type === 'furnish') {
+        const p = furnishPrice(store.state, CONTENT.furniture.get(args.def));
+        free = p.fromTray === true;
+        coins = p.coins ?? 0;
+      } else if (type === 'orderRush') {
+        coins = rushPrice(store.state, now());
+        free = coins === 0;
+      }
       // a full home grows a room step with the purchase (wave 4b): the price shown includes the step
       else if (type === 'buyAnimal') {
         const plan = typeof animalBuyPlan === 'function' ? animalBuyPlan(store.state, args.def, args.adult === true, args.home) : null;
@@ -466,8 +572,9 @@ export function createController({
       // a Masterwork upgrade (M1b): the price of the next level of THIS decor, as its card shows it
       else if (type === 'masterwork' && typeof beauty.masterworkPrice === 'function') {
         coins = beauty.masterworkPrice(store.state, store.state.farm.objects[args.id] ?? null).coins ?? 0;
-      }
+      } else coins = NEXT_STEP[type]?.(store.state, args) ?? 0;
     } catch { coins = 0; }
+    if (free) return { ...args, max: 0 };
     return Number.isSafeInteger(coins) && coins > 0 ? { ...args, max: coins } : args;
   }
 
@@ -488,6 +595,21 @@ export function createController({
   /** The avatar jogs next to what was acted on (cosmetic; an animal's home stands in for the animal). */
   function walkNear(at) {
     if (!at) return;
+    // v2: in a stroke the farmer follows a few times a second, not once a plot (each time looks for a way through the farm)
+    // and always in a task of its own: the first way across a big farm takes 40 ms of a phone, in the frame of the first plot
+    if (stroke) {
+      walkLeft = at;
+      walkTimer ??= setTimeout(walkOn, Math.max(30, WALK_MS - (performance.now() - walkAt)));
+      return;
+    }
+    walkOn(at);
+  }
+  function walkOn(at = walkLeft) {
+    clearTimeout(walkTimer);
+    walkTimer = null;
+    walkLeft = null;
+    if (!at) return;
+    walkAt = performance.now();
     leaveDock('walk');
     let o = at;
     if (at.kind === 'animal' && at.home) o = describe(store.state, at.home, now(), me()) ?? at;
@@ -537,16 +659,41 @@ export function createController({
   }
   const fishing = createFishing({ store, view, avatar, audio, toast, perform: actHere, haptic: (k) => haptic(k) });
   const pairing = createPairing({ store, view, toast, perform: actHere });
+  // v2 (playui): the golden soil brush, a mode of the Hand like the matchmaker; its strokes are its own (one action each)
+  const soil = createSoilBrush({ store, view, toast, perform: actHere, hand() {
+    if (tool.id === 'hammer') setTool('hand');                 // the Hammer comes before every mode: a tap would build
+    leaveDock('tool');
+    pairing.cancel();
+    interior.leave('tool');
+  } });
+  pairing.on('pair', (p) => { if (p.active) soil.cancel(); });
   const interior = createInterior({ store, view, avatar, audio, toast, ui, perform: actHere, openPanel: (n, a) => openPanel(n, a) });
   /** Working anywhere else stands me up from the dock (the line stays in the water: nothing is lost). */
   function leaveDock(why) {
     if (fishing.active) fishing.stop(why);
   }
   // going into the farmhouse ends the other modes (the dock, the matchmaker), whoever started it (a panel, the Hand)
-  interior.on('change', (r) => { if (r.going) { leaveDock('room'); pairing.cancel(); } });
+  interior.on('change', (r) => { if (r.going) { leaveDock('room'); pairing.cancel(); soil.cancel(); } });
 
   function verbOpts(verb) {
     return verb === 'plant' || verb === 'goldenPlant' ? { crop: tool.crop } : {};
+  }
+
+  /**
+   * What a sweep plants (v2): the seed chosen for it (`setSweepSeed`, the ui's seed strip), else the one the Hand holds,
+   * else 'same': every plot gets again what grew there.
+   */
+  let sweepSeed = null;
+  const seedOfSweep = () => (sweepSeed && (sweepSeed === SAME || cropOf(sweepSeed)) ? sweepSeed
+    : tool.seeding && tool.crop ? tool.crop : SAME);
+  /** Choose it: a crop id, 'same', or null (by itself again). In the middle of a sweep it counts from the next plot on. */
+  function setSweepSeed(id) {
+    if (id !== null && id !== SAME && !cropOf(id)) return false;
+    if (sweepSeed === id) return true;
+    sweepSeed = id;
+    keepTool();
+    emit('tool', publicTool());
+    return true;
   }
 
   /** Targets on a tile for a verb: the object, or a home's animals for animal verbs. */
@@ -566,13 +713,54 @@ export function createController({
   const replanting = () => tool.id === 'seed_bag' && Boolean(tool.crop);
   const replantable = (t) => Boolean(t && t.kind === 'plot' && t.ready && !t.giant);
 
+  /** A stroke's record. visited: the ids it is done with; missed: the ids a clogged store refused, asked again. */
+  function newStroke(verb, first, { item = null, count = 0, visited = [], brush: b = brush(), shift: sh = false, sent = false, replant = false, refused = null } = {}) {
+    trail = null;
+    strokeEdge = null;
+    walkAt = -Infinity;
+    view.hurry?.(true);                                      // v2: what looks over the whole farm waits for the finger
+    return { verb, item, count, visited: new Set(visited), missed: new Map(), path: createStroke({ brush: b }), first, shift: Boolean(sh), sent, replant, refused,
+      harvested: 0, planted: 0, bare: 0, full: 0,           // a sweep's sum: plots left without a seed, ripe ones the Barn refused
+      // v2 (moments): what the harvests of any stroke brought in, and what the seeds of its plots cost (the tally)
+      reaped: 0, got: 0, prized: 0, xp: 0, seeds: 0,
+      idle: 0 };                                            // tiles the view followed the finger with nothing done (edgeFollow)
+  }
+
+  /** Can a sweep do anything on `t`: a ripe plot (never a Giant: that is chopped) or an empty one. */
+  const sweepable = (t) => Boolean(t && t.kind === 'plot' && !t.giant && (t.ready || t.empty));
+
+  /**
+   * A Hand drag that starts on a ripe plot is a sweep (v2, scope decision 14): it harvests, plants again and plants the
+   * empty plots it crosses. A tap (and a mouse press that never moves) still only harvests. A Barn with no room, no coins:
+   * it is a sweep all the same, does what it can and says why at its end (a pan would say nothing). True when it started.
+   */
+  function sweepStroke(p, e) {
+    if (tool.id !== 'hand' || stroke || !p || p.kind !== 'object' || !store.ready || e?.shiftKey) return false;
+    const base = describe(store.state, p.id, now(), me());
+    if (!sweepable(base) || !base.ready) return false;
+    stroke = newStroke('sweep', base, { item: base.crop });
+    apply(collect(stroke.path.to(p.x, p.z), 'sweep'), Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now());
+    return true;
+  }
+
+  /** The mouse harvested on the press and drags on: from here it is a sweep, the pressed plot is planted again first. */
+  function pressToSweep(e) {
+    if (!stroke || stroke.verb !== 'harvest' || tool.id !== 'hand' || stroke.shift || stroke.first.kind !== 'plot') return;
+    const s = stroke;
+    s.verb = 'sweep';
+    s.harvested = s.count;
+    s.count = 0;                                            // its plots count again, once each, as the sweep takes them
+    const back = [...s.visited].map((id) => describe(store.state, id, now(), me())).filter(sweepable);
+    for (const t of back) s.visited.delete(t.id);
+    apply(back, Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now());
+  }
+
   /** Start a stroke on a pick; acts on the first target(s). Returns false when nothing was runnable. */
   function beginStroke(p, e) {
     const base = p && p.kind === 'object' ? describe(store.state, p.id, now(), me()) : null;
     if (!base) return { started: false };
     if (replanting() && replantable(base)) {
-      stroke = { verb: 'plant', item: tool.crop, count: 0, visited: new Set(), path: createStroke({ brush: brush() }), first: base,
-        shift: e.shiftKey, sent: false, replant: true };
+      stroke = newStroke('plant', base, { item: tool.crop, shift: e.shiftKey, replant: true });
       const tiles = stroke.path.to(p.x, p.z);
       apply([base, ...collect(tiles, 'plant').filter((x) => x.id !== base.id)], e.timeStamp);
       return { started: true };
@@ -591,8 +779,7 @@ export function createController({
             const here = fishing.active && fishing.at?.id === t.id;
             const r = here ? (fishing.again() ? { ok: true } : { ok: false, code: fishing.code() }) : fishing.start(t.id);
             if (r.ok || here) {
-              stroke = { verb, item: null, count: 1, visited: new Set([t.id]), path: createStroke({ brush: [1, 1] }), first: t,
-                shift: e.shiftKey, sent: true };
+              stroke = newStroke(verb, t, { count: 1, visited: [t.id], brush: [1, 1], shift: e.shiftKey, sent: true });
               return { started: true };
             }
             refusal ??= { verb, code: r.code };
@@ -601,14 +788,12 @@ export function createController({
           // a full Nursery card (M2): the couple picks its personality and specialty in the nursery panel
           if (verb === 'nursePick') {
             openPanel(['nursery', 'animals'], { id: t.id, pick: true });
-            stroke = { verb, item: null, count: 1, visited: new Set([t.id]), path: createStroke({ brush: [1, 1] }), first: t,
-              shift: e.shiftKey, sent: true };
+            stroke = newStroke(verb, t, { count: 1, visited: [t.id], brush: [1, 1], shift: e.shiftKey, sent: true });
             return { started: true };
           }
           const code = verb === 'ride' ? rideCode(t.id) : ERR.UNKNOWN_ACTION;
           if (verb === 'ride' && code === null) {
-            stroke = { verb, item: null, count: 1, visited: new Set([t.id]), path: createStroke({ brush: [1, 1] }), first: t,
-              shift: e.shiftKey, sent: true };
+            stroke = newStroke(verb, t, { count: 1, visited: [t.id], brush: [1, 1], shift: e.shiftKey, sent: true });
             ride(t.id);
             return { started: true };
           }
@@ -619,8 +804,7 @@ export function createController({
         const r = resolve(store, verb, t, verbOpts(verb));
         if (r && r.type && r.code === undefined) {
           const item = verb === 'plant' ? tool.crop : t.crop || t.def?.product || null;
-          stroke = { verb, item, count: 0, visited: new Set(), path: createStroke({ brush: brush() }), first: t, shift: e.shiftKey, sent: false,
-            replant: verb === 'plant' && replanting() };
+          stroke = newStroke(verb, t, { item, shift: e.shiftKey, replant: verb === 'plant' && replanting() });
           const tiles = stroke.path.to(p.x, p.z);
           // the press acts on its brush; a press on ONE animal acts on that animal only (its home's tile stands for
           // every animal inside, which is what a drag across the yard should reach, not a click); a bench or a Giant
@@ -652,9 +836,8 @@ export function createController({
     if (!verb || stroke || !p || p.kind !== 'object' || !store.ready) return false;
     const base = describe(store.state, p.id, now(), me());
     if (!base || base.kind !== 'plot' || base.giant) return false;
-    stroke = { verb, item: verb === 'plant' ? tool.crop : base.crop || null, count: 0, visited: new Set([base.id]),
-      path: createStroke({ brush: brush() }), first: base, shift: Boolean(e && e.shiftKey), sent: false,
-      replant: verb === 'plant' && replanting() };
+    stroke = newStroke(verb, base, { item: verb === 'plant' ? tool.crop : base.crop || null, visited: [base.id],
+      shift: Boolean(e && e.shiftKey), replant: verb === 'plant' && replanting() });
     apply(collect(stroke.path.to(p.x, p.z), verb), e && Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now());
     return true;
   }
@@ -670,23 +853,15 @@ export function createController({
     const base = info?.base ?? describe(store.state, p.id, now(), me());
     if (!base || (base.kind !== 'animal' && base.kind !== 'home') || !verbsFor('hand', base).includes('tend')) return false;
     const r = info?.refusal && info.refusal.verb === 'tend' ? info.refusal : null;
-    stroke = { verb: 'tend', item: null, count: 0, visited: new Set([base.id]), path: createStroke({ brush: brush() }), first: base,
-      shift: false, sent: false, refused: r ? { id: base.kind === 'animal' ? base.home : base.id, code: r.code, type: r.type, args: r.args } : null };
+    stroke = newStroke('tend', base, { visited: [base.id],
+      refused: r ? { id: base.kind === 'animal' ? base.home : base.id, code: r.code, type: r.type, args: r.args } : null });
     apply(collect(stroke.path.to(p.x, p.z), 'tend'), Number.isFinite(e?.timeStamp) ? e.timeStamp : performance.now());
     return true;
   }
 
-  /**
-   * A drag of the bare Hand (no seed in it) that starts on an empty plot asks which seed, there, like a tap: the drag
-   * a first-timer is told to make ("drag to plant a row") used to pan the farm and plant nothing (QA r2 S-07, jde#9).
-   * Once a seed is picked the Hand is armed and the next drag plants the row. True when the picker was asked for.
-   */
-  function seedFirst(info) {
-    const t = info?.base;
-    if (tool.id !== 'hand' || tool.seeding || info?.refusal?.code !== 'PICK_SEED' || !t) return false;
-    emit('command', { cmd: 'seedPicker', id: t.id, x: t.x, z: t.z, crop: tool.crop });
-    return true;
-  }
+  /** Does the running stroke act on `t`? */
+  const does = (t, verb) => (verb === 'sweep' ? sweepable(t) : verbsFor(tool.id, t, { shift: stroke.shift, spread: tool.spread }).includes(verb)
+    || (stroke.replant && replantable(t)));
 
   /** Same-verb targets not yet visited on these tiles. */
   function collect(tiles, verb) {
@@ -697,7 +872,7 @@ export function createController({
         if (stroke.visited.has(id) || seen.has(id)) continue;
         seen.add(id);
         const t = describe(store.state, id, now(), me());
-        if (t && (verbsFor(tool.id, t, { shift: stroke.shift, spread: tool.spread }).includes(verb) || (stroke.replant && replantable(t)))) out.push(t);
+        if (t && does(t, verb)) out.push(t);
       }
     }
     return out;
@@ -747,8 +922,18 @@ export function createController({
     }
     const opts = verbOpts(verb);
     let todo = targets.filter((t) => !stroke.visited.has(t.id));
-    for (const t of todo) stroke.visited.add(t.id);
+    // the store takes nothing now (too many unanswered acts, the line is down): the stroke keeps these and asks again
+    // with its next frame (v2, S1: V1 marked them done first, so a refused act lost its plots for good)
+    if (clogged()) { for (const t of todo) stroke.missed.set(t.id, t.id); return; }
+    if (todo.length > MAX_BATCH) {                           // a wide brush on a slow frame: the rules take 100 at a time
+      const rest = todo;
+      for (let i = 0; i < rest.length && stroke; i += MAX_BATCH) apply(rest.slice(i, i + MAX_BATCH), t0);
+      return;
+    }
+    for (const t of todo) { stroke.visited.add(t.id); stroke.missed.delete(t.id); }
+    stroke.idle = 0;
     leaveSeat(verb);
+    if (verb === 'sweep') { sweepPlots(todo, t0); return; }
     // the Seed Bag's stroke: the ripe plots it crossed are harvested first (predicted), then planted with the rest (S3-06)
     const ripe = stroke.replant ? todo.filter(replantable) : [];
     if (ripe.length) {
@@ -783,29 +968,217 @@ export function createController({
     }
   }
 
+  /**
+   * A sweep's frame: one act for the plots that take the same seed (nearly always one). An empty plot that remembers no
+   * crop takes the one the sweep began on, so a row with a gap ends as one row.
+   */
+  function sweepPlots(todo, t0) {
+    const s = stroke;
+    const seed = seedOfSweep();
+    const bySeed = new Map();
+    for (const t of todo) {
+      const k = seed === SAME && t.empty && !cropOf(t.obj.last) ? s.item : seed;
+      if (bySeed.has(k)) bySeed.get(k).push(t); else bySeed.set(k, [t]);
+    }
+    for (const [k, plots] of bySeed) {
+      const r = resolveBatch(store, 'sweep', plots, { seed: k }) ?? resolve(store, 'sweep', plots[0], { seed: k });
+      if (r && r.type && r.code === undefined) {
+        const res = perform(r, plots.at(-1), t0, s.sent);
+        if (res.ok) {
+          const sum = res.tx.events.find((ev) => ev.e === 'swept') ?? {};
+          s.harvested += sum.harvested ?? 0;
+          s.planted += sum.planted ?? 0;
+          s.full += sum.full ?? 0;
+          if (sum.short) s.bare += plots.filter((t) => store.state.farm.objects[t.id]?.crop === null).length;
+          s.count += countDone('sweep', res.tx.events);
+        }
+        afterStrokeAct(res);
+      } else if (r?.code === ERR.STORAGE_FULL) s.full += plots.filter((t) => t.ready).length;
+      else if (r?.code === ERR.NO_COINS) s.bare += plots.length;
+    }
+    emit('stroke', strokeNews(s, true));
+  }
+  /** What the ui hears of a stroke. */
+  const strokeNews = (s, active) => ({ verb: s.verb, count: s.count, item: s.item, active,
+    ...(s.reaped ? { reaped: s.reaped, got: s.got, prized: s.prized, xp: s.xp, seeds: s.seeds } : {}),
+    ...(s.verb === 'sweep' ? { harvested: s.harvested, planted: s.planted, bare: s.bare, full: s.full, seed: seedOfSweep() } : {}) });
+
   /** After a stroke's act: the first one went out; held ones are released within STROKE_SEND_MS. */
   function afterStrokeAct(res) {
     if (!res || !res.ok || !stroke) return;
+    reap(stroke, res.tx.events);
+    if (swept?.s !== stroke) swept = { s: stroke, from: store.seq, reaped: 0, got: 0, prized: 0, xp: 0, seeds: 0 };
     if (!stroke.sent) { stroke.sent = true; return; }
     if (!releaseTimer) releaseTimer = setTimeout(releaseStroke, STROKE_SEND_MS);
   }
+  /** Adds what `events` brought in to the sums of `s`. */
+  function reap(s, events) {
+    for (const ev of events) {
+      if (ev.e === 'planted') s.seeds += store.state.farm.objects[ev.id]?.crop?.paid ?? 0;
+      if (ev.e !== 'harvested') continue;
+      s.reaped += 1; s.got += ev.qty ?? 1; s.xp += ev.xp ?? 0;
+      if (ev.ribbon || ev.soil) s.prized += 1;
+    }
+  }
+  // the tally says what the farm took, not what this phone forecast: both swept one field of 34 and read 18 and 22 plots
+  // (QA r2 D-5). The server's own sums since the stroke's first act stand in once the last answer is here
+  let swept = null;
+  function trueTally() {
+    if (!swept || stroke === swept.s || store.pending.length) return;
+    const { s, from, ...sums } = swept;
+    swept = null;
+    if (sums.reaped >= s.reaped || performance.now() - s.over > 2500) return;
+    emit('stroke', { ...strokeNews({ ...s, ...sums, count: s.count - s.reaped + sums.reaped }, false), again: true });
+  }
+  store.on('delta', (m) => {
+    if (!swept || m.cid !== store.cid || m.seq < swept.from) return;
+    reap(swept, m.ev ?? []);
+    queueMicrotask(trueTally);
+  });
+  store.on('reject', (r) => { if (swept && !r.local) queueMicrotask(trueTally); });
   function releaseStroke() {
     clearTimeout(releaseTimer);
     releaseTimer = null;
     if (typeof store.release === 'function') store.release();
   }
 
-  function extendStroke(p, e) {
-    if (!stroke || !p || ONCE_VERBS.has(stroke.verb)) return;
-    let targets = [];
-    const tiles = stroke.path.to(p.x, p.z);
-    targets = collect(tiles, stroke.verb);
-    // an animal under the cursor itself (render-life animal pickables) joins animal strokes
-    if (p.kind === 'object' && ANIMAL_VERBS.has(stroke.verb) && !stroke.visited.has(p.id)) {
-      const t = describe(store.state, p.id, now(), me());
-      if (t && t.kind === 'animal' && verbsFor(tool.id, t, { shift: stroke.shift, spread: tool.spread }).includes(stroke.verb)) targets.push(t);
+  /** Would the store refuse any act right now, whatever it is? (never the case in an ordinary stroke: its acts merge) */
+  const clogged = () => !store.ready || store.stale === true
+    || (Array.isArray(store.pending) && store.pending.length >= LIMITS.MAX_PENDING);
+
+  // A stroke's points wait here for the next frame (v2, S1): pointermove only queues, `strokeFrame` walks them all and
+  // sends ONE act. A slow frame merges many finger moves into one event; the browser keeps them (getCoalescedEvents,
+  // https only: on a LAN page the straight line between two events stands in), so the row's corners are never cut.
+  // { pts: [ndc], x, y, t, quiet } since the last frame
+  let trail = null;
+  /**
+   * A stroke whose pointer nears the edge of the free part of the screen (between the HUD's bars) takes the view along
+   * (v2): faster the nearer the edge, only toward an edge the finger moved to (a stroke that merely starts there stays
+   * put), and it stops by itself once EDGE_IDLE tiles brought nothing to do. The view never crosses the farm's border.
+   */
+  // { x0, y0, x, y, quiet, band, since: in the band since, idle } CSS px: where the stroke began and where the pointer is
+  let strokeEdge = null;
+  /** Where the pointer of a stroke is now; `from`: where it came down (only the way toward an edge counts). */
+  function pointAt(e, quiet, from = e) {
+    strokeEdge ??= { x0: from.clientX, y0: from.clientY, x: 0, y: 0, quiet, band: quiet ? TOUCH.edgePx : TOUCH.edgeMousePx, idle: 0 };
+    strokeEdge.x = e.clientX; strokeEdge.y = e.clientY;
+  }
+  /** The golden soil brush under a moving pointer: at the edge it takes the view along as every stroke does (0-14). */
+  function soilTo(e, ndc, quiet, from) {
+    pointAt(e, quiet, from);
+    if (soil.move(view.pick(ndc))) strokeEdge.idle = 0;
+  }
+  soil.on('soil', (n) => { if (!n.painting && !stroke) strokeEdge = null; });
+  function edgeFollow(dt) {
+    const e = strokeEdge;
+    // whose `idle` counts: the brush has no stroke record
+    const run = stroke ?? (soil.painting ? e : null);
+    if (!e || !run || ONCE_VERBS.has(run.verb) || interior.inside || run.idle > EDGE_IDLE) return false;
+    const r = canvasRect();
+    const ins = view.insets ?? null;
+    const push = (at, from, lo, hi) => {
+      const span = hi - lo;
+      if (!(span > 4 * e.band)) return 0;
+      // 0 outside the band .. 1 on the edge
+      const side = (v0, v) => (v0 < v ? 0 : Math.min(1, (v0 - v) / e.band));
+      const near = side(lo + e.band, at);
+      const far = side(at, hi - e.band);
+      if (near && (from - at >= EDGE_PULL || from > lo + e.band)) return -near;
+      if (far && (at - from >= EDGE_PULL || from < hi - e.band)) return far;
+      return 0;
+    };
+    // an upright phone has no bar on its sides: its right inset is Harvey's short column at the top, and with it the farm slid
+    // under a finger 68 px inside the screen, half a tile at a row's turn: the stroke lost plots (integration 1)
+    const side = r.width > r.height ? ins : null;
+    const kx = push(e.x, e.x0, r.left + (side?.left ?? 0), r.left + r.width - (side?.right ?? 0));
+    const ky = push(e.y, e.y0, r.top + (ins?.top ?? 0), r.top + r.height - (ins?.bottom ?? 0));
+    if (!kx && !ky) { e.since = null; return false; }
+    e.since ??= performance.now();
+    const ease = Math.min(1, (performance.now() - e.since - EDGE_WAIT_MS) / EDGE_EASE_MS);
+    if (ease <= 0) return true;
+    const scale = (view.camera.get().dist || 55) / 55;
+    // tiles a second: a stroll at the band's rim, on the very edge a phone's screen in little more than a second
+    const speed = (k) => (k ? Math.sign(k) * (1.2 + 5.3 * k * k) * scale * ease * dt : 0);
+    const [right, up] = [speed(kx), -speed(ky)];
+    // what the finger drew since the last frame was drawn on the farm as it stood then: looked up now, before it moves
+    // (v2: on a slow frame a row's last plot was looked for where the view had slid to, and stayed undone)
+    if (trail) trail.pts = trail.pts.map((q) => (q.seen !== undefined ? q : { seen: probe(q) ?? null }));
+    view.camera.pan(right, up);
+    run.idle += Math.hypot(right, up);
+    if (!stroke) { if (soil.move(probe(ndcAt(e.x, e.y)))) e.idle = 0; return true; }
+    // the farm moved under a still finger: what is under it now counts
+    trail ??= { pts: [], x: NaN, y: NaN, t: performance.now(), quiet: e.quiet };
+    trail.pts.push(ndcAt(e.x, e.y));
+    return true;
+  }
+
+  /** What lies under a point, asked without a trace (no hover lift, no wind, no finger rings). */
+  const probe = (n) => (typeof view.probe === 'function' ? view.probe(n) : view.pick(n));
+
+  /** Remember where the pointer went; `quiet` as in setHover (a finger shows no tooltip). */
+  function queueStroke(e, quiet) {
+    pointAt(e, quiet);
+    trail ??= { pts: [], x: NaN, y: NaN, t: 0, quiet };
+    let more = null;
+    try { more = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null; } catch { more = null; }
+    for (const c of more ?? []) {
+      if (Math.hypot(c.clientX - trail.x, c.clientY - trail.y) < STROKE_STEP_PX) continue;      // a third of a plot: enough
+      trail.pts.push(ndcAt(c.clientX, c.clientY));
+      trail.x = c.clientX; trail.y = c.clientY;
     }
-    apply(targets, e.timeStamp);
+    if (trail.pts.length && trail.pts.at(-1).seen === undefined && trail.x === e.clientX && trail.y === e.clientY) trail.pts.pop();
+    trail.pts.push(ndcAt(e.clientX, e.clientY));
+    trail.x = e.clientX; trail.y = e.clientY;
+    trail.t = Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now();
+  }
+  /**
+   * The tile a stroke's point stands for. A stroke over a field that passes a scarecrow or the Barn's roof goes on over
+   * the ground behind it (v2): the pick names the thing's own tile, and the path would run there and back across plots
+   * the finger never touched.
+   */
+  const strokeTile = (k) => (stroke.first?.kind === 'plot' && k.kind !== 'tile' && !onPlot(k) && Number.isFinite(k.px) && Number.isFinite(k.pz)
+    ? [Math.floor(k.px), Math.floor(k.pz)] : [k.x, k.z]);
+
+  /**
+   * The stroke's turn, after the frame is drawn. What it does shows with the next frame either way; where one act takes
+   * long (a phone) it gets a task of its own (`ownTask`), so the frame and the act are never one long task.
+   */
+  let actMs = 8; let actTimer = 0;                // slow until it is known: the first act of a page is the slowest
+  function strokeTurn() {
+    if (!trail && !stroke?.missed.size) return;
+    const go = () => { const t0 = performance.now(); strokeFrame(); actMs += (performance.now() - t0 - actMs) * 0.3; };
+    if (!ownTask || actMs < 4) go();
+    else if (!actTimer) actTimer = setTimeout(() => { actTimer = 0; go(); }, 0);
+  }
+
+  /** Everything the pointer crossed since the last frame, as one act (`last`: the finger lifted, nothing waits). */
+  function strokeFrame() {
+    const q = trail;
+    trail = null;
+    if (!stroke || ONCE_VERBS.has(stroke.verb)) return;
+    const again = stroke.missed.size && !clogged();
+    if (!q && !again) return;
+    const tiles = [];
+    const beasts = new Map();
+    let p = null;
+    for (let i = 0; q && i < q.pts.length; i++) {
+      const tip = i === q.pts.length - 1;
+      const k = q.pts[i].seen !== undefined ? q.pts[i].seen : tip ? view.pick(q.pts[i]) : probe(q.pts[i]);
+      if (!k) continue;
+      p = tip ? k : p;
+      tiles.push(...stroke.path.to(...strokeTile(k)));
+      // an animal under the cursor itself (render-life animal pickables) joins animal strokes
+      if (k.kind === 'object' && ANIMAL_VERBS.has(stroke.verb) && !stroke.visited.has(k.id)) beasts.set(k.id, k.id);
+    }
+    if (p) setHover(p, q.quiet);
+    const targets = collect(tiles, stroke.verb);
+    for (const id of [...beasts.keys(), ...(again ? stroke.missed.keys() : [])]) {
+      if (targets.some((t) => t.id === id)) continue;
+      const t = describe(store.state, id, now(), me());
+      if (!t || (beasts.has(id) && t.kind !== 'animal')) continue;
+      if (does(t, stroke.verb)) targets.push(t); else stroke.missed.delete(id);
+    }
+    apply(targets, q ? q.t : performance.now());
   }
 
   /** The plot ids of the Giant whose anchor is `anchor` (every plot whose crop names it). */
@@ -891,12 +1264,40 @@ export function createController({
     if (r && r.type && r.code === undefined) store.act(r.type, r.args);
   }
 
+  /** Is pick `p` a plot? (two quick taps there are two deeds, never a double tap) */
+  const onPlot = (p) => Boolean(p && p.kind === 'object' && store.state && Object.hasOwn(store.state.farm.objects, p.id)
+    && defOf(store.state.farm.objects[p.id].def)?.kind === 'plot');
+
+  /** A press with a field tool where a pet sits on a plot means the plot (v2); the Hand strokes the pet, as ever. */
+  function pressed(p) {
+    if (p?.kind !== 'pet' || tool.id === 'hand' || tool.id === 'hammer' || interior.inside || !store.state) return p;
+    const q = { kind: 'object', id: tileOwner(store.state, p.x, p.z), x: p.x, z: p.z, px: p.px, pz: p.pz };
+    return onPlot(q) ? q : p;
+  }
+
+  /** The pointer let go: what it crossed since the last frame still counts, then the stroke ends. */
+  function finishStroke() {
+    if (stroke) strokeFrame();
+    endStroke();
+  }
+
   function endStroke() {
+    trail = null;
+    strokeEdge = null;
     if (!stroke) return;
     const s = stroke;
     stroke = null;
+    view.hurry?.(false);
+    if (walkLeft) { clearTimeout(walkTimer); walkTimer = setTimeout(walkOn, 30); }
     releaseStroke();                                      // the rest of the stroke goes out now
-    emit('stroke', { verb: s.verb, count: s.count, item: s.item, active: false });
+    s.over = performance.now();
+    emit('stroke', strokeNews(s, false));
+    trueTally();                                          // (every answer may be here already)
+    // a sweep that could not do all of it says so once, when the finger is off the farm
+    if (s.full) toast(ERR.STORAGE_FULL, { type: 'harvest', args: {} });
+    else if (s.bare) toast(i18n.t('v2-input.sweep.bare', { n: s.bare }), {});
+    // plots the store would not take to the end (the line is down): say so once, never silently leave them
+    if (s.missed.size) toast(store.stale || !store.ready ? ERR.OFFLINE : ERR.RATE, {});
     // a tend stroke that began on a refused animal says why once (S3-13): with the shake when it did nothing at all
     if (s.refused?.code) {
       if (s.count === 0) invalid(s.refused.id, s.refused.code, { type: s.refused.type, args: s.refused.args });
@@ -991,7 +1392,7 @@ export function createController({
     const t = info?.base ?? describe(store.state, p.id, now(), me());
     if (!t) return null;
     if (info?.refusal && info.refusal.code === 'PICK_SEED') {
-      emit('command', { cmd: 'seedPicker', id: t.id, x: t.x, z: t.z, crop: tool.crop });
+      emit('command', { cmd: 'seedPicker', id: t.id, x: t.x, z: t.z, crop: tool.crop, cx: e?.clientX ?? null, cy: e?.clientY ?? null });
       return null;
     }
     if (info?.refusal && info.refusal.code === 'NO_SEED') {
@@ -1006,7 +1407,7 @@ export function createController({
     if (t.kind === 'plot' && t.empty && !t.giant && tool.id !== 'hand' && tool.id !== 'seed_bag'
       && (!info?.refusal || info.refusal.code === ERR.EMPTY) && !raceBy([t.id], ERR.EMPTY)) {
       setTool('hand');
-      emit('command', { cmd: 'seedPicker', id: t.id, x: t.x, z: t.z, crop: tool.crop });
+      emit('command', { cmd: 'seedPicker', id: t.id, x: t.x, z: t.z, crop: tool.crop, cx: e?.clientX ?? null, cy: e?.clientY ?? null });
       return null;
     }
     // The Smart Hand's watering is a bonus: a crop that cannot take it (too quick, already watered) just shows its
@@ -1219,6 +1620,7 @@ export function createController({
    * the matchmaker takes a click on an animal or a home. True when the press was used.
    */
   function modePress(p) {
+    if (soil.active) { if (soil.begin(p)) soil.lift(); return true; }
     if (fishing.casting) { fishing.press(); return true; }
     if (pairing.active) {
       if (p && p.kind === 'object') pairing.pick(p.id);
@@ -1240,6 +1642,9 @@ export function createController({
   }
 
   // ---- build mode (hammer) ----------------------------------------------------------------------------------
+  // "Move" opened on the ghost of a new plot, with "Place · 370" on the green button (QA v2 r1 L1-04): on a phone, or taken
+  // up to move things, the Hammer shows no ghost and no price until a piece is picked up. A mouse's bare Hammer lays plots.
+  const idleHammer = () => bare && Boolean(tool.build) && (moving || input === 'touch');
   function startBuild(defId, { rot = 0, moveId = null, quiet = false } = {}) {
     const def = defOf(defId);
     if (!def || def.layer === 'none') return false;
@@ -1250,11 +1655,15 @@ export function createController({
     if (tool.build?.moveId && tool.build.moveId !== moveId) view.objects.hidden(tool.build.moveId, false);
     // storable: only decor goes back into the tray, and never a Masterwork piece (the touch bar's "Put it away")
     const held = moveId && Object.hasOwn(store.state?.farm.objects ?? {}, moveId) ? store.state.farm.objects[moveId] : null;
-    tool.build = { def: defId, rot, moveId, storable: Boolean(held) && def.kind === 'decor' && held.mw === undefined };
+    tool.build = { def: defId, rot, moveId, storable: Boolean(held) && def.kind === 'decor' && held.mw === undefined,
+      free: !moveId && placeCost(defId) === 0 };                          // a piece of ours, taken up for nothing (withMax)
+    bare = quiet && !moveId;
     if (!moveId && defId !== 'plot') startSpot(defId);
-    touchGhostStart(moveId);
-    view.ghost.show(defId, rot);
-    ghostShown = true;
+    if (!idleHammer()) {
+      touchGhostStart(moveId);
+      view.ghost.show(defId, rot);
+      ghostShown = true;
+    }
     view.grid(true);
     if (moveId) view.objects.hidden(moveId, true);
     updateGhost();
@@ -1264,30 +1673,55 @@ export function createController({
   /**
    * A new placement starts its ghost on the nearest valid spot round the middle of the view (release 1.0 S7,
    * ux-first#15: four tries to place the free Feed Mill), the Feed Mill next to the Coop (the guided "next to it" step).
+   * Version 2: a building starts where it leaves the plots in sight, and a phone's view goes to a ghost that starts off
+   * the screen (its silo's roof was all a stranger saw of the Feed Mill they were asked to place).
    */
   function startSpot(defId) {
     if (!store.ready) return;
+    const objs = Object.values(store.state.farm.objects).filter((o) => Number.isFinite(o.x));
     let c = null;
-    let rank = null;
+    let box = null;
     if (defId === 'feed_mill') {
-      const coop = Object.values(store.state.farm.objects).find((o) => o.def === 'coop' && Number.isFinite(o.x));
+      const coop = objs.find((o) => o.def === 'coop');
       if (coop) {
         const [w, d] = objSize(coop, defOf('coop'));
         c = { kind: 'tile', x: coop.x + Math.floor(w / 2), z: coop.z + Math.floor(d / 2) };
         // never in front of the Coop's middle (QA r3 S3-01, fbp#1): the nearest spot that leaves it in sight
-        const yaw = Number(view.camera?.get?.()?.yaw);
-        const box = { x: coop.x, z: coop.z, w, d };
-        rank = (h) => {
-          const [mw, md] = sizeAt(store.state, defId, tool.build?.rot ?? 0);
-          const { x, z } = ghostTile(h);
-          return standing({ x, z, w: mw, d: md }, box, Number.isFinite(yaw) ? yaw : Math.PI / 4) === 'front' ? 1 : 0;
-        };
+        box = { x: coop.x, z: coop.z, w, d };
       }
     }
     if (!c) { try { c = tileOf(view.pick({ x: 0, y: 0.1 })); } catch { c = null; } }
     if (!c) return;
-    const spot = freeSpotNear(c, defId === 'feed_mill' ? 1 : 0, 9, rank);
-    if (spot) hover = spot;
+    const spot = freeSpotNear(c, box ? 1 : 0, 9, spotRank(defId, box), 14);
+    if (!spot) return;
+    hover = spot;
+    if (input !== 'touch' || inCalm(spot)) return;
+    const g = ghostBox(defId, spot);
+    view.focus?.(g.x + g.w / 2, g.z + g.d / 2);
+  }
+
+  const ghostBox = (defId, h) => {
+    const [w, d] = sizeAt(store.state, defId, tool.build?.rot ?? 0);
+    return { ...ghostTile(h), w, d };
+  };
+  /** How bad a spot is for the ghost (freeSpotNear, 0 best): in front of `box`, on the way to the plots, behind a house. */
+  function spotRank(defId, box = null) {
+    const at = Number(view.camera?.get?.()?.yaw);
+    const yaw = Number.isFinite(at) ? at : Math.PI / 4;
+    const objs = Object.values(store.state.farm.objects).filter((o) => Number.isFinite(o.x));
+    const [gw, gd] = sizeAt(store.state, defId, 0);
+    const plots = gw * gd > 1 ? objs.filter((o) => o.def === 'plot') : [];
+    const tall = [];
+    for (const o of objs) {
+      const def = defOf(o.def);
+      const [w, d] = def ? objSize(o, def) : [0, 0];
+      const shade = def ? shadeOf(def, w, d) : 0;
+      if (shade) tall.push({ x: o.x, z: o.z, w, d, shade });
+    }
+    return (h) => {
+      const g = ghostBox(defId, h);
+      return (box && standing(g, box, yaw) === 'front' ? 2 : 0) + (coversPlots(g, plots, yaw) || hiddenBehind(g, tall, yaw) ? 1 : 0);
+    };
   }
 
   function endBuild() {
@@ -1315,9 +1749,10 @@ export function createController({
     const b = tool.build;
     if (b.moveId) {
       const t = describe(store.state, b.moveId, now(), me());
+      if (!t) return { r: null, code: ERR.NOT_FOUND };
       // its own spot: putting it back where it was is always fine (the click just cancels the move)
-      if (t && t.obj.x === x && t.obj.z === z && (t.obj.rot ?? 0) === b.rot) return { r: null, code: null, same: true };
-      const r = t ? resolve(store, 'move', t, { x, z, rot: b.rot }) : null;
+      if (t.obj.x === x && t.obj.z === z && (t.obj.rot ?? 0) === b.rot) return { r: null, code: null, same: true };
+      const r = resolve(store, 'move', t, { x, z, rot: b.rot });
       if (r && r.type && r.code === undefined) return { r, code: null };
       const code = r?.code === ERR.UNKNOWN_ACTION || !r ? canPlace(store.state, b.def, x, z, b.rot, b.moveId) : r.code;
       return { r, code: code ?? null };
@@ -1373,7 +1808,7 @@ export function createController({
   }
 
   function updateGhost() {
-    if (!tool.build || !hover || !store.ready) return;
+    if (!tool.build || !store.ready || (!hover && !idleHammer())) return;
     const lift = pickUpTarget(hover);
     if (lift) {
       if (ghostShown) { view.ghost.hide(); ghostShown = false; sendGhost(null); }
@@ -1381,6 +1816,11 @@ export function createController({
         moveBack: canMoveBack(lift.id) ? lift.id : null, masterwork: canMasterwork(lift.id) ? lift.id : null,
         // wave 4 (wish C): it can turn where it stands (the hint's ↻ calls controller.rotate(id); R does it too)
         rotate: lift.kind === 'plot' ? null : lift.id });
+      return;
+    }
+    if (idleHammer()) {
+      if (ghostShown) { view.ghost.hide(); ghostShown = false; sendGhost(null); }
+      emit('build', { ...tool.build, idle: true });   // no place, no price
       return;
     }
     if (!ghostShown) { view.ghost.show(tool.build.def, tool.build.rot); ghostShown = true; }
@@ -1393,7 +1833,9 @@ export function createController({
     sendGhost({ def: tool.build.def, x, z, rot: tool.build.rot });
     // the price of THIS piece on the ✓ (S-06: "Place · 270"); 0 for a gift or a stored piece, null when unknown
     const cost = tool.build.moveId ? null : placeCost(tool.build.def);
-    emit('build', { ...tool.build, x, z, valid, code: code ?? null, blocker, blockerDef: blocker ? store.state.farm.objects[blocker]?.def : null, cost,
+    // how many of ours are still in the tray, the one in the hand counted (a phone's bar says it, QA r3 T3-5)
+    const left = tool.build.moveId ? 0 : store.state.farm.storage?.[tool.build.def] ?? 0;
+    emit('build', { ...tool.build, x, z, valid, code: code ?? null, blocker, blockerDef: blocker ? store.state.farm.objects[blocker]?.def : null, cost, left,
       ...(setPlan ? { set: setInfo(x, z) } : {}) });
   }
 
@@ -1418,6 +1860,7 @@ export function createController({
     if (!tool.build) return p.kind === 'object' && move(p.id) ? { ok: true } : null;
     const lift = pickUpTarget(p);
     if (lift) return move(lift.id) ? { ok: true } : null;                 // the default hammer picks things up
+    if (idleHammer()) return null;
     const { x, z } = ghostTile(p);
     const { r, code, same } = buildCheck(x, z);
     if (same) { endBuild(); startBuild('plot', { quiet: true }); return null; }
@@ -1457,7 +1900,8 @@ export function createController({
     // a free piece (Grandma's Sunset Bench, a stored one) was the last of its kind in the tray: the next one would be
     // bought, so build mode ends here and the Hand comes back; ✓ again used to buy a second bench for 270 coins with no
     // word (QA r1 S-06)
-    if (cost0 === 0 && !setPlan && (placeCost(b.def) ?? 0) > 0) { endBuild(); backToHeld(); return; }
+    // (null: a gift or a prize the shop does not sell; the ghost of a second one stood red, "still locked": r1 N-17)
+    if (cost0 === 0 && !setPlan && placeCost(b.def) !== 0) { endBuild(); backToHeld(); return; }
     if (setPlan) {
       const next = nextSetPiece(setPlan.id);
       if (next && next !== b.def) { startBuild(next, { rot: b.rot }); return; }
@@ -1471,12 +1915,18 @@ export function createController({
       }
     }
     if (!REPEAT_PLACE.has(defOf(b.def)?.kind)) { endBuild(); backToHeld(); return; }
+    b.free = placeCost(b.def) === 0;
     // on a phone the ghost moves on to the next free spot beside the one just placed: ✓ again lays the next plot,
     // fence or path (with a mouse the ghost follows the cursor anyway)
     if (input === 'touch' && hover) {
       const [w, d] = footprint(defOf(b.def), b.rot);
-      const next = freeSpotNear(hover, Math.max(1, Math.min(w, d)), Math.max(w, d) + 3);
-      if (next) hover = next;
+      // (one of ours that has no spot in sight close by looks further, and the view goes with it: QA r3 T3-5)
+      const next = freeSpotNear(hover, Math.max(1, Math.min(w, d)), Math.max(w, d) + 3, spotRank(b.def), b.free ? 14 : 0);
+      if (next) {
+        hover = next;
+        const g = ghostBox(b.def, next);
+        if (b.free && !inCalm(next)) view.focus?.(g.x + g.w / 2, g.z + g.d / 2);
+      }
     }
     updateGhost();
   }
@@ -1540,7 +1990,7 @@ export function createController({
   }
 
   function rotateGhost() {
-    if (!tool.build) return;
+    if (!tool.build || idleHammer()) return;
     tool.build.rot = (tool.build.rot + 1) % 4;
     view.ghost.show(tool.build.def, tool.build.rot);
     updateGhost();
@@ -1841,6 +2291,7 @@ export function createController({
   const HIGHLIGHT = { seed_bag: 'brush', sickle: 'harvest', watering_can: 'water', compost_scoop: '#9B6A3E', feed_scoop: 'brush',
     basket: 'harvest', axe: '#C9D3DA' };
   function refreshHighlight() {
+    if (soil.active) { soil.refresh(); return; }
     if (pairing.active) { pairing.refresh(); return; }       // the matchmaker's glow on the eligible homes (M2)
     if (tool.id === 'hand' && tool.seeding && !shift && hover && hover.kind === 'object' && store.ready) {
       // the armed Hand over an empty plot wears the seed's colour (what a click would plant)
@@ -1977,13 +2428,15 @@ export function createController({
 
   // a press that closed a sheet (a Farm book tile, a ✕, the scrim): its twin on the farm does nothing (createQuiet)
   const quiet = createQuiet();
-  const quietNow = () => quiet.blocks(performance.now());
+  const quietNow = (e) => quiet.blocks(performance.now(), Number.isFinite(e?.timeStamp) ? e.timeStamp : undefined);
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     for (const ev of ['pointerdown', 'pointerup', 'click']) {
       document.addEventListener(ev, (e) => { if (e.target !== canvas) quiet.press(performance.now()); }, { capture: true, passive: true });
     }
   }
   ui?.panels?.on?.('close', () => quiet.closed(performance.now()));
+  // one that opened too, with none closed for it: the twin of a tap on a chip falls on the farm above a short sheet
+  ui?.panels?.on?.('open', () => quiet.closed(performance.now()));
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') { touchDown(e); return; }
@@ -1994,16 +2447,19 @@ export function createController({
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     const ndc = ndcOf(e);
     lastNdc = ndc;
-    const p = view.pick(ndc);
+    const p = pressed(view.pick(ndc));
     setHover(p);
     down = { id: e.pointerId, button: e.button, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, mode: 'pending',
       anchor: p && Number.isFinite(p.px) ? { x: p.px, z: p.pz } : null, info: null, p };
+    emit('finger', { down: true, n: 1 });
     if (e.button === 1) { down.mode = 'middle'; e.preventDefault(); return; }
     if (e.button === 2) { down.mode = 'right'; return; }
-    if (e.button === 0 && quietNow()) { down.mode = 'quiet'; return; }
+    if (e.button === 0 && quietNow(e)) { down.mode = 'quiet'; return; }
     if (e.button !== 0 || !store.ready) return;
+    if (!tool.build) view.press?.(p);
     if (interior.inside && tool.id === 'hammer') { interior.at(ndc, { tool: tool.id }); down.mode = 'mode'; return; }
     if (tool.id === 'hammer') { down.mode = 'build'; return; }
+    if (soil.active) { if (soil.begin(p)) down.mode = 'soil'; return; }
     // a line in the water or the matchmaker (M2): the press is theirs, nothing else happens (no pan, no stroke)
     if (modePress(p)) { down.mode = 'mode'; return; }
     // inside the farmhouse (M2): the room takes the press (furniture, the door)
@@ -2031,6 +2487,7 @@ export function createController({
       return;
     }
     if (down && ['pending', 'build', 'middle', 'right', 'quiet'].includes(down.mode) && Math.hypot(e.clientX - down.x0, e.clientY - down.y0) > CLICK_PX) {
+      view.press?.(null);
       // the camera mode "Rotate" (wave 4, wish H): a right-drag turns and tilts; Shift + right-drag still pans
       if (down.mode === 'right' && options.rotateDrag && !e.shiftKey) {
         down.mode = 'orbit';
@@ -2041,12 +2498,9 @@ export function createController({
         return;
       }
       // a field tool dragged from a plot it cannot act on paints the field instead of panning (QA r1 S-01)
-      if (down.mode === 'pending' && down.button === 0 && (fieldStroke(down.p, e) || tendStroke(down.p, e, down.info))) {
+      if (down.mode === 'pending' && down.button === 0 && !soil.active && (sweepStroke(down.p, e) || fieldStroke(down.p, e) || tendStroke(down.p, e, down.info))) {
         down.mode = 'stroke';
         refreshHighlight();
-      } else if (down.mode === 'pending' && down.button === 0 && seedFirst(down.info)) {
-        down.mode = 'mode';
-        return;
       } else {
         down.mode = 'pan';
         canvas.style.cursor = 'grabbing';
@@ -2055,9 +2509,14 @@ export function createController({
       }
     }
     if (interior.inside) { interior.hover(ndc); return; }          // the room's ghost follows the pointer (M2)
-    const p = view.pick(ndc);
-    setHover(p);
-    if (down && down.mode === 'stroke') extendStroke(p, e);
+    if (down && down.mode === 'soil') { edge = null; soilTo(e, ndc, false, { clientX: down.x0, clientY: down.y0 }); return; }
+    if (down && down.mode === 'stroke') {
+      edge = null;
+      if (!down.moved && Math.hypot(e.clientX - down.x0, e.clientY - down.y0) > CLICK_PX) { down.moved = true; view.press?.(null); pressToSweep(e); }
+      queueStroke(e, false);
+      return;
+    }
+    setHover(view.pick(ndc));
     edge = null;
     if (options.edgeScroll && !down) {
       const r = canvasRect();
@@ -2072,20 +2531,24 @@ export function createController({
     const d = down;
     if (!d || (e && e.pointerId !== undefined && e.pointerId !== d.id)) return;
     down = null;
+    view.press?.(null);
+    emit('finger', { down: false, n: 0 });
     panTo = null;
     canvas.style.cursor = cursorFor(tool.id);
-    if (d.mode === 'stroke') { endStroke(); refreshHighlight(); return; }
+    if (d.mode === 'stroke') { finishStroke(); refreshHighlight(); return; }
+    if (d.mode === 'soil') { soil.lift(!e || e.type === 'pointercancel'); return; }
     if (d.mode === 'orbit') { orbitFrame(); quarterAcc = 0; return; }
     if (!e || e.type === 'pointercancel') return;
     const p = view.pick(ndcOf(e));
     if (d.mode === 'middle') { if (p && !uiSocial()) ping(p.px ?? p.x + 0.5, p.pz ?? p.z + 0.5); return; }
     if (d.mode === 'right') {
       if (pairing.active) { pairing.cancel(); return; }
+      if (soil.active) { soil.cancel(); return; }
       if (tool.build && (tool.build.moveId || tool.build.def !== 'plot')) { endBuild(); setTool('hand'); }
       return;
     }
     if (d.mode === 'build') { buildClick(p); return; }
-    if (d.mode === 'pending') click(p, e, d.info);
+    if (d.mode === 'pending' && !soil.active) click(p, e, d.info);
   }
   canvas.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? touchUp(e, false) : release(e)));
   canvas.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? touchUp(e, true) : release(e)));
@@ -2131,10 +2594,10 @@ export function createController({
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
-  canvas.addEventListener('dblclick', () => {
+  canvas.addEventListener('dblclick', (e) => {
     // two taps make a dblclick in some mobile browsers: the touch path has its own double tap (same target only)
-    if (performance.now() - lastTouchAt < 800 || quietNow()) return;
-    if (!hover || tool.id === 'hammer') return;
+    if (performance.now() - lastTouchAt < 800 || quietNow(e)) return;
+    if (!hover || tool.id === 'hammer' || onPlot(hover)) return;
     view.focus(hover.px ?? hover.x + 0.5, hover.pz ?? hover.z + 0.5);
   });
   canvas.addEventListener('wheel', (e) => {
@@ -2174,6 +2637,7 @@ export function createController({
     if (kind === input) return;
     input = kind;
     canvas.setAttribute?.('aria-label', CANVAS_LABEL[kind] ?? CANVAS_LABEL.mouse);
+    if (bare) updateGhost();   // a first finger takes the mouse's plot away
     emit('input', { kind });
   }
   const clearTouchTimers = (g = tg) => { if (g && g.timers) { for (const t of g.timers) clearTimeout(t); g.timers = []; } };
@@ -2199,14 +2663,14 @@ export function createController({
     if (g && g.viaPick) { const p = view.pick(ndc); return p && Number.isFinite(p.px) ? { x: p.px, z: p.pz } : null; }
     return groundTile(ndc);
   }
-  /** Move the camera target by (dx, dz) tiles on the ground (world axes). */
-  function moveTarget(dx, dz) {
+  /** Move the camera target by (dx, dz) tiles on the ground (world axes). `soft`: a finger's pull (the farm's edge gives). */
+  function moveTarget(dx, dz, soft = false) {
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || (Math.abs(dx) < 1e-4 && Math.abs(dz) < 1e-4)) return;
     if (interior.inside) return;                              // inside the farmhouse the farm's camera stays put
     const { yaw } = view.camera.get();
     const fx = -Math.sin(yaw);
     const fz = -Math.cos(yaw);
-    view.camera.pan(-fz * dx + fx * dz, fx * dx + fz * dz);
+    view.camera.pan(-fz * dx + fx * dz, fx * dx + fz * dz, soft);
   }
   /** Samples of the camera target while a finger pans (at the input's own time): the release glide's velocity. */
   function trackPan(g, t = performance.now()) {
@@ -2236,7 +2700,7 @@ export function createController({
     if (!g.anchor) { g.anchor = groundFor(ndc, g); return; }
     const p = groundFor(ndc, g);
     if (!p) return;
-    moveTarget(g.anchor.x - p.x, g.anchor.z - p.z);
+    moveTarget(g.anchor.x - p.x, g.anchor.z - p.z, true);
     trackPan(g, t);
   }
 
@@ -2281,35 +2745,40 @@ export function createController({
     const c = tileOf(view.pick({ x: 0, y: 0.1 }));
     if (!c) return;
     // the nearest spot round the middle where it can go: the ghost starts green, one tap on ✓ away from placed
-    hover = freeSpotNear(c, 0, 7) ?? c;
+    hover = freeSpotNear(c, 0, 7, spotRank(b.def), 14) ?? c;
+  }
+  /** Is tile hover `h` in the calm middle of the screen, clear of the HUD round the edges? */
+  function inCalm(h) {
+    const r = canvasRect();
+    const sp = typeof view.toScreen === 'function' ? view.toScreen(h.x + 0.5, h.z + 0.5, 0) : null;
+    if (!sp || !Number.isFinite(sp.x) || !(r.width > 0)) return true;
+    const u = (sp.x - r.left) / r.width;
+    const v = (sp.y - r.top) / r.height;
+    return u > 0.15 && u < 0.72 && v > 0.22 && v < 0.7;
   }
   /**
    * The nearest tile (a hover for the ghost's centre) within rings r0..r1 of c where the ghost can go, preferring the
    * calm middle of the screen (clear of the HUD round the edges); null when there is none. `rank(h)` (optional, 0 best):
    * a better rank wins over the middle of the screen and over nearness (S3-01: never in front of the Coop if it can).
+   * With nothing of rank 0 within r1 it goes on to ring `far`, for such a spot only.
    */
-  function freeSpotNear(c, r0, r1, rank = null) {
+  function freeSpotNear(c, r0, r1, rank = null, far = 0) {
     if (!store.ready || !tool.build) return null;
-    const r = canvasRect();
-    const inner = (h) => {
-      const sp = typeof view.toScreen === 'function' ? view.toScreen(h.x + 0.5, h.z + 0.5, 0) : null;
-      if (!sp || !Number.isFinite(sp.x) || !(r.width > 0)) return true;
-      const u = (sp.x - r.left) / r.width;
-      const v = (sp.y - r.top) / r.height;
-      return u > 0.15 && u < 0.72 && v > 0.22 && v < 0.7;          // clear of the HUD round the edges
-    };
     let best = null;
-    for (let k = r0; k <= r1; k++) {
+    for (let k = r0; k <= Math.max(r1, far); k++) {
+      if (k > r1 && best && best.score < 2) break;
       for (let dz = -k; dz <= k; dz++) {
         for (let dx = -k; dx <= k; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== k) continue;
           const h = { kind: 'tile', x: c.x + dx, z: c.z + dz, px: c.x + dx + 0.5, pz: c.z + dz + 0.5 };
+          // what it is worth first: the rules are asked only about a spot better than the one in hand
+          const score = (rank ? rank(h) : 0) * 2 + (inCalm(h) ? 0 : 1);
+          if (best && score >= best.score) continue;
           const { x, z } = ghostTile(h);
           const { code } = buildCheck(x, z);
           if (code && !SOFT.has(code)) continue;
-          const score = (rank ? rank(h) : 0) * 2 + (inner(h) ? 0 : 1);
           if (score === 0) return h;
-          if (!best || score < best.score) best = { h, score };
+          best = { h, score };
         }
       }
     }
@@ -2319,9 +2788,12 @@ export function createController({
   function touchDown(e) {
     setInput('touch');
     lastTouchAt = performance.now();
+    // a finger on the glass is a hand on the farm (v2, S4): a glide, a "show me" flight, a zoom, all end here
     stopFling();
+    view.camera.stop?.();
     poke();
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    emit('finger', { down: true, n: fingers.size });
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     if (fingers.size === 1) { oneDown(e); if (hudFingers.size) adoptHudFinger(); }
     else if (fingers.size === 2) twoDown();
@@ -2331,10 +2803,11 @@ export function createController({
   function oneDown(e) {
     const ndc = ndcOf(e);
     lastNdc = ndc;
-    const p = view.pick(ndc);
-    const g = { n: 1, id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now(), p, mode: 'press', ghost: false, tip: false, quiet: quietNow(),
+    const p = pressed(view.pick(ndc));
+    const g = { n: 1, id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now(), p, mode: 'press', ghost: false, tip: false, quiet: quietNow(e),
       slop: tapSlop(globalThis.devicePixelRatio), timers: [], anchor: null, viaPick: false, track: [], lift: TOUCH.ghostLiftPx };
     tg = g;
+    if (!tool.build && !g.quiet) view.press?.(p);                // it gives under the finger, whatever the touch becomes (S10)
     if (tool.build) {
       g.ghost = onGhost(p);
       avatar.setCursor(p ? { x: p.px ?? p.x + 0.5, z: p.pz ?? p.z + 0.5 } : null);
@@ -2372,11 +2845,9 @@ export function createController({
       if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) <= g.slop) return;
       startDrag(g, e);
     }
-    if (g.mode === 'stroke') {
-      const p = view.pick(ndc);
-      setHover(p, true);
-      extendStroke(p, e);
-    } else if (g.mode === 'pan') fingerPan(g, ndc, e.timeStamp);
+    if (g.mode === 'soil') { soilTo(e, ndc, true, { clientX: g.x0, clientY: g.y0 }); return; }
+    if (g.mode === 'stroke') queueStroke(e, true);
+    else if (g.mode === 'pan') fingerPan(g, ndc, e.timeStamp);
     else if (g.mode === 'ghost') {
       carryGhost(g, e.clientX, e.clientY);
       const r = canvasRect();
@@ -2390,20 +2861,28 @@ export function createController({
   /** The finger moved past the tap slop: a stroke, a pan or a carried ghost from now on. */
   function startDrag(g, e) {
     clearTouchTimers(g);
+    view.press?.(null);
     // a tooltip sent early, or a long press's (a busy phone may call the press long before the first move arrives),
     // never shows during a drag
     if (g.mode === 'press' || g.mode === 'long' || g.tip) emit('hover', null);
     if (tool.build) g.mode = g.ghost ? 'ghost' : 'pan';
     else if (!store.ready || tool.id === 'hammer') g.mode = 'pan';
+    else if (soil.active) g.mode = soil.begin(g.p) ? 'soil' : 'pan';
     // the finger landed on bare ground and the tolerance rings found a weed or a rock next to it: a TAP there still
     // clears it, a Hand DRAG from there pans the farm (it used to clear the debris instead; mobile QA M-15)
     else if (tool.id === 'hand' && g.p && g.p.near) g.mode = 'pan';
     else {
-      const r = beginStroke(g.p, { shiftKey: false, timeStamp: e.timeStamp });
+      const at = { shiftKey: false, timeStamp: e.timeStamp };
+      const r = sweepStroke(g.p, at) ? { started: true } : beginStroke(g.p, at);
       // a field tool dragged from a plot it cannot act on paints the field (QA r1 S-01): never a pan
-      const started = r.started || fieldStroke(g.p, { shiftKey: false, timeStamp: e.timeStamp }) || tendStroke(g.p, { timeStamp: e.timeStamp }, r);
-      g.mode = started ? 'stroke' : seedFirst(r) ? 'picked' : 'pan';
-      if (started) refreshHighlight();
+      const started = r.started || fieldStroke(g.p, at) || tendStroke(g.p, at, r);
+      // bare soil under the bare Hand pans (v2, scope decision 14): a tap there asks which seed, a drag moves the map
+      g.mode = started ? 'stroke' : 'pan';
+      if (started) {
+        refreshHighlight();
+        // the way from the finger's first spot counts for the edge (edgeFollow), and is walked like the rest of it
+        queueStroke({ clientX: g.x0, clientY: g.y0, timeStamp: e.timeStamp }, true);
+      }
     }
     if (g.mode === 'pan') {
       const ndc0 = ndcAt(g.x0, g.y0);
@@ -2418,9 +2897,11 @@ export function createController({
 
   function twoDown() {
     const prev = tg;
+    view.press?.(null);
     if (prev && prev.n === 1) {                                 // the first finger's gesture gives way
       clearTouchTimers(prev);
-      if (prev.mode === 'stroke') endStroke();
+      if (prev.mode === 'stroke') finishStroke();
+      if (prev.mode === 'soil') soil.lift(true);                // a pinch is no purchase
       if (prev.mode === 'press' || prev.mode === 'long' || prev.tip) emit('hover', null);
     }
     ghostEdge = null;
@@ -2433,7 +2914,7 @@ export function createController({
     // in its first ~10-18 px (game/camera-input.js tiltIntent). A camera without the tilt: the usual gesture at once
     const intent = canOrbit(view) && !interior.inside ? null : 'free';
     const g = { n: 2, ids: [ia, ib], last: pr, acc: 0, settleUntil: 0, anchor: null, viaPick: false, track: [], intent,
-      start: { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } }, tiltY: pr.y };
+      start: { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } }, tiltY: pr.y, spread: pr.dist, owe: 0, from: null, pay: 0 };
     g.viaPick = !projectionOk(ndc, view.pick(ndc));
     g.anchor = groundFor(ndc, g);
     tg = g;
@@ -2444,6 +2925,7 @@ export function createController({
     const a = fingers.get(g.ids[0]);
     const b = fingers.get(g.ids[1]);
     if (!a || !b) return;
+    g.moved = true;
     const pr = pair(a, b);
     const ndc = ndcAt(pr.x, pr.y);
     const t = performance.now();
@@ -2451,7 +2933,17 @@ export function createController({
       g.intent = tiltIntent(g.start, { a, b });
       if (g.intent === null) return;                          // not told apart yet: nothing moves
       if (g.intent === 'tilt') { g.tiltY = g.start.a.y / 2 + g.start.b.y / 2; haptic('tick'); }
-      else { g.last = pr; g.anchor = groundFor(ndc, g); g.track = []; return; }   // the usual gesture from here on
+      else {
+        // the usual gesture from here on. The 10-18 px it took to tell are not lost (v2: a pinch ended 10 % short): the
+        // zoom owes them and the ground under the first touch is still the one to hold; both are paid over the next moves
+        const s0 = pair(g.start.a, g.start.b);
+        g.owe = s0.dist > 12 && pr.dist > 12 ? Math.log(s0.dist / pr.dist) : 0;
+        g.from = groundFor(ndc, g);
+        g.last = pr;
+        g.spread = pr.dist;
+        g.track = [];
+        return;
+      }
     }
     if (g.intent === 'tilt') {
       const dy = pr.y - g.tiltY;
@@ -2468,43 +2960,101 @@ export function createController({
       g.track = [];
       haptic('tick');
     }
-    if (t < g.settleUntil) g.anchor = groundFor(ndc, g);
-    else fingerPan(g, ndc, at);
-    // pinch: the spread's change zooms about the midpoint (fingers apart = closer)
-    if (g.last.dist > 12 && pr.dist > 12) {
-      const f = g.last.dist / pr.dist;
-      if (Math.abs(f - 1) > 0.002) view.camera.zoom(f, ndc);
-    }
+    // pinch: the spread's change zooms about the midpoint (fingers apart = closer), 1:1 and at once (v2, S4); the pan
+    // after it puts the ground the fingers hold exactly under their midpoint again
+    if (g.spread > 12 && pr.dist > 12) {
+      const owed = Math.abs(g.owe) > 0.004 ? g.owe * 0.35 : g.owe;
+      const f = (g.spread / pr.dist) * Math.exp(owed);
+      if (Math.abs(f - 1) > 0.0005) {
+        g.owe -= owed;
+        g.spread = pr.dist;
+        if (typeof view.camera.pinch === 'function') view.camera.pinch(f, ndc); else view.camera.zoom(f, ndc);
+      }
+    } else g.spread = pr.dist;
     g.last = pr;
+    if (t < g.settleUntil) { g.anchor = groundFor(ndc, g); g.from = null; }
+    else if (g.from && g.anchor) {
+      g.pay = Math.min(1, g.pay + 0.25);
+      const hold = g.anchor;
+      g.anchor = { x: g.from.x + (hold.x - g.from.x) * g.pay, z: g.from.z + (hold.z - g.from.z) * g.pay };
+      fingerPan(g, ndc, at);
+      g.anchor = hold;
+      if (g.pay >= 1) g.from = null;
+    } else fingerPan(g, ndc, at);
+  }
+
+  // What a pinch still owes (its first pixels, see twoMove) is paid with its moves. A slow phone merges a whole pinch into
+  // two or three of them, and fingers may rest right after the start: a frame without a move pays too, the lift all the rest
+  function pinchFrame(t) {
+    const g = tg;
+    if (!g || g.n !== 2 || g.intent !== 'free') return;
+    const moved = g.moved;
+    g.moved = false;
+    if (moved || !(g.owe || (g.from && g.anchor))) return;
+    twoMove(g, t);
+    g.moved = false;
+    poke();
+  }
+  function payPinch(g) {
+    if (g.intent !== 'free' || !g.owe) return;
+    const ndc = ndcAt(g.last.x, g.last.y);
+    if (typeof view.camera.pinch === 'function') view.camera.pinch(Math.exp(g.owe), ndc); else view.camera.zoom(Math.exp(g.owe), ndc);
+    g.owe = 0;
+    g.from = null;
+    const p = g.anchor && groundFor(ndc, g);
+    if (p) moveTarget(g.anchor.x - p.x, g.anchor.z - p.z, true);
+  }
+
+  /** After two fingers, the one still down (`id`) pans on from where it is; its lift is never a tap. */
+  function panOn(g, id) {
+    const f = fingers.get(id);
+    const t = performance.now();
+    tg = { n: 1, id, x0: f.x, y0: f.y, t0: t, p: null, mode: 'pan', ghost: false, tip: false, quiet: true, slop: 0, timers: [],
+      anchor: null, viaPick: g.viaPick, track: g.track, lift: TOUCH.ghostLiftPx };
+    tg.anchor = groundFor(ndcAt(f.x, f.y), tg);
   }
 
   /** A finger lifted (or the browser took it: cancelled). */
   function touchUp(e, cancelled) {
     if (!fingers.has(e.pointerId)) return;
     fingers.delete(e.pointerId);
+    emit('finger', { down: fingers.size > 0, n: fingers.size });
     lastTouchAt = performance.now();
     const g = tg;
     if (!g) return;
-    if (g.n !== 1) {
-      // a two-finger gesture ends with its first lift; the finger left on the glass does nothing until it lifts too
-      if (g.n === 2 && g.ids.includes(e.pointerId) && !cancelled) startFling(g, e.timeStamp);
-      tg = fingers.size ? { n: 0 } : null;
+    if (g.n === 2) {
+      // one of the two lifted: the finger left on the glass goes on panning from where it is (v2, glitch 11), and never
+      // taps. A third finger that lifts changes nothing
+      if (!g.ids.includes(e.pointerId)) return;
+      if (!cancelled) payPinch(g);
+      const left = g.ids.find((id) => fingers.has(id)) ?? [...fingers.keys()][0];
+      if (left === undefined) {
+        tg = null;
+        if (!cancelled) startFling(g, e.timeStamp);
+        view.camera.release?.();
+        return;
+      }
+      panOn(g, left);
       return;
     }
+    if (g.n !== 1) { tg = fingers.size ? { n: 0 } : null; if (!tg) view.camera.release?.(); return; }
     if (e.pointerId !== g.id) return;
     clearTouchTimers(g);
+    view.press?.(null);
     tg = null;
     ghostEdge = null;
     // a press is a tap by the player's clock (the events' time): a phone too busy drawing to run its timers on time
     // may have called it long already
     const quick = Number.isFinite(e.timeStamp) && e.timeStamp - g.t0 < TOUCH.longMs;
-    if (g.mode === 'stroke') endStroke();
-    else if (g.mode === 'pan' && !cancelled) startFling(g, e.timeStamp);
+    if (g.mode === 'stroke') finishStroke();
+    else if (g.mode === 'soil') soil.lift(cancelled);
+    else if (g.mode === 'pan') { if (!cancelled) startFling(g, e.timeStamp); }
     else if ((g.mode === 'press' || (g.mode === 'long' && quick)) && !cancelled) {
       if (g.tip || g.mode === 'long') emit('hover', null);     // a tooltip sent early: a tap is not a long press
       if (g.quiet) lastTap = null;
       else tap(g, e);
     }
+    view.camera.release?.();                                    // past the farm's edge: it springs home
     // a long press keeps its tooltip up until the next touch; a carried ghost stays where it was put down
     if (!tool.build) {
       setHover(null, true);
@@ -2519,7 +3069,7 @@ export function createController({
     const at = { t: Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now(), x: e.clientX, y: e.clientY, p: g.p };
     const p = g.p;
     // a line in the water or the matchmaker (M2): every tap is theirs (two quick taps on the hook never refocus)
-    if (store.ready && tool.id !== 'hammer' && (fishing.casting || pairing.active)) { lastTap = null; modePress(p); return; }
+    if (store.ready && tool.id !== 'hammer' && (fishing.casting || pairing.active || soil.active)) { lastTap = null; modePress(p); return; }
     // inside the farmhouse (M2): a tap is the room's (the piece in hand goes down under the finger)
     if (store.ready && interior.inside) {
       lastTap = null;
@@ -2529,7 +3079,8 @@ export function createController({
       return;
     }
     const same = (a, b) => Boolean(a && b && (a.kind === 'object' ? b.kind === 'object' && a.id === b.id : a.x === b.x && a.z === b.z));
-    if (tool.id !== 'hammer' && isDoubleTap(lastTap, at) && same(lastTap.p, p)) {
+    // never on a plot (v2, glitch 11): two quick taps there are two deeds (harvest, then plant), not "look here"
+    if (tool.id !== 'hammer' && !onPlot(p) && isDoubleTap(lastTap, at) && same(lastTap.p, p)) {
       lastTap = null;
       if (p) view.focus(p.px ?? p.x + 0.5, p.pz ?? p.z + 0.5);
       return;
@@ -2609,6 +3160,7 @@ export function createController({
         // the dock), then leaves build mode, then the tool
         const panelOpen = typeof ui?.panels?.top === 'function' ? ui.panels.top() !== null : false;
         if (!panelOpen && pairing.active) { pairing.cancel(); break; }
+        if (!panelOpen && soil.active) { if (soil.painting) { soil.lift(true); if (down?.mode === 'soil') down.mode = 'mode'; } else soil.cancel(); break; }
         if (!panelOpen && fishing.active) { fishing.stop('esc'); break; }
         if (!panelOpen && interior.inside) { if (!interior.cancel()) interior.leave('esc'); break; }
         if (tool.build && (tool.build.moveId || tool.build.def !== 'plot')) { endBuild(); setTool('hand'); } else if (!panelOpen && (tool.id !== 'hand' || tool.seeding)) setTool('hand');
@@ -2660,11 +3212,14 @@ export function createController({
       const g = tg;
       tg = null;
       clearTouchTimers(g);
-      if (g.mode === 'stroke') endStroke();
+      view.press?.(null);
+      if (g.mode === 'stroke') finishStroke();
+      else if (g.mode === 'soil') soil.lift(true);          // as a pinch or a taken touch: the paint goes, nothing is paid
     }
-    fingers.clear();
+    if (fingers.size) { fingers.clear(); emit('finger', { down: false, n: 0 }); }
     ghostEdge = null;
     stopFling();
+    view.camera.release?.();
   });
 
   /** Per frame for touch: the glide after a pan, and the view following a ghost carried to the canvas edge. */
@@ -2696,6 +3251,7 @@ export function createController({
   // on the loop's dt: a capped loop on a 144 Hz monitor handed the per-rAF dt to frames that rendered only every
   // few ticks, and WASD panned at 40 % speed (RD-02 / performance-05). The first frame of a pan moves one 60 Hz step.
   let panAt = null;
+  let edgeAt = null;               // the last frame the view followed a stroke at the edge
   let hoovesOn = false;
   view.onFrame(() => {
     // the hooves trot while a rider moves (a quiet loop; the partner's rides stay silent: their sounds are -6 dB anyway)
@@ -2710,6 +3266,13 @@ export function createController({
     panFrame();
     orbitFrame();
     touchFrame(t);
+    pinchFrame(t);
+    if (strokeEdge) {
+      const dt = edgeAt === null ? 1 / 60 : Math.min(0.05, Math.max(0, (t - edgeAt) / 1000));
+      edgeAt = edgeFollow(dt) ? t : null;
+      if (edgeAt !== null) poke();
+    } else edgeAt = null;
+    strokeTurn();
     if ((!held.size && !edge) || interior.inside) { panAt = null; return; }
     const step = panAt === null ? 1 / 60 : Math.min(0.1, Math.max(0, (t - panAt) / 1000));
     panAt = t;
@@ -2721,13 +3284,34 @@ export function createController({
     if (edge && !held.size) { r = edge.x * 0.8; f = edge.z * 0.8; poke(); }
     if (f || r) view.camera.pan(r * sp, f * sp);
   });
-  store.on('change', () => {
+  // the partner's deeds can empty my hand. What I moved is gone, put away or sold: the Hammer lets go of it (its "Place" was
+  // dead, QA r2 D-1); who it was the event says a moment later (game/feedback.js asks `letGo`). The farm's own piece I was
+  // putting down (a prize, a gift) went to the partner and no shop sells another: it stood red with "Not unlocked yet" (D-2);
+  // one that can be bought asks at the press (withMax)
+  let gone = null;
+  store.on('change', (ch) => {
+    if (ch?.source === 'welcome') swept = null;             // (answers may have gone with the line: the forecast stands)
+    const b = tool.build;
+    if (b?.moveId) {
+      if (ch?.source !== 'welcome' && store.ready && !Object.hasOwn(store.state.farm.objects, b.moveId)) {
+        gone = b.moveId;
+        endBuild();
+        startBuild('plot', { quiet: true });
+      }
+    } else if (b?.free && ch?.source !== 'local' && placeCost(b.def) === null) {
+      endBuild();
+      backToHeld();
+      toast(ERR.NOT_FOUND, { by: partnerPid() });
+    }
     updateGhost();
     if (stroke && !store.ready) endStroke();
     // the horse I ride is gone (sold): get off (cosmetic, never an error). Two riders on one horse can only happen when
     // both mount in the same instant; that is left alone (a cosmetic, and the next mount checks again)
     if (riding && store.ready && !Object.hasOwn(store.state.farm.objects, riding)) dismount();
   });
+  let toolTaken = false;
+  const takeOnce = () => { if (!toolTaken && store.state) { toolTaken = true; takeTool(); } };
+  store.on('welcome', takeOnce);
   store.on('welcome', () => { if (tool.build?.moveId && !store.state.farm.objects[tool.build.moveId]) { endBuild(); setTool('hand'); } });
 
   function latency() {
@@ -2740,7 +3324,9 @@ export function createController({
   const api = {
     TOOLS,
     get tool() { return publicTool(); },
-    get stroke() { return stroke ? { verb: stroke.verb, count: stroke.count, item: stroke.item } : null; },
+    get stroke() { return stroke ? strokeNews(stroke, true) : null; },
+    /** Is a finger (or the mouse button) on the farm now? ('finger' tells when it changes) */
+    get fingerDown() { return fingers.size > 0 || down !== null; },
     get hover() { return hover; },
     /** 'mouse' | 'pen' | 'touch': the pointer used last (mobile wave) */
     get input() { return input; },
@@ -2789,18 +3375,25 @@ export function createController({
      *  game/pairing.js, game/interior.js). */
     fishing,
     pairing,
+    /** v2 (playui): the golden soil brush: soil.start() from the Machine Shed (game/soil-brush.js). */
+    soil,
     interior,
     /** The special input mode now: 'interior' | 'pairing' | 'fishing' (seated on a dock) | null. */
-    get mode() { return interior.inside ? 'interior' : pairing.active ? 'pairing' : fishing.active ? 'fishing' : null; },
+    get mode() { return interior.inside ? 'interior' : pairing.active ? 'pairing' : soil.active ? 'soil' : fishing.active ? 'fishing' : null; },
     /** null when I may ride now (or ride horse `id`), else why not (NOT_FOUND / NOT_READY / OCCUPIED / LOCKED). */
     rideCode,
     actOn,
     plantWith,
+    /** What a Hand sweep plants now: 'same' or a crop id (v2; the ui's seed strip shows it and changes it). */
+    get sweepSeed() { return seedOfSweep(); },
+    setSweepSeed,
     canUndo,
     sitOn,
     walkTo,
     do: doAct,
     undo,
+    /** Was `id` in my hand when it went? (asked once) */
+    letGo(id) { const was = gone === id; if (was) gone = null; return was; },
     /** Del: put the object being moved away into storage (the touch build bar's "Put it away"). */
     storeHeld,
     setHint,
@@ -2835,5 +3428,6 @@ export function createController({
       return () => set.delete(fn);
     },
   };
+  takeOnce();                                                   // (the store is usually there already)
   return api;
 }

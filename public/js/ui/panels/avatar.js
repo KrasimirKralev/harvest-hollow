@@ -8,6 +8,7 @@
 import { h, svgIcon, createKit, fill } from './kit.js';
 import { actFor } from './w4-rules.js';
 import { LOOKS, lookOf, lookPatch } from './w4-model.js';
+import { hatOpen } from '../../../../shared/rules/event-view.js';
 import { t } from '../../i18n/index.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -81,6 +82,12 @@ function hat(style, top) {
       el('path', { d: 'M42 54 Q42 16 80 16 Q118 16 118 54 Z', fill: '#4A90C8' }),
       el('rect', { x: 40, y: 46, width: 80, height: 13, rx: 6, fill: '#3A74A6' }),
       el('circle', { cx: 80, cy: 13, r: 9, fill: '#F2F0EA' }));
+    // version 2: the Winter Lights prize, red wool with a cream band and pompom
+    case 'hat_knitted': return el('g', {},
+      el('path', { d: 'M42 54 Q40 14 80 12 Q120 14 118 54 Z', fill: '#C8473A' }),
+      el('path', { d: 'M46 38 L58 28 L70 38 L82 28 L94 38 L106 28 L115 38', stroke: '#F2F0EA', 'stroke-width': 4, fill: 'none', 'stroke-linejoin': 'round' }),
+      el('rect', { x: 38, y: 46, width: 84, height: 14, rx: 7, fill: '#F2F0EA' }),
+      el('circle', { cx: 80, cy: 10, r: 11, fill: '#F2F0EA' }));
     case 'sun_bonnet': return el('g', {},
       el('path', { d: 'M16 50 Q80 30 144 50 Q120 60 80 56 Q40 60 16 50 Z', fill: '#F3E3C3' }),
       el('path', { d: 'M52 46 Q54 18 80 18 Q106 18 108 46 Z', fill: '#F7ECD3' }),
@@ -176,6 +183,9 @@ export const avatarPanel = {
     const kit = createKit(ctx);
     const saved = () => lookOf(ctx.store.state, ctx.store.pid);
     let draft = { ...saved() };
+    // (v2) "Try it on" under a festival's hat: the wardrobe opens with it on, one tap from saved
+    const wear = ctx.args?.wear;
+    if (wear && OPTIONS.hat.some((o) => o.id === wear) && hatOpen(ctx.store.state, wear)) draft = { ...draft, hat: wear };
     const preview = h('div.av-preview');
     const status = h('p.av-status', { role: 'status' });
 
@@ -188,6 +198,9 @@ export const avatarPanel = {
       status.classList.toggle('dirty', dirty);
       kit.refresh();
     }
+
+    /** A festival hat shows up in the wardrobe once the farm has won it (rules: setAvatar refuses it before). */
+    const optionsOf = (key) => (key === 'hat' ? OPTIONS.hat.filter((o) => hatOpen(ctx.store.state, o.id)) : OPTIONS[key]);
 
     function option(g, o) {
       const { id, name } = o;
@@ -209,7 +222,7 @@ export const avatarPanel = {
       const key = a && groupsEl.contains(a) ? a.dataset.key : null;
       groupsEl.replaceChildren(...GROUPS.map((g) => h('fieldset.av-group', h('legend', g.label),
         h(`div.av-opts.av-${g.kind}s`, { role: 'radiogroup', 'aria-label': g.label, on: { keydown: (e) => arrows(e) } },
-          ...OPTIONS[g.key].map((o) => option(g, o))))));
+          ...optionsOf(g.key).map((o) => option(g, o))))));
       if (key) groupsEl.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
     }
     // arrow keys move along a group and choose (a radio group)
@@ -232,7 +245,7 @@ export const avatarPanel = {
     const dice = h('button.btn.btn--paper.pn-sm', { type: 'button', 'aria-label': t('home.avatar.diceAria'),
       on: { click: () => {
         draft = { ...draft, hair: pickRandom(LOOKS.hair).id, hairColor: pickRandom(LOOKS.hairColor).id, top: pickRandom(LOOKS.top).id,
-          bottom: pickRandom(LOOKS.bottom).id, hat: pickRandom(LOOKS.hats).id };
+          bottom: pickRandom(LOOKS.bottom).id, hat: pickRandom(optionsOf('hat')).id };
         renderGroups(); paintPreview();
       } } }, svgIcon('star', 18), t('home.avatar.dice'));
 

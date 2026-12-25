@@ -335,8 +335,8 @@ export function createAmbientLife(layers, { now: nowFn = () => Date.now(), overl
   let puLoad = null;
   const puCheck = () => {
     if (puLoad || !state?.farm?.powerups || !livePowerups(state, now()).length) return;
-    puLoad = lazyImport('powerups-view', () => import('./powerups-view.js'))
-      .then((m) => { pu = m.createPowerupsView({ now: () => now(), balloonAt }); })
+    const use = (m) => { pu = m.createPowerupsView({ now: () => now(), balloonAt }); };
+    puLoad = lazyImport('powerups-view', () => import('./powerups-view.js'), use).then(use)
       .catch((err) => { if (!importFailed(err)) console.error('the power-ups\' life did not start', err); });
   };
 

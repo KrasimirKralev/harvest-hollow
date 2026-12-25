@@ -5,11 +5,11 @@
 // Reads the store by topic only: wallet, xp, inventory (+overflow), players, name, barn, '*'. Panel links go through
 // the registry by name, so a panel that ui-panels has not registered yet leaves its button inert, never broken.
 import {
-  CONTENT, levelFromXp, xpForLevel, unlocksAt, personalLevelFromXp, titleFor, GROWTH, COOP, pluralOf, defOf,
+  CONTENT, levelFromXp, xpForLevel, unlocksAt, personalLevelFromXp, titleFor, GROWTH, COOP, pluralOf, defOf, MACHINES,
 } from '../../../shared/content/index.js';
 import { seatText, giantText, rideText, dockText, describe, verbsFor, OPENS } from '../game/targets.js';
 import { barnCap, stockOf, overflowOf } from '../../../shared/rules/economy.js';
-import { h, icon, svgIcon, fmt, fmtShort, rollNumber, playerVars, playerMark, GLYPH_NAMES, touchText, touchPlayer, kv, menuCloseHooks } from './dom.js';
+import { h, icon, svgIcon, fmt, fmtShort, say, rollNumber, playerVars, playerMark, GLYPH_NAMES, touchText, touchPlayer, kv, menuCloseHooks } from './dom.js';
 import { hasIcon } from '../render/icons.js';
 import { portraitSpec, portraitKey, peekPortrait } from '../render/portrait.js';
 import { plotHurry, treeHurry, fieldHurry, hurryReason, finishField, fieldLabel } from './crop-hurry.js';
@@ -25,6 +25,7 @@ import { stayOf, stayIntent, can5, petOf, stayLine, stayForOthers } from './pane
 import { pairTipLine } from './panels/pen-pair.js';
 import { breedOf, breedName } from './panels/w4-rules.js';
 import { petFace } from './panels/pet-art.js';
+import { beat } from './beat.js';
 import { t, t as tt, tn, onLang, name as cname, N, Q, ctext, fmtDuration, fmtPct } from '../i18n/index.js';
 import { lazyImport, importFailed } from '../net/lazy.js';
 
@@ -33,9 +34,20 @@ const $ = (id) => document.getElementById(id);
 /** A second press of the Undo chip inside this many ms is the same press (QA r3 S3-17: a double tap 160 ms apart). */
 export const UNDO_GAP_MS = 600;
 
-/** Display name of an unlock row from content.unlocksAt(). */
-export function unlockName({ family, id }) {
+/** What opens at `level`: content.unlocksAt(), and version 2's machines and golden soil, which are no content family of
+ *  their own: the level card never said that the Tractor can be bought now (QA r1 N-4). `own` (farm.machines): a further
+ *  tier is news to who has the one before it. Pure. */
+export function unlockRows(level, own = null) {
+  const tiers = MACHINES.flatMap((m) => m.tiers.flatMap((x, i) => (x.lvl === level && (!i || own?.[m.id]?.tier === i)
+    ? [{ family: 'machines', id: m.id, tier: i + 1 }] : [])));
+  return [...tiers, ...(GROWTH.soil.tiers[0].unlock === level ? [{ family: 'soil', id: 'golden_soil' }] : []), ...unlocksAt(level)];
+}
+
+/** Display name of an unlock row. */
+export function unlockName({ family, id, tier }) {
   if (family === 'barn') return t('hud.unlock.barn', { id });
+  if (family === 'soil') return t('v2-playui.soil.name');
+  if (family === 'machines') return cname(id, { family }) + (tier > 1 ? ` · ${t('v2-rules.tier', { n: tier })}` : '');
   const fam = CONTENT[family];
   const def = fam && typeof fam.get === 'function' ? fam.get(id) : null;
   return def && def.name ? cname(id, { family }) : id;
@@ -46,14 +58,15 @@ export function unlockIcon({ family, id }) {
   if (family === 'barn') return 'barn';
   if (family === 'parcels') return 'plot';                 // wave 5: a land parcel has no icon of its own
   if (family === 'features') return null;
+  if (family === 'machines') return `machine_${id}`;
   return id;
 }
 
 /** The next `n` levels' unlocks for the level-star hover (GDD §7.3 "hover: next 3 unlocks"). */
-export function nextUnlocks(level, n = 3) {
+export function nextUnlocks(level, n = 3, own = null) {
   const out = [];
   for (let l = level + 1; out.length < n && l <= level + 12; l++) {
-    for (const u of unlocksAt(l)) {
+    for (const u of unlockRows(l, own)) {
       if (u.family === 'features' || u.family === 'decor') continue;     // things, not systems, are what you can see
       out.push({ level: l, ...u, name: unlockName(u) });
       if (out.length >= n) break;
@@ -154,13 +167,20 @@ function pictogram(iconId, glyph, size) {
  * pill's old number for a gain of `kind` until land(kind) (the first window 'hh:fly-arrive' of that kind, from
  * life-feel's fx) or `delay` ms, then roll(el, to, format) once and bump(pill, up) once; a change meanwhile (the
  * server's confirmation, another gain) only moves the number it will roll to. offer() -> true when it took the value.
+ * A stream of coins (v2, S11: 'hh:fly-arrive' detail { i, of }, the i-th of `of` landings) counts up with each of them:
+ * land(kind, { i, of }) rolls to its share and ticks the pill, the last one to the sum.
  * DOM-free apart from `el.dataset.v` (the number on show), so a test hands in its own roll, bump and timers.
  */
 export function arrivalGate({ roll, bump, delay = 1200, timers = globalThis }) {
   const pending = new Map();          // kind -> { el, pill, to, format, timer }
-  function land(kind) {
+  function land(kind, { i = 1, of = 1 } = {}) {
     const p = pending.get(kind);
     if (!p) return false;
+    if (of > 1 && i < of) {
+      const share = p.from + Math.round(((p.to - p.from) * i) / of);
+      if (share > Number(p.el.dataset.v ?? p.from)) { roll(p.el, share, p.format, true); bump(p.pill, true, true); }
+      return true;
+    }
     pending.delete(kind);
     timers.clearTimeout(p.timer);
     const prev = Number(p.el.dataset.v ?? p.to);
@@ -171,7 +191,7 @@ export function arrivalGate({ roll, bump, delay = 1200, timers = globalThis }) {
     const wait = kind ? pending.get(kind) : null;
     if (wait) { wait.to = v; wait.format = format; return true; }
     if (!kind || !gain || !animate || !(v > Number(el.dataset.v ?? v))) return false;
-    pending.set(kind, { el, pill, to: v, format, timer: timers.setTimeout(() => land(kind), delay) });
+    pending.set(kind, { el, pill, from: Number(el.dataset.v ?? v), to: v, format, timer: timers.setTimeout(() => land(kind), delay) });
     return true;
   }
   return { offer, land, waiting: (kind) => pending.has(kind) };
@@ -195,8 +215,8 @@ export function createHud(S) {
     const level = levelFromXp(xp);
     const from = xpForLevel(level);
     const to = xpForLevel(level + 1);
-    $('hud-level').textContent = String(level);
-    $('hud-level-text').textContent = String(level);
+    say($('hud-level'), String(level));
+    say($('hud-level-text'), String(level));
     const span = Math.max(1, to - from);
     const k = Math.max(0, Math.min(1, (xp - from) / span));
     const fill = $('hud-xp-fill');
@@ -236,7 +256,7 @@ export function createHud(S) {
     $('hud-xp-text').replaceChildren(xpMq?.matches
       ? h('span', t('dock.xp.pct', { pct: fmtPct(Math.floor(k * 100)) }))
       : h('span', `${fmtShort(xp - from)} / ${fmtShort(span)}`, h('span.xp-unit', t('hud.xp.unit'))));
-    const next = nextUnlocks(level);
+    const next = nextUnlocks(level, 3, store.state?.farm.machines);
     const tipLevel = next.length
       ? t('hud.level.tipNext', { level, next: next.map((u) => t('hud.level.unlockAt', { name: u.name, level: u.level })).join(', ') })
       : t('hud.level.tip', { level });
@@ -268,14 +288,16 @@ export function createHud(S) {
   // not force a synchronous layout per plot (QA wave 1 UI-30); a running bump is simply replaced
   const BUMP_UP = [{ transform: 'scale(1)' }, { transform: 'scale(1.15)', offset: 0.4 }, { transform: 'scale(1)' }];
   const BUMP_DOWN = [{ transform: 'scale(1)' }, { transform: 'scale(.93)', offset: 0.4 }, { transform: 'scale(1)' }];
-  function bump(el, up = true) {
+  const TICK = [{ transform: 'scale(1.09)' }, { transform: 'scale(1)' }];          // one coin of a stream
+  function bump(el, up = true, tick = false) {
     if (typeof el.animate !== 'function' || document.body.classList.contains('motion-reduced')) return;
     el._bump?.cancel();
+    if (tick) { el._bump = el.animate(TICK, { duration: 110, easing: 'ease-out' }); return; }
     el._bump = el.animate(up ? BUMP_UP : BUMP_DOWN, { duration: 250, easing: up ? 'cubic-bezier(.34, 1.56, .64, 1)' : 'cubic-bezier(.22, 1, .36, 1)' });
   }
   // F2 (feel#6): my own gain shows when its flight lands (arrivalGate below)
-  const gate = arrivalGate({ roll: (el, to, format) => rollNumber(el, to, { format, ms: 400 }), bump });
-  window.addEventListener('hh:fly-arrive', (e) => { const k = e.detail?.kind; if (k) gate.land(k); });
+  const gate = arrivalGate({ roll: (el, to, format, part) => rollNumber(el, to, { format, ms: part ? 60 : 400 }), bump });
+  window.addEventListener('hh:fly-arrive', (e) => { const k = e.detail?.kind; if (k) gate.land(k, e.detail); });
   function setNum(el, pill, v, animate, format = fmt, kind = null, gain = false) {
     if (gate.offer(kind, el, pill, v, format, { gain, animate })) return;
     const prev = Number(el.dataset.v ?? v);
@@ -284,7 +306,7 @@ export function createHud(S) {
       if (el._rollRaf) { cancelAnimationFrame(el._rollRaf); el._rollRaf = 0; }
       el._rollAt = v;
       el.dataset.v = String(v);
-      el.textContent = format(v);
+      say(el, format(v));
     }
   }
   // a phone's top row has room for "735k", not "735,457" (the exact sum stays in the pill's name)
@@ -305,7 +327,7 @@ export function createHud(S) {
   function renderBarn(animate, gain = false) {
     const b = barnStatus(store.state);
     setNum($('hud-barn'), pills.barn, b.total, animate, fmt, 'barn', gain);
-    $('hud-barn-cap').textContent = ` / ${fmtShort(b.cap)}`;
+    say($('hud-barn-cap'), ` / ${fmtShort(b.cap)}`);
     pills.barn.classList.toggle('overflow', b.mode === 'overflow' || b.mode === 'full');
     pills.barn.classList.toggle('near', b.mode === 'near');
     pills.barn.dataset.tip = b.mode === 'full'
@@ -608,8 +630,10 @@ export function createHud(S) {
     }
     ui.panels.toggle(name);
   }
-  ui.panels.on('register', renderDock);
-  store.subscribe('xp', renderDock);                     // a level-up opens Orders / Journal: the lock goes
+  // the dock draws on the HUD's beat (v2 S2): a panel that opened, a badge or an XP change asks, once for all of them;
+  // a tool taken in hand shows at once. A level-up opens Orders / Journal: the lock goes
+  const dockSoon = beat.on({ store, topics: ['xp'], draw: renderDock, priority: 1 }).soon;
+  ui.panels.on('register', dockSoon);
 
   // ---- Acorns appear when a price needs them (S1): while the Market (its Acorn shop) or a crop's Finish card shows --
   const acornPrice = () => document.body.classList.toggle('acorn-price', ui.panels.isOpen('market') || ui.panels.isOpen('relicShop')
@@ -645,14 +669,14 @@ export function createHud(S) {
     undoBtn.setAttribute('aria-label', what ? t('dock.undo.label', { thing: what }) : t('social.menu.undoLabel'));
     undoTimer = setTimeout(renderUndo, Math.max(1000, Math.min(30_000, u.until - store.now() + 50)));
   }
-  store.subscribe('objects', () => { clearTimeout(undoTimer); undoTimer = setTimeout(renderUndo, 120); });
+  beat.on({ store, topics: ['objects'], draw: renderUndo, priority: 2 });
   store.on('welcome', () => renderUndo());
   onLang(() => renderUndo());
   if (store.state) setTimeout(renderUndo, 0);
   store.on('welcome', renderDock);
-  ui.panels.on('badge', renderDock);
-  ui.panels.on('open', renderDock);
-  ui.panels.on('close', renderDock);
+  ui.panels.on('badge', dockSoon);
+  ui.panels.on('open', dockSoon);
+  ui.panels.on('close', dockSoon);
   controller.on('tool', renderDock);
   controller.on('input', renderDock);
 
@@ -741,16 +765,14 @@ export function createHud(S) {
 
   // ---- wiring ------------------------------------------------------------------------------------------------
   // a change I made myself (predicted: 'local') is a gain whose flight is coming
-  store.subscribe('wallet', (ch) => renderWallet(ch.source !== 'welcome', ch.source === 'local'));
-  store.subscribe('xp', () => renderLevel());
-  store.subscribe('inventory', (ch) => renderBarn(ch.source !== 'welcome', ch.source === 'local'));
-  store.subscribe('barn', () => renderBarn(false));
-  store.subscribe('name', renderFarmName);
-  store.subscribe('players', (ch) => { renderPlayers(); renderHearts(ch.source !== 'welcome'); });
-  store.subscribe('xp', () => renderDock());
-  store.subscribe('coop', renderBuffs);
-  store.subscribe('players', renderBuffs);
-  store.subscribe('powerups', renderBuffs);
+  // v2 S2: the three numbers of the top bar draw in the act's own frame, once however many acts it held; the rest of the
+  // HUD waits for the beat (ui/beat.js)
+  beat.on({ store, topics: ['wallet'], priority: 0, draw: (ch) => renderWallet(!ch.welcome, ch.local) });
+  beat.on({ store, topics: ['xp'], priority: 0, draw: () => renderLevel() });
+  beat.on({ store, topics: ['inventory', 'barn'], priority: 0, draw: (ch) => renderBarn(!ch.welcome && ch.topics.has('inventory'), ch.local) });
+  beat.on({ store, topics: ['name'], priority: 1, draw: renderFarmName });
+  beat.on({ store, topics: ['players'], priority: 1, draw: (ch) => { renderPlayers(); renderHearts(!ch.welcome); } });
+  beat.on({ store, topics: ['coop', 'players', 'powerups'], priority: 1, draw: renderBuffs });
 
   // a language switch: the edge buttons and the dock re-label (the shell then calls refresh(), ui/index.js relocalize)
   onLang(() => {
@@ -774,7 +796,7 @@ export function createHud(S) {
   });
 
   // the sideways rows' wheel, drag and ‹ › (owner 2026-10-19), off the boot
-  setTimeout(() => lazyImport('hscroll', () => import('./hscroll.js')).then((m) => m.default(), (err) => {
+  setTimeout(() => lazyImport('hscroll', () => import('./hscroll.js'), (m) => m.default()).then((m) => m.default(), (err) => {
     if (!importFailed(err)) console.error('the sideways rows did not start', err);
   }), 1500);
 
@@ -1161,7 +1183,8 @@ export function createTips(S) {
   }, true);
 
   function placeAt(x, y, below = false) {
-    const r = tip.getBoundingClientRect();
+    // not getBoundingClientRect: tip-in still scales the bubble (it ended 6 px outside the window)
+    const r = { width: tip.offsetWidth, height: tip.offsetHeight };
     let left = Math.round(x - r.width / 2);
     left = Math.max(8, Math.min(innerWidth - r.width - 8, left));
     let top = below ? y + 12 : y - r.height - 12;

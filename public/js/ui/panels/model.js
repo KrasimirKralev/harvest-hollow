@@ -12,7 +12,9 @@ import {
   recipesOf, classMembers, MARKET, SAFETY, BOOSTS, MASTERY, GROWTH, COOP, isLive, defOf,
 } from '../../../../shared/content/index.js';
 import * as economy from '../../../../shared/rules/economy.js';
+import { firstStepMs } from '../../../../shared/rules/first-steps.js';
 import * as grid from '../../../../shared/rules/grid.js';
+import { OBJ_VERSION, hide } from '../../../../shared/rules/grid-cache.js';
 import * as decorA from '../../../../shared/rules/actions/decor.js';
 import * as animalsA from '../../../../shared/rules/actions/animals.js';
 import * as craftingA from '../../../../shared/rules/actions/crafting.js';
@@ -21,6 +23,7 @@ import * as treesA from '../../../../shared/rules/actions/trees.js';
 import * as calendar from '../../../../shared/rules/calendar.js';
 import * as boostsA from '../../../../shared/rules/actions/boosts.js';
 import * as marketA from '../../../../shared/rules/actions/market.js';
+import { eventSale } from '../../../../shared/rules/event-view.js';
 import { t, t as tr, N, Q, name as cname, ctext, list as listOf, fmtNum, getters, lang } from '../../i18n/index.js';
 import { landUnits, unitOwned, landFamily, parcelPlots, parcelArea } from './w5-rules.js';
 
@@ -53,8 +56,8 @@ export const groupOf = (item) => GROUP_OF[itemOf(item)?.kind] ?? 'supplies';
 /** Units of an item in the Barn plus overflow. */
 export const available = (state, item) => own(state.farm.inventory, item) + own(state.farm.overflow, item);
 
-/** Total units stored (Barn + overflow). */
-export const stored = (state) => sum(Object.values(state.farm.inventory)) + sum(Object.values(state.farm.overflow));
+/** Units the Barn holds (Barn + overflow), as the rules count them: supplies stand on their own shelf (version 2). */
+export const stored = (state) => economy.barnCount(state);
 
 /** Barn upgrades owned (`farm.barn`, a count; GDD §3.6). */
 export function barnUpgrades(state) {
@@ -92,13 +95,15 @@ export function notForFeed(state) {
 
 /**
  * The Barn panel's numbers: capacity, fill, overflow state and every stack (sorted by group, then name).
+ * `supplies` = the units on the supplies shelf, which are not in `used` (a stack's `supply` marks them; version 2).
+ * With `now` a stack's `sell` is what the stand pays for one right now (mastery, season), as on the Market's own cards.
  * @returns {{ cap, used, over, hardCap, pct, state: 'ok'|'near'|'overflow'|'full', next, stacks: object[], groups }}
  */
-export function barnView(state) {
+export function barnView(state, now = null) {
   const cap = barnCap(state);
   const used = stored(state);
   const hardCap = Math.floor((cap * MARKET.barn.overflowMulBp) / 10_000);
-  const over = sum(Object.values(state.farm.overflow));
+  const over = economy.overflowOf(state);
   const status = used >= hardCap ? 'full' : used > cap || over > 0 ? 'overflow' : used >= cap * 0.85 ? 'near' : 'ok';
   const ids = new Set([...Object.keys(state.farm.inventory), ...Object.keys(state.farm.overflow)]);
   const nf = notForFeed(state);
@@ -106,16 +111,17 @@ export function barnView(state) {
     const it = itemOf(id);
     const n = available(state, id);
     const keep = keepOf(state, id);
+    const sell = now === null ? it.sell : unitPriceOf(state, id, now);
     return {
-      id, name: cname(id), n, over: own(state.farm.overflow, id), group: groupOf(id), kind: it.kind, sell: it.sell,
+      id, name: cname(id), n, over: own(state.farm.overflow, id), group: groupOf(id), kind: it.kind, sell,
       sellable: it.sellable, giftable: it.giftable, keep: keep.n, keepBy: keep.by, free: Math.max(0, n - keep.n),
-      noFeed: nf.has(id), value: it.sell * n,
+      noFeed: nf.has(id), value: sell * n, supply: economy.isSupply(id),
     };
   }).sort((a, b) => ITEM_GROUPS.findIndex((g) => g.id === a.group) - ITEM_GROUPS.findIndex((g) => g.id === b.group)
     || a.name.localeCompare(b.name));
   const groups = ITEM_GROUPS.map((g) => ({ ...g, n: sum(stacks.filter((s) => s.group === g.id).map((s) => s.n)) }));
   return { cap, used, over, hardCap, pct: cap ? Math.min(1, used / cap) : 0, status, next: nextBarnUpgrade(state),
-    stacks, groups };
+    stacks, groups, supplies: economy.suppliesCount(state) };
 }
 
 /** The next Barn upgrade row (null at the M1a top), with what is still missing for it. */
@@ -215,9 +221,29 @@ export const STORE_TABS = Object.freeze([
 
 const isFreeObj = (o) => Boolean(o && (o.free || o.gift || o.rcpt?.free));
 
-/** Placed objects of a def (sorted ids). */
-export function placedOf(state, defId) {
-  return Object.keys(state.farm.objects).sort().filter((id) => state.farm.objects[id].def === defId);
+const PLACED = Symbol('hh.uiPlaced');
+const NONE = Object.freeze([]);
+/**
+ * Placed objects of a def (sorted ids; read only). Every shop card asks twice and sorted the whole farm for it, 260 ms of
+ * a phone's first Market (v2, glitch 12): one index per object version, like the rules' objectsByDef.
+ */
+export const placedOf = (state, defId) => placedIndex(state).by.get(defId) ?? NONE;
+function placedIndex(state) {
+  const objs = state.farm.objects;
+  const v = state[OBJ_VERSION] ?? 0;
+  let c = state[PLACED];
+  if (!c || c.v !== v || c.objs !== objs) {
+    const by = new Map();
+    const lives = new Map();                       // home id -> animals living in it
+    for (const id of Object.keys(objs).sort()) {
+      const { def, home } = objs[id];
+      const list = by.get(def);
+      if (list) list.push(id); else by.set(def, [id]);
+      if (home !== undefined) lives.set(home, (lives.get(home) ?? 0) + 1);
+    }
+    hide(state, PLACED, c = { v, objs, by, lives });
+  }
+  return c;
 }
 
 /** Copies of a def waiting in the build tray (`farm.storage`: free gifts and stored objects; GDD §2.3). */
@@ -251,12 +277,15 @@ export function priceOf(state, defId, opts = {}) {
   }
   const d = decorOf(defId);
   if (d) return { coins: d.cost ?? 0, acorns: d.acorns ?? 0 };
-  if (defId === 'plot') return { coins: plotPrice(placedOf(state, 'plot').length + 1), acorns: 0 };
+  if (defId === 'plot') return { coins: plotPrice(plotsOwned(state) + 1), acorns: 0 };
   return { coins: 0, acorns: 0 };
 }
 
 /** Expansions bought (the Homestead, k = 0, is not one). */
 export const expansionsOwned = (state) => state.farm.expansions.filter((e) => (expansionOf(e)?.k ?? 0) > 0).length;
+
+/** The plots that count against the limit, as the rules count them: the Greenhouse's beds are beyond it. */
+export const plotsOwned = (state) => decorA.ownedCount(state, 'plot');
 
 /** How many copies of a def the farm may own now (Infinity when unlimited). */
 export function capOf(state, defId) {
@@ -299,6 +328,7 @@ export function gateOf(state, { unlock = 1, coins = 0, acorns = 0, owned = 0, ca
 }
 
 const fmtMs = (ms) => {
+  if (ms > 0 && ms < 60_000) return t('first.dur.s', { s: Math.ceil(ms / 1000) });      // v2: a new farm's first feed batch
   const m = Math.round(ms / 60_000);
   if (m < 60) return t('market.dur.m', { m });
   const h = Math.floor(m / 60);
@@ -413,7 +443,8 @@ function storeCardsRaw(state, tab, env) {
         recipes: recipesOf(b.id).length, free: b.cost === 0,
       }));
     case 'decor':
-      return live('decor').filter((d) => d.shop !== false && !d.retired && d.tier === 'coin').map((d) => card(d.id, {
+      // version 2: a festival's pieces are on sale once this farm has won them (or the festival is over)
+      return live('decor').filter((d) => ((d.shop !== false && d.tier === 'coin') || eventSale(state, d)) && !d.retired).map((d) => card(d.id, {
         kind: 'decor', name: cname(d.id), unlock: d.unlock, size: d.size, beauty: d.beauty10 / 10, text: ctext('decor', d.id, 'desc', d.text),
         cap: Infinity,
       }));
@@ -462,8 +493,7 @@ function storeCardsRaw(state, tab, env) {
 export function homeRoom(state, homeId) {
   const o = state.farm.objects[homeId];
   if (!o) return 0;
-  const occ = Object.keys(state.farm.objects).filter((id) => state.farm.objects[id].home === homeId).length;
-  return Math.max(0, homeCapacity(state, homeId) - occ);
+  return Math.max(0, homeCapacity(state, homeId) - (placedIndex(state).lives.get(homeId) ?? 0));
 }
 
 /**
@@ -610,6 +640,8 @@ export function slotsOf(obj, def) {
 
 /** A recipe's craft time if queued now (mastery ★2, Golden Hour; duets alone x2), honouring the 50 % floor. */
 export function craftMs(state, recipe, now, { slow = false } = {}) {
+  const first = firstStepMs(state, recipe.id);        // version 2: a new farm's first feed batch
+  if (first !== null) return first;
   let ms = recipe.ms;
   if (typeof economy.startCutBp === 'function' && typeof economy.cutMs === 'function') {
     ms = economy.cutMs(recipe.ms, economy.startCutBp(state, recipe.id, now));
@@ -785,7 +817,7 @@ export function buildingView(state, id, now) {
     const st = starsOf(state, 'recipes', r.id);
     return {
       id: r.id, name: cname(r.id), out: r.out, ms: craftMs(state, r, now), baseMs: r.ms, slowMs: r.duet ? craftMs(state, r, now, { slow: true }) : null,
-      unlock: r.unlock, locked: level < r.unlock, isFeed: !r.inputs, inputs: ins, missing, sell: r.sell, xp: r.xp,
+      unlock: r.unlock, locked: level < r.unlock, isFeed: !r.inputs, inputs: ins, missing, sell: unitPriceOf(state, r.id, now), xp: r.xp,
       duetXp: r.duetXp ?? null, tier: r.tier ?? null, duet: Boolean(r.duet), stars: st.stars, mastery: st,
       tryIt: level >= r.unlock && neverMade(state, r.id) && !queuedAnywhere(state, r.id),
       skips: feedSkips(state, r),

@@ -23,7 +23,7 @@ export default {
   'err.COOLDOWN': 'Not just yet. Try again in a little while.',
   'err.SELF_ONLY': 'That one is for your partner to do.',
   'err.ID_TAKEN': 'Hold on, catching up with the farm…',
-  'err.CAP': 'Plot limit reached for this level.',
+  'err.CAP': 'That is the limit for now.',
   'err.NOT_JOINED': 'Connecting to the farm…',
   'err.INTERNAL': 'Something went wrong. It was not applied.',
   'err.OFFLINE': "Can't reach the farm, so this move was not made. Your earlier moves are safe.",

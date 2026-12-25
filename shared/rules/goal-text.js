@@ -239,6 +239,7 @@ export const FEAT_RULES_EN = Object.freeze({
   'feat.r.collect.fields': { one: 'Harvest {n} crop', other: 'Harvest {n} crops' },
   'feat.r.collect.barnyard': { one: 'Tend {n} animal', other: 'Tend {n} animals' },
   'feat.r.collect.orchard': { one: 'Pick fruit from {n} tree', other: 'Pick fruit from {n} trees' },
+  'feat.r.collect.timber': { one: 'Chop {n} tree', other: 'Chop {n} trees' },
   'feat.r.collect.workshop': { one: 'Collect {n} good', other: 'Collect {n} goods' },
   'feat.r.plant': { one: 'Plant {n} plot', other: 'Plant {n} plots' },
   // D3: Plant for later ("Before bed" from 19:00 farm time); the sub line says when and what it costs

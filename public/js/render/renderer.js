@@ -17,9 +17,10 @@
 //   createGpuTimer(renderer) -> { begin(), end(t), poll() -> [[gpuMs, t], ...] } | null   timer queries
 //   startLoop({ renderer, want, frame, isDirty, clearDirty, ambientFps, interactiveFps, calmFps?, idleMs?, napMs?,
 //        blurred, onRendered }) -> stop; stop.kick(): input happened: render on the very next animation frame and
-//        stay interactive 2 s; stop.wake(): look again at once (a sleeping loop restarts its animation frames)
+//        stay interactive 2 s; stop.seen(): somebody is there, on a sheet perhaps: only the idle clock starts again;
+//        stop.wake(): look again at once (a sleeping loop restarts its animation frames)
 //        The cap is decided BEFORE any work: a display frame that will not render runs no tick (a 144 Hz monitor
-//        costs no more than 60 Hz). want(dt, t) -> 2 interactive (60 fps + a 2 s tail) | WANT.MOVING ambient that
+//        costs no more than 60 Hz). want(dt, t, ms since the last input) -> 2 interactive (60 fps + a 2 s tail) | WANT.MOVING ambient that
 //        travels across the screen (the partner walking, a pet following its farmer: tier fps) | 1 slow ambient
 //        (sway, breathing, a pulsing pin: calmFps, and idleFps once nobody gave input for idleMs) | 0 static
 //        (polled at 4 Hz, renders only when dirty). dt is the time since the previous tick, and frame() and the
@@ -41,6 +42,7 @@
 //        skinned animals, the LOD scale (zoom bands pulled in) and whether shadows may refresh mid-pan
 //   qualityOf(tier, kind) -> knobs  the tier's QUALITY merged with the profile (desktop: QUALITY[tier] unchanged)
 //   bootTier(requested, profile)   the tier a touch device boots with: never above what its GPU rank allows
+//   the look inside High (version 2): look-ladder.js; applyTier takes its knobs
 //   gpuName(renderer) -> string    the unmasked renderer string ('' when the browser hides it)
 import * as THREE from 'three';
 
@@ -122,6 +124,11 @@ const AUTO_KEY_OLD = 'hh.quality.auto';          // HEAD's key (M25): never read
 // draws at calmFps, and at idleMovingFps after idleLongMs (a watched but untouched phone: 382 ms/s of main thread at CPU x4)
 export const LOOP = Object.freeze({ pollFps: 4, blurredFps: 10, tailMs: 2000, restFps: 20, calmFps: 12, idleMs: 30_000, idleFps: 2, napMs: 50,
   idleLongMs: 120_000, idleMovingFps: 6 });
+/** QA r3 T3-7: rain, snow and swaying things at idleFps jump twice a second: the first two are gone and the rest stands still
+ *  before the loop slows down that far. THE SWITCH BACK: goneMs Infinity. */
+export const FALL = Object.freeze({ goneMs: LOOP.idleMs - 1000, outMs: 4000, inMs: 800 });
+/** How much of the falling rain or snow shows (0..1): `shown` a tick ago, ms since the last input, s since that tick. Pure. */
+export const fallShown = (shown, idleMs, dt) => Math.max(0, Math.min(1, (FALL.goneMs - idleMs) / FALL.outMs, shown + (dt * 1000) / FALL.inMs));
 /** Frame wants (subsystem update() return values, combined with Math.max). */
 export const WANT = Object.freeze({ STATIC: 0, AMBIENT: 1, MOVING: 1.5, INTERACTIVE: 2 });
 
@@ -152,11 +159,18 @@ export const PROFILES = Object.freeze({
   }),
 });
 
+/** v2 (glitch 1): phones drew the far-band stand-ins at their own default zoom (78.75 m counted as 89.6 m), so a player
+ *  never saw the real crops and roofs. High and Medium phones judge distance with this scale instead of the profile's
+ *  `lodK`: the default view is the mid band (47-51 m), the farthest zoom still the far band; Low keeps its light twins. */
+export const PHONE_LOD_K = Object.freeze({ high: 1.37, medium: 1.37 });
+
 /** A tier's knobs for a device kind (see the header). */
 export function qualityOf(tier, kind = 'desktop') {
   const name = QUALITY[tier] ? tier : 'high';
   const p = PROFILES[kind];
-  return { ...QUALITY[name], ...DESKTOP_EXTRA[name], ...(p ? p[name] : null), kind: p ? kind : 'desktop' };
+  const q = { ...QUALITY[name], ...DESKTOP_EXTRA[name], ...(p ? p[name] : null), kind: p ? kind : 'desktop' };
+  if (q.kind === 'phone' && PHONE_LOD_K[name]) q.lodK = PHONE_LOD_K[name];
+  return q;
 }
 
 // GPU names (WEBGL_debug_renderer_info): older or entry Mali / Adreno / PowerVR rank low; Apple and the current
@@ -239,10 +253,12 @@ export function createRenderer(canvas, tier = 'high', { dev = false, kind = 'des
   return { renderer, quality: q, tier: name };
 }
 
-/** Apply a tier's runtime knobs (pixel ratio, shadow map); `kind` is the device profile (mobile wave). */
-export function applyTier(renderer, sun, tier, kind = 'desktop') {
-  const q = qualityOf(tier, kind);
-  if (typeof window !== 'undefined') renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
+/** Apply a tier's runtime knobs (pixel ratio, shadow map); `kind` is the device profile (mobile wave); `look`: the knobs
+ *  of the High tier's look step (version 2, look-ladder.js), over the tier's own. `size` false: the caller sets the pixel
+ *  ratio in the frame that draws it (it clears the canvas). */
+export function applyTier(renderer, sun, tier, kind = 'desktop', look = null, size = true) {
+  const q = { ...qualityOf(tier, kind), ...look };
+  if (size && typeof window !== 'undefined') renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
   // G5: Low draws plain Neutral (the grade compiled out); a switch recompiles the programs once
   renderer.toneMapping = toneMappingOf(QUALITY[tier] ? tier : 'high');
   sun.castShadow = q.shadowMap > 0;
@@ -390,7 +406,7 @@ export function capFps({ input, feedback, lastWant, dirty, blurred, ambientFps, 
 export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientFps = () => 30, interactiveFps = () => 60,
   calmFps = () => Infinity, idleMs = Infinity, napMs = 0,
   blurred = () => typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus(),
-  onRendered = null }) {
+  onRendered = null, onRaf = null }) {
   let inputUntil = 0;
   let feedbackUntil = 0;
   let kicked = false;
@@ -410,6 +426,7 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
   /** No animation frames until `until` (ms, performance clock), a store change or input, whichever comes first. */
   const sleep = (until) => {
     renderer.setAnimationLoop(null);
+    rafAt = 0;
     const check = () => {
       nap = null;
       if (paused.size) return;
@@ -418,7 +435,11 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
     };
     nap = setTimeout(check, napMs);
   };
+  let rafAt = 0;                                       // version 2: the display's own rate (onRaf), for the look ladder
+  let drew = false;
   const loop = (t) => {
+    if (onRaf && rafAt && !drew) onRaf(t - rafAt);
+    rafAt = t; drew = false;
     const input = kicked || t < inputUntil;
     const fps = capFps({ input, feedback: t < feedbackUntil, lastWant, dirty: isDirty(), blurred: blurred(),
       ambientFps: ambientFps(), interactiveFps: interactiveFps(), calmFps: calmFps(), idle: t - inputAt > idleMs, idleLong: t - inputAt > LOOP.idleLongMs });
@@ -435,7 +456,7 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
     // cap made ambient particles outlive themselves 2.5x and kept Still rendering)
     const dt = lastTick ? Math.min(0.3, (t - lastTick) / 1000) : 1 / 60;
     lastTick = t;
-    const w = want(dt, t);
+    const w = want(dt, t, t - inputAt);
     lastWant = w;
     if (w >= WANT.INTERACTIVE) feedbackUntil = t + LOOP.tailMs;
     const mode = input || t < feedbackUntil ? 2 : w >= WANT.AMBIENT ? 1 : 0;
@@ -443,6 +464,7 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
     clearDirty();
     const fdt = lastRender ? Math.min(0.1, (t - lastRender) / 1000) : dt;
     lastRender = t;
+    drew = true;
     frame(fdt, t, mode);
     if (onRendered) onRendered(t, mode);
   };
@@ -450,10 +472,11 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
   const halt = () => { if (nap !== null) { clearTimeout(nap); nap = null; } renderer.setAnimationLoop(null); };
   /** No frames (and no nap timers) while any reason holds. */
   const pause = (reason) => { paused.add(reason); halt(); };
-  /** The reason is gone: frames again on the next animation frame (a fresh dt, never a giant catch-up step). */
+  /** The reason is gone: frames again on the next animation frame (a fresh dt, never a giant catch-up step). Somebody looks
+   *  again: the idle clock starts again too (T3-7). */
   const resume = (reason) => {
     if (!paused.delete(reason) || paused.size) return;
-    lastTick = 0; nextAt = 0; lastRender = 0; kicked = true;
+    lastTick = 0; nextAt = 0; lastRender = 0; kicked = true; inputAt = performance.now();
     renderer.setAnimationLoop(loop);
   };
   // a hidden page draws nothing at all (mobile wave: 0 fps in the background, and no 1 Hz nap timers either)
@@ -469,6 +492,8 @@ export function startLoop({ renderer, want, frame, isDirty, clearDirty, ambientF
   stop.paused = () => paused.size > 0;
   /** The user did something: render the next frame at once and stay interactive for the 2 s tail. */
   stop.kick = () => { kicked = true; inputAt = performance.now(); inputUntil = inputAt + LOOP.tailMs; wake(); };
+  /** Somebody is there (a finger or a key anywhere, on a sheet too): only the idle clock starts again. */
+  stop.seen = () => { const was = inputAt; inputAt = performance.now(); if (inputAt - was > idleMs) wake(); };
   /** Something changed outside the loop: a sleeping loop looks again on the next animation frame. */
   stop.wake = wake;
   return stop;

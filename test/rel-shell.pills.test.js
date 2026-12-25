@@ -62,11 +62,26 @@ test('F2: spending, the partner\'s gains and the welcome do not wait', () => {
   assert.equal(gate.offer(null, el, pill, 150, String, { gain: true, animate: true }), false, 'a pill with no flight kind');
 });
 
+test('S11: a stream of coins counts up with each landing, the last one to the latest sum', () => {
+  const { gate, rolls, bumps, el, pill } = rigGate();
+  gate.offer('coins', el, pill, 200, String, { gain: true, animate: true });
+  assert.equal(gate.land('coins', { i: 1, of: 4 }), true);
+  assert.equal(gate.land('coins', { i: 2, of: 4 }), true);
+  gate.offer('coins', el, pill, 220, String, { gain: false, animate: true });      // the server's word on the way
+  gate.land('coins', { i: 3, of: 4 });
+  assert.equal(gate.waiting('coins'), true);
+  gate.land('coins', { i: 4, of: 4 });
+  assert.deepEqual(rolls, [125, 150, 190, 220]);
+  assert.equal(bumps.length, 4);
+  assert.equal(gate.waiting('coins'), false);
+});
+
 test('F2: the HUD wires the gate to life-feel\'s arrival event and to my own predicted changes', () => {
   const src = fs.readFileSync(new URL('../public/js/ui/hud.js', import.meta.url), 'utf8');
-  assert.match(src, /addEventListener\('hh:fly-arrive', \(e\) => \{ const k = e\.detail\?\.kind; if \(k\) gate\.land\(k\); \}\)/);
-  assert.match(src, /store\.subscribe\('wallet', \(ch\) => renderWallet\(ch\.source !== 'welcome', ch\.source === 'local'\)\)/);
-  assert.match(src, /store\.subscribe\('inventory', \(ch\) => renderBarn\(ch\.source !== 'welcome', ch\.source === 'local'\)\)/);
+  assert.match(src, /addEventListener\('hh:fly-arrive', \(e\) => \{ const k = e\.detail\?\.kind; if \(k\) gate\.land\(k, e\.detail\); \}\)/);
+  // v2 S2: through the HUD's beat, in the act's own frame (priority 0); `local` = one of the changes was my own prediction
+  assert.match(src, /topics: \['wallet'\], priority: 0, draw: \(ch\) => renderWallet\(!ch\.welcome, ch\.local\)/);
+  assert.match(src, /topics: \['inventory', 'barn'\], priority: 0, draw: \(ch\) => renderBarn\(!ch\.welcome && ch\.topics\.has\('inventory'\), ch\.local\)/);
 });
 
 test('M30: Hearts leave the top-right row; the level card\'s tip says Acorns, Hearts and Beauty', () => {

@@ -13,21 +13,24 @@
 //   rightHits   elementFromPoint at the centre of Harvey's caption and of the turn button (QA r3 S3-05: on phones the
 //               coach card covered them); on phones also with an action line up (rightLift) and the tool pop-up open
 //               (rightPop) (QA r4 S4-03)
+//   line        phones with an action line up ("Planting Wheat × 14"): the coverage then, and by how much her card moved
 // The bars (release-scope S1, S5, M3): fresh L1 at 1366x768 <= 15 buttons and <= 14 %; the owners' and the L32 farm at
 // 1366x768 <= 22 buttons and <= 16 %; #hud-more hit at its centre at the four desktop sizes on every farm; the stack
-// <= 170 px on the fresh farm after its first plant at 1366x768. Prints one JSON line and exits 1 when a bar fails.
+// <= 170 px on the fresh farm after its first plant at 1366x768; with an action line up the fresh farm's HUD <= 20 % of the
+// iPhone and <= 25 % of the small phone, her card standing still. Prints one JSON line and exits 1 when a bar fails.
 //
 //   node tools/hud-audit.mjs --port 4471 [--root <tree>] [--farms fresh,owners,l32] [--sizes desktop|phone|all]
 //        [--owners <save dir>] [--l32 <farm.json>] [--lang en|bg] [--out <file.json>] [--shots <dir>] [--slow N]
 // --root runs the server of another tree (the HEAD baseline: .scratch/release/head). Scratch files go to TMPDIR.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION } from '../shared/net/protocol.js';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +62,7 @@ export function startServer({ port, dataDir, root = ROOT, env = {} }) {
     cwd: root, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: 'Europe/Sofia', HH_HARNESS_MOCK: '1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(proc);
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
@@ -116,7 +120,7 @@ export function reclaim(port, slot, name) {
 // ---- browser -----------------------------------------------------------------------------------------------------------
 export function launch() {
   return puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio'],
     protocolTimeout: 240_000,
   });
@@ -193,7 +197,9 @@ export function measureBook(safeBottom = 0) {
     lastBottom = Math.max(lastBottom, Math.round(Math.max(r.bottom + after, plaque ? plaque.getBoundingClientRect().bottom : 0)));
   }
   const limit = innerHeight - safeBottom;
-  return { entries: items.filter((e) => !e.classList.contains('m-stat')).length, stats: items.filter((e) => e.classList.contains('m-stat')).length,
+  // the festival's own tile stands there while the festival runs only: it is counted apart, over the bar
+  const guests = items.filter((e) => e.matches('[data-dock="event"]')).length;
+  return { entries: items.filter((e) => !e.classList.contains('m-stat')).length, guests, stats: items.filter((e) => e.classList.contains('m-stat')).length,
     lastBottom, limit, oneScreen: lastBottom <= limit };
 }
 
@@ -296,7 +302,7 @@ export async function firstPlant(page, slow = 1) {
     await page.mouse.click(at.x, at.y);
     await sleep(900 * slow);
     const seed = await page.evaluate(() => {
-      const b = document.querySelector('.seed-pop:not([hidden]) .sp-seed[data-crop="wheat"]');
+      const b = document.querySelector('.seed-pop:not([hidden]) [data-crop="wheat"]');
       if (!b) return null;
       const r = b.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -323,7 +329,7 @@ async function main() {
   const l32 = path.resolve(args.l32 || path.join(ROOT, '.scratch/rel-ux-first/e2e-snaps/019-xp2496059-v117.json'));
   const shots = args.shots ? path.resolve(args.shots) : null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-hud-audit-'));
+  const tmp = scratchDir('hh-hud-audit-');
   const errors = [];
   const results = [];
   const files = [];
@@ -358,18 +364,23 @@ async function main() {
         await settle(page, slow);
         const m = await page.evaluate(measureHud);
         const row = { farm, screen, lang, ...m };
-        // a phone's right column in the two states that lift her card (QA r4 S4-03, fbp#1): an action line ("Planting
-        // Wheat × 4") under her card, and the tool pop-up open
+        // a phone's HUD in the two states that change its foot: an action line ("Planting Wheat × 4"), which takes the
+        // place of Grandma's card and leaves her card where it was (QA round 0, 0-7), and the tool pop-up open (it lifts
+        // her card: QA r4 S4-03, fbp#1, the right column stays free)
         if (!SCREENS[screen].desktop) {
-          // the column follows her card through a ResizeObserver (tutorial.js --coach-up), which a loaded machine
-          // delivers up to ~1 s late: wait for the new value (5 s at most) before measuring
-          const up0 = await page.evaluate(() => document.body.style.getPropertyValue('--coach-up'));
-          await page.evaluate(() => { const c = document.getElementById('stroke-chip'); c.textContent = 'Planting Wheat × 4'; c.hidden = false; }); // i18n-ok: a probe's stand-in line
-          await page.waitForFunction((u) => !document.querySelector('#coach-slot .coach') || document.body.style.getPropertyValue('--coach-up') !== u,
-            { timeout: 5000 * slow, polling: 100 }, up0).catch(() => {});
-          await sleep(300 * slow);
-          row.rightLift = (await page.evaluate(measureHud)).rightHits;
-          await page.evaluate(() => { document.getElementById('stroke-chip').hidden = true; document.querySelector('[data-slot="tool"]')?.click(); });
+          const card = () => page.evaluate(() => { const c = document.querySelector('#coach-slot .coach'); return c ? Math.round(c.getBoundingClientRect().top) : null; });
+          const at = await card();
+          // held up: the bar's next redraw knows of no stroke and puts the line away again
+          await page.evaluate(() => { const c = document.getElementById('stroke-chip'); const up = () => { if (c.hidden) c.hidden = false; }; c.textContent = 'Planting Wheat × 14'; up(); // i18n-ok: a probe's stand-in line
+            window.__line = new MutationObserver(up); window.__line.observe(c, { attributes: true, attributeFilter: ['hidden'] }); });
+          // till it has faded in and her card has made way (a busy PC draws the first page's frames seconds apart)
+          await page.waitForFunction(() => Number(getComputedStyle(document.getElementById('stroke-chip')).opacity) > 0.95
+            && !document.getElementById('tray-wrap').getAnimations({ subtree: true }).some((x) => x.playState === 'running' && x.effect.getTiming().iterations !== Infinity), { timeout: 8000 * slow, polling: 100 }).catch(() => {});
+          await sleep(500 * slow);
+          const lift = await page.evaluate(measureHud);
+          row.rightLift = lift.rightHits;
+          row.line = { up: Boolean(lift.parts['#stroke-chip']), coverage: lift.coverage, cardMoved: at === null ? null : (await card()) - at };
+          await page.evaluate(() => { window.__line.disconnect(); document.getElementById('stroke-chip').hidden = true; document.querySelector('[data-slot="tool"]')?.click(); });
           await page.waitForFunction(() => Boolean(document.querySelector('#tools-flyout:not([hidden])')), { timeout: 5000 * slow, polling: 100 }).catch(() => {});
           await sleep(900 * slow);
           row.rightPop = (await page.evaluate(measureHud)).rightHits;
@@ -414,7 +425,6 @@ async function main() {
   } finally {
     await browser?.close().catch(() => {});
     await srv?.stop();
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
   // the bars
   const fails = [];
@@ -429,16 +439,22 @@ async function main() {
       const [maxB, maxC] = r.farm === 'fresh' ? [15, 14] : [22, 16];
       if (r.buttons > maxB) fails.push(`${tag}: ${r.buttons} visible buttons (bar ${maxB})`);
       if (r.coverage > maxC) fails.push(`${tag}: HUD covers ${r.coverage} % (bar ${maxC} %)`);
+      if (r.farm === 'fresh' && r.afterPlant && !r.planted) fails.push(`${tag}: the first plant did not happen, so the stack after it was not measured`);
       if (r.farm === 'fresh' && r.afterPlant && r.afterPlant.stack > 170) fails.push(`${tag}: the bottom stack is ${r.afterPlant.stack} px after the first plant (bar 170)`);
     }
+    // the first farm, Grandma talking, a finger planting: the foot of the screen says one thing at a time
+    const maxLine = r.farm === 'fresh' ? { 'iPhone 13': 20, 'Small 360': 25 }[r.screen] : null;
+    if (r.line && !r.line.up) fails.push(`${tag}: the action line did not show, so nothing about it was measured`);
+    if (maxLine && r.line?.coverage > maxLine) fails.push(`${tag}: the HUD covers ${r.line.coverage} % with an action line up (bar ${maxLine} %)`);
+    if (r.line?.cardMoved) fails.push(`${tag}: an action line moves her card by ${r.line.cardMoved} px`);
     if (r.screen === 'iPhone 13' && r.book) {
       // the 14-entry bar is the owners' farm's (ux-phone#3: their Farm menu had 20); a later farm only has to fit
-      if (r.farm === 'owners' && r.book.entries > 14) fails.push(`${tag}: the Farm book holds ${r.book.entries} entries (bar 14)`);
+      if (r.farm === 'owners' && r.book.entries - r.book.guests > 14) fails.push(`${tag}: the Farm book holds ${r.book.entries} entries (bar 14, and the festival's one)`);
       if (!r.book.oneScreen) fails.push(`${tag}: the Farm book's last entry ends at ${r.book.lastBottom} px, under the home bar (${r.book.limit} px)`);
     }
   }
   const summary = results.map((r) => ({ farm: r.farm, screen: r.screen, level: r.level, coverage: r.coverage, buttons: r.buttons, dock: `${r.dock.big}+${r.dock.mini}`,
-    hudMore: r.hudMore.hit, stack: r.stack, ...(r.book ? { book: r.book } : {}), ...(r.afterPlant ? { planted: r.planted, stackAfterPlant: r.afterPlant.stack, buttonsAfterPlant: r.afterPlant.buttons } : {}) }));
+    hudMore: r.hudMore.hit, stack: r.stack, ...(r.line ? { line: r.line } : {}), ...(r.book ? { book: r.book } : {}), ...(r.afterPlant ? { planted: r.planted, stackAfterPlant: r.afterPlant.stack, buttonsAfterPlant: r.afterPlant.buttons } : {}) }));
   const out = { ok: errors.length === 0 && fails.length === 0, root: path.relative(ROOT, root) || '.', lang, summary, fails, errors, files: files.map((f) => path.relative(ROOT, f)), load: fs.readFileSync('/proc/loadavg', 'utf8').trim() };
   if (args.out) fs.writeFileSync(path.resolve(args.out), JSON.stringify({ ...out, results }, null, 1));
   console.log(JSON.stringify(out));

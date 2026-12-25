@@ -1,14 +1,16 @@
 // Batches: one BatchedMesh per material family (GDD §8.6, App. F: BatchedMesh + vertex colours by default),
 // keyed by models.js keys. Owned by the render-world lane.
 //
-//   createBatch({ name, material, instances, vertices, indices, castShadow, receiveShadow }) -> batch
+//   createBatch({ name, material, instances, vertices, indices, castShadow, receiveShadow, colors }) -> batch
 //     batch.mesh                    the THREE.BatchedMesh (add it to a layer)
 //     batch.add(key, matrix, color?) -> handle      one instance of the model `key`
 //     batch.setKey(handle, key)     swap the model (a crop stage change is one call, tech §10.3)
 //     batch.setMatrix(handle, m) / batch.setColor(handle, color) / batch.setVisible(handle, bool)
 //     batch.remove(handle)
 //     batch.keyOf(handle) / batch.count / batch.stats()
-//     batch.onSwap(fn(key))         a key's placeholder was replaced by the real model (bounds changed)
+//     batch.onSwap(fn(key, { arrives }))   a key's placeholder was replaced by the real model (bounds changed); arrives:
+//                                   it was hidden (hidePlaceholders), so the object appears now
+//     batch.missingWhere(vis)       keys still without their model among the instances vis(x, z, key) accepts (metres)
 //     batch.define(key, geometry)   a procedural geometry under a key of our own ('hh:fence_rail' ...)
 //     batch.onChange(fn)            any add / remove / setKey / setMatrix / setColor / setVisible (static batches:
 //                                   index.js refreshes the shadow cache and the cull list on it)
@@ -34,6 +36,25 @@ function scheduleRetry() {
   retryTimer = setTimeout(() => { retryTimer = null; retryAllPlaceholders(); }, retryDelay(retryN++));
   if (retryTimer && typeof retryTimer === 'object') retryTimer.unref?.();
 }
+// v2 S5.5 (load lane): while the boot's first models arrive, an object whose model is on its way draws nothing and grows
+// in when it comes, instead of standing there as a tan box. Off everywhere else, and off again on a link so slow that
+// the boxes are worth seeing (render/index.js decides).
+let hideBoxes = false;
+/** Boxes for models on their way: hidden (true) or shown (false: every box still missing its model comes up now). */
+export function hidePlaceholders(on) {
+  if (hideBoxes === Boolean(on)) return;
+  hideBoxes = Boolean(on);
+  if (!hideBoxes) for (const b of [...liveBatches]) b.showPlaceholders();
+}
+const NOTHING = (() => {
+  const g = new THREE.BufferGeometry();
+  for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['sway', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(3 * size), size));
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1));
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 0);
+  return g;
+})();
+
 let retryWired = false;
 function wireRetry() {
   if (retryWired) return;
@@ -143,7 +164,7 @@ export function grownCapacity(cap, need) {
 }
 
 export function createBatch({ name, material, instances = 256, vertices = 1 << 16, indices = 1 << 17,
-  castShadow = false, receiveShadow = true } = {}) {
+  castShadow = false, receiveShadow = true, colors = false, prepare = null, finish = null } = {}) {
   let mesh = new THREE.BatchedMesh(instances, vertices, indices, material);
   mesh.name = name;
   mesh.castShadow = castShadow;
@@ -151,6 +172,10 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
   mesh.sortObjects = false;                 // opaque: sorting only costs (tech §10.12)
   mesh.perObjectFrustumCulled = true;
   mesh.frustumCulled = false;               // the batch spans the farm; per-object culling does the work
+  // a batch whose instances get colours: its shader is the coloured one from the start. three makes the colour texture at
+  // the first setColorAt, which is a new shader in the middle of a stroke (the first crop of a fresh farm, the first
+  // building touched): 63 ms on a slow phone (v2 load lane)
+  if (colors) mesh._initColorsTexture?.();
   let maxInstances = instances;
   let maxVertices = vertices;
   let maxIndices = indices;
@@ -164,6 +189,7 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
   const changeFns = new Set();
   const changed = () => { for (const fn of changeFns) fn(); };
   const pendingReady = new Set();
+  const at = new THREE.Matrix4();
 
   function reserve(geo) {
     const v = geo.getAttribute('position').count;
@@ -177,22 +203,30 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
     usedIndices += i;
   }
 
-  function addGeo(geo) {
-    reserve(geo);
-    return mesh.addGeometry(geo);
+  /** `finish(key, geo)` runs on every geometry that enters the batch, placeholders and our own shapes too (v2: an extra
+   *  vertex attribute, roof-detail.js: a BatchedMesh wants the same attributes on all of them). */
+  function addGeo(geo, key = '') {
+    const g = finish ? finish(key, geo) : geo;
+    reserve(g);
+    return mesh.addGeometry(g);
   }
 
+  /** `prepare(key, geo)` may hand back another geometry for a model as it is loaded (v2: crop-dress.js), never a changed one. */
+  const dress = (key, geo) => (prepare ? prepare(key, geo) : geo);
   function swapToReal(key) {
     const g = geoIds.get(key);
     if (!g || g.real || !mesh) return;
     const geo = models.geometryFor(key);
     if (!geo) return;
-    const id = addGeo(geo);
-    const old = g.id;
-    geoIds.set(key, { id, real: true });
+    swapGeo(key, addGeo(dress(key, geo), key), true);
+    for (const fn of swapFns) fn(key, { arrives: g.hidden === true });
+  }
+
+  function swapGeo(key, id, real) {
+    const old = geoIds.get(key).id;
+    geoIds.set(key, { id, real });
     for (const h of byKey.get(key) || []) mesh.setGeometryIdAt(h, id);
     try { mesh.deleteGeometry(old); } catch { /* still referenced: harmless */ }
-    for (const fn of swapFns) fn(key);
   }
 
   // a failure keeps the placeholder (live instances use its id) and arms the retry; assets.js warns once per file
@@ -208,9 +242,10 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
     if (g) return g.id;
     const real = models.geometryFor(key);
     if (real) {
-      g = { id: addGeo(real), real: true };
+      g = { id: addGeo(dress(key, real), key), real: true };
     } else {
-      g = { id: addGeo(models.placeholder(key)), real: false };
+      const hidden = hideBoxes && models.has(key);
+      g = { id: addGeo(hidden ? NOTHING : models.placeholder(key)), real: false, hidden };
       request(key);               // without the manifest: asked again when it arrives
     }
     geoIds.set(key, g);
@@ -241,6 +276,25 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
         if (models.geometryFor(key)) swapToReal(key); else request(key);
       }
     },
+    /** Hidden boxes come up (hidePlaceholders(false)): their models are not in yet. */
+    showPlaceholders() {
+      if (!mesh) return;
+      let n = 0;
+      for (const [key, g] of [...geoIds]) if (g.hidden) { swapGeo(key, addGeo(models.placeholder(key)), false); n++; }
+      if (n && changeFns.size) changed();
+    },
+    /** The keys whose model is not in, of the instances a predicate accepts (vis(x, z, key), x and z in metres). */
+    missingWhere(vis) {
+      const out = [];
+      for (const [key, g] of geoIds) {
+        if (g.real || !mesh || !models.has(key)) continue;
+        for (const h of byKey.get(key) || []) {
+          mesh.getMatrixAt(h, at);
+          if (vis(at.elements[12], at.elements[14], key)) { out.push(key); break; }
+        }
+      }
+      return out;
+    },
     /** This instance draws a placeholder box now (its drawn key, a far twin included). */
     placeholderAt(h) {
       const k = keyOfHandle.get(h);
@@ -250,7 +304,7 @@ export function createBatch({ name, material, instances = 256, vertices = 1 << 1
     /** Register a procedural geometry under a key of our own (same attribute set as the models). */
     define(key, geometry) {
       if (geoIds.has(key)) return;
-      geoIds.set(key, { id: addGeo(geometry), real: true });
+      geoIds.set(key, { id: addGeo(geometry, key), real: true });
     },
     add(key, matrix, color) {
       const gid = geometryId(key);

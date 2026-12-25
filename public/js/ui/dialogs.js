@@ -11,7 +11,7 @@ import { landRef } from './panels/w5-rules.js';
 import { runAction, makeCtx } from '../../../shared/rules/index.js';
 import { keptOf, acornsToday } from '../../../shared/rules/economy.js';
 import { inputsFor, recipeDef, FEED_VALUABLE_MUL } from '../../../shared/rules/actions/crafting.js';
-import { CONTENT, defOf, itemOf, SAFETY, pluralOf } from '../../../shared/content/index.js';
+import { CONTENT, defOf, itemOf, machineOf, SAFETY, pluralOf } from '../../../shared/content/index.js';
 import { ERR } from '../../../shared/net/protocol.js';
 import { h, icon, svgIcon, fmt } from './dom.js';
 import { t, tn, N, Q, name as cname } from '../i18n/index.js';
@@ -24,9 +24,13 @@ export function dryCost(state, type, args, pid, now) {
     const ctx = makeCtx(clone, { now, pid, cid: 'dryrun', seq: 1 });
     const r = runAction(clone, { type, args: { ...args, confirm } }, ctx);
     if (!r || !r.ok) return null;
+    // what is paid, not what the purse loses: a purchase that ends a quest pays its reward in the same step, and a price
+    // re-sent as `max` without it would be refused again and again
+    const [was, is] = [state.farm, clone.farm];
+    const more = (k) => (is.stats[k] ?? 0) - (was.stats[k] ?? 0);
     return {
-      coins: Math.max(0, state.farm.wallet.coins - clone.farm.wallet.coins),
-      acorns: Math.max(0, state.farm.wallet.acorns - clone.farm.wallet.acorns),
+      coins: Math.max(0, was.wallet.coins - is.wallet.coins + more('coins.earned') + more('coins.granted')),
+      acorns: Math.max(0, was.wallet.acorns - is.wallet.acorns, more('acorns.spent')),
     };
   } catch {
     return null;
@@ -49,9 +53,14 @@ export function partnerHeadsUp(ev, state, who) {
   return t('toasts.dlg.headsUp', { who, what, price: coins ? tn('toasts.dlg.coins', coins) : tn('toasts.dlg.acorns', acorns) });
 }
 
-/** What a thing the action names is called ("a Pie Oven", "Eggs"). */
-function subjectOf(args) {
+/** What a thing the action names is called ("a Pie Oven", "Eggs"). A machine, a piece of land and a tool have an argument of
+ *  their own: "Spend this much?" stood before the Tractor and never said its name (QA r3 T3-9). */
+function subjectOf(args, type = null) {
   if (!args) return null;
+  const m = type === 'buyMachine' ? machineOf(args.id) : null;
+  if (m) return { name: N(m.id, 'machines'), id: m.id, icon: m.model };
+  if (args.expansion && landRef(args.expansion)) return { name: N(args.expansion, landRef(args.expansion).family), id: args.expansion, icon: 'coins' };
+  if (args.tool && CONTENT.tools.get(args.tool)) return { name: N(args.tool, 'tools'), id: args.tool, icon: args.tool };
   const d = args.def ? defOf(args.def) : null;
   if (d) return { name: d.name ? N(args.def) : args.def, id: args.def, icon: args.def };
   const it = args.item ? itemOf(args.item) : null;
@@ -59,9 +68,12 @@ function subjectOf(args) {
   return null;
 }
 
+/** Version 2: big spends that leave nothing to take back (no receipt): the card never promises an Undo for them. */
+const NO_UNDO = new Set(['enrichSoil', 'buyMachine', 'runMachine', 'tend']);
+
 /** The friendly copy for a soft code (pure: tests read it). */
-export function softCopy(code, { state, pid, args, cost, now = 0 }) {
-  const subj = subjectOf(args);
+export function softCopy(code, { state, pid, args, cost, now = 0, type = null }) {
+  const subj = subjectOf(args, type);
   const players = state ? state.players : {};
   const nameOf = (p) => (p && Object.hasOwn(players, p) ? players[p].name : t('common.partner'));
   if (code === ERR.BIG_SPEND) {
@@ -75,7 +87,8 @@ export function softCopy(code, { state, pid, args, cost, now = 0 }) {
     try { today = state && acorns > 0 && acorns < B.acorns ? acornsToday(state, pid, now) : 0; } catch { today = 0; }
     return {
       title: t('toasts.dlg.bigTitle'),
-      lead: subj ? t('toasts.dlg.buyThing', { thing: subj.name }) : t('toasts.dlg.spendThis'),
+      lead: type === 'enrichSoil' ? tn('v2-playui.soil.ask', (args.ids ?? [args.id]).length)
+        : subj ? t('toasts.dlg.buyThing', { thing: subj.name }) : t('toasts.dlg.spendThis'),
       body: acorns >= B.acorns
         ? tn('toasts.dlg.acornsStash', acorns)
         : acorns > 0 && today + acorns >= B.acornsPerPlayerDay
@@ -83,7 +96,7 @@ export function softCopy(code, { state, pid, args, cost, now = 0 }) {
           : share !== null && share > 0
             ? t('toasts.dlg.share', { pct: Math.min(100, share) })
             : t('toasts.dlg.bigPart'),
-      fine: t('toasts.dlg.bigFine'),
+      fine: t(NO_UNDO.has(type) ? 'v2-playui.bigFine' : 'toasts.dlg.bigFine'),
       ok: t('toasts.dlg.buyIt'), okKind: 'go', icon: subj ? subj.icon : 'coins', cost,
     };
   }
@@ -112,11 +125,19 @@ export function softCopy(code, { state, pid, args, cost, now = 0 }) {
     };
   }
   if (code === 'PRICE') {
-    // the partner bought one a moment ago: the next copy costs more than the price that was on screen (RC-18)
-    const now = cost && cost.coins ? tn('toasts.dlg.coins', cost.coins) : t('toasts.dlg.littleMore');
+    // the partner bought one a moment ago: the next copy costs more than the price that was on screen (RC-18); or put
+    // down the last one that was ours for nothing (`max` 0), and only a new one is left (QA v2 r2 D-2)
+    const now = cost && cost.coins ? tn('toasts.dlg.coins', cost.coins)
+      : cost && cost.acorns ? tn('toasts.dlg.acorns', cost.acorns) : t('toasts.dlg.littleMore');
+    if (args?.max === 0) {
+      return { title: t('toasts.dlg.takenTitle'), lead: t('toasts.dlg.takenLead', { name: partnerOf(state, pid), now }),
+        ok: t('toasts.dlg.buyIt'), okKind: 'go', icon: subj ? subj.icon : cost?.acorns ? 'acorns' : 'coins', cost };
+    }
+    // no thing in the action: the next step of something (a machine's tier, the Barn, a layer of golden soil)
     return {
       title: t('toasts.dlg.priceTitle'),
-      lead: subj ? t('toasts.dlg.priceLead', { name: partnerOf(state, pid), thing: subj.name, now }) : t('toasts.dlg.priceLeadAny', { now }),
+      lead: subj ? t('toasts.dlg.priceLead', { name: partnerOf(state, pid), thing: subj.name, now })
+        : t(type === 'enrichSoil' ? 'toasts.dlg.priceSoil' : 'toasts.dlg.priceStep', { name: partnerOf(state, pid), now }),
       body: t('toasts.dlg.priceBody'), ok: t('toasts.dlg.buyIt'), okKind: 'go', icon: subj ? subj.icon : 'coins', cost,
     };
   }
@@ -205,7 +226,7 @@ export function createDialogs(S) {
     const { max: _seen, ...free } = args;
     const cost = code === ERR.BIG_SPEND ? dryCost(state, type, args, S.store.pid, S.store.now())
       : code === 'PRICE' ? dryCost(state, type, free, S.store.pid, S.store.now()) : null;
-    const copy = softCopy(code, { state, pid: S.store.pid, args, cost, now: S.store.now() });
+    const copy = softCopy(code, { state, pid: S.store.pid, args, cost, now: S.store.now(), type });
     const ok = await confirm(copy);
     if (!ok) return null;
     if (code === 'PRICE') return S.controller.do(type, cost && cost.coins ? { ...free, max: cost.coins } : free);

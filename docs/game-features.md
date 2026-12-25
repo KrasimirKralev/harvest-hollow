@@ -18,6 +18,13 @@ Bulgarian, name each place by its Bulgarian name (in brackets below), exactly as
   **Land**: the Market's Land tab [Пазар › Земя]. **Buildings**: the Market's Buildings tab [Пазар › Сгради].
 - **Music**: Settings › Look & sound [Настройки › Вид и звук]; a mod may prefer tracks (`look.json` `music.prefer`).
   **The sky**: a preset (`look.json` `sky`).
+- **Work in one tap**: the Machine Shed [Машини], the Market's first tile: Tractor [Трактор] from level 10, Feed Cart
+  [Количка за фураж] 12, Foreman [Бригадир] 14, Tree Shaker [Тресачка за плодове] 16. The Hand's swipe over ripe plots
+  harvests and plants them again.
+- **Better soil**: Golden soil [Златна почва] in the Machine Shed, from level 15.
+- **A full Barn**: "Tidy up" [Разтребване] in the Barn [Хамбар]: keep a number, sell the rest by itself.
+- **Winter**: Winter Lights [Зимни светлини] in the Farm book, 15 December to 31 January, from level 5. The merchant's wagon
+  [Търговецът] stands by the road from level 17; Today [Днес] shows his deal.
 - **Harvey himself** (sign-in, sharing, the history of changes): Settings › Harvey [Настройки › Харви] and Harvey's own
   panel.
 - **Weather, seasons, events, prices, coins and experience**: the game's own rules; never changed by a mod.

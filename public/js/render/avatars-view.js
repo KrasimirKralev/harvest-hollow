@@ -52,6 +52,7 @@ import * as THREE from 'three';
 import { TILE_M, START } from '../../../shared/content/config.js';
 import { PresenceBuffer } from '../../../shared/net/interp.js';
 import { createGhost } from './ghost.js';
+import { nightLift } from './night-field.js';
 import { models } from './models.js';
 import { defOf, CONTENT } from '../../../shared/content/index.js';
 import { RIDERS, PET_PICKS, hash32 } from './animals-view.js';
@@ -59,6 +60,7 @@ import { WANT } from './renderer.js';
 import { box, cyl, cone, ball, merge } from './world-kit.js';
 import { FISHING, PETS as PETS_CONTENT } from '../../../shared/content/index.js';
 import { lookOf, accessoryGeometry, addPartLook, applyLook, headFrame, headShape, AV_PART } from './avatar-looks.js';
+import { keepWhole } from './name-tags.js';
 import { dockSeats } from './land-features.js';
 import * as grid from '../../../shared/rules/grid.js';
 
@@ -384,6 +386,10 @@ function blobTexture() {
 }
 
 export function createAvatarsView(layers, overlay, toScreen) {
+  const widthNow = () => (typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 1e5);
+  let screenW = widthNow();
+  let bars = null;
+  globalThis.addEventListener?.('resize', () => { screenW = widthNow(); });
   // placeholder (shown until the rigged model has loaded, or if it fails)
   const bodyGeo = new THREE.CapsuleGeometry(0.42, 0.9, 6, 12);
   bodyGeo.translate(0, 0.87, 0);
@@ -508,6 +514,7 @@ export function createAvatarsView(layers, overlay, toScreen) {
       const info = models.info(key);
       const c = models.clone(key, { tint: info && info.tint ? { [info.tint]: a.color } : undefined });
       if (!c) return;
+      nightLift(c.object);
       if (a.rig) { a.root.remove(a.rig.object); a.rig.mixer.stopAllAction(); }
       const mixer = new THREE.AnimationMixer(c.object);
       const actions = {};
@@ -743,6 +750,7 @@ export function createAvatarsView(layers, overlay, toScreen) {
       if (!a.riding || a.horse || !models.isReady('animal:horse')) return;
       const c = models.clone('animal:horse');
       if (!c) return;
+      nightLift(c.object);
       const mixer = new THREE.AnimationMixer(c.object);
       const actions = {};
       for (const [name, clip] of c.clips) actions[name] = mixer.clipAction(clip);
@@ -1031,6 +1039,7 @@ export function createAvatarsView(layers, overlay, toScreen) {
       if (pets.get(pid) !== p || p.mixer || !models.isReady(key)) return;
       const c = models.clone(key);
       if (!c) return;
+      nightLift(c.object);
       p.mixer = new THREE.AnimationMixer(c.object);
       for (const [name, clip] of c.clips) p.actions[name] = p.mixer.clipAction(clip);
       // wave 5: the tail bones (Tail1 at the rump, out to the tip) for the wag, with their clip pose kept per frame
@@ -1465,12 +1474,20 @@ export function createAvatarsView(layers, overlay, toScreen) {
     const out = {};
     const objs = state && state.farm && state.farm.objects;
     if (!objs) return out;
-    for (const id of Object.keys(objs).sort()) {
+    // the first of each by id, in one pass: sorting every id of a grown farm twice was 30 ms of a 40-plot sweep at CPU x4
+    const first = {};
+    for (const id of Object.keys(objs)) {
       const o = objs[id];
-      const def = o && defOf(o.def);
-      const kind = def && def.effect && def.effect.petHome;
-      if (!kind || out[kind] || !Number.isFinite(o.x)) continue;
+      const kind = o && Number.isFinite(o.x) && (o.def === 'farmhouse' ? 'farmhouse' : defOf(o.def)?.effect?.petHome);
+      if (kind && !(first[kind] < id)) first[kind] = id;
+    }
+    for (const [kind, id] of Object.entries(first)) {
+      const o = objs[id];
       const c = tileCentreOf(state, id);
+      if (kind === 'farmhouse') {
+        out.farmhouse = { x: (c.x + 0.5) * TILE_M, z: (c.z + 0.5) * TILE_M, face: (o.rot || 0) * (Math.PI / 2) };
+        continue;
+      }
       const face = (o.rot || 0) * (Math.PI / 2);
       // the cat curls up on its cushion (up in the basket); the dog lies on the mat just outside its door (wave 4: the
       // models' own `bed` anchor when they have one)
@@ -1483,13 +1500,6 @@ export function createAvatarsView(layers, overlay, toScreen) {
         const out1 = kind === 'dog' ? 2.3 : 0;
         out[kind] = { x: cx + Math.sin(face) * out1, z: cz + Math.cos(face) * out1, face, y: kind === 'cat' ? 0.12 : 0 };
       }
-    }
-    for (const id of Object.keys(objs).sort()) {
-      const o = objs[id];
-      if (o.def !== 'farmhouse' || !Number.isFinite(o.x)) continue;
-      const c = tileCentreOf(state, id);
-      out.farmhouse = { x: (c.x + 0.5) * TILE_M, z: (c.z + 0.5) * TILE_M, face: (o.rot || 0) * (Math.PI / 2) };
-      break;
     }
     return out;
   }
@@ -1605,7 +1615,9 @@ export function createAvatarsView(layers, overlay, toScreen) {
       if (s && s.visible) {
         const feet = toScreen(px, pz, 0);
         const k = Math.min(1.3, Math.max(0.72, Math.abs(feet.y - s.y) / 70));
-        const tf = `translate3d(${Math.round(s.x)}px, ${Math.round(s.y - 10)}px, 0) translate(-50%, -100%) scale(${k.toFixed(2)})`;
+        // kept whole on the screen and off the button column (version 2); its width is estimated, a measure is a layout read
+        const x = keepWhole(s.x, s.y - 10, (k * (Math.min(130, a.name.length * 7.6) + 32)) / 2, screenW, bars);
+        const tf = `translate3d(${Math.round(x)}px, ${Math.round(s.y - 10)}px, 0) translate(-50%, -100%) scale(${k.toFixed(2)})`;
         if (tf !== a.plateT) { a.plate.style.transform = tf; a.plateT = tf; }
         if (a.plate.style.visibility !== 'visible') a.plate.style.visibility = 'visible';
       } else if (a.plate.style.visibility !== 'hidden') a.plate.style.visibility = 'hidden';
@@ -1647,6 +1659,8 @@ export function createAvatarsView(layers, overlay, toScreen) {
   return {
     setNow(fn) { now = fn; },
     setFx(f) { fx = f; },
+    /** The HUD's bars (ui/layout.js insets()) or null: a farmer's name keeps clear of the button column (version 2). */
+    setBars(b) { bars = b ?? null; screenW = widthNow(); },
     /** The sky (wave 4, render/index.js): pets sleep from late dusk to dawn. `sky` = { phase, k } (daynight.js). */
     setNight(night, sky = null) { petNight = sky && sky.phase ? petsAsleep(sky.phase, sky.k, petNight) : night > 0.6; },
     /** Is `pid`'s pet asleep now (tooltips, tests)? */
@@ -1675,15 +1689,16 @@ export function createAvatarsView(layers, overlay, toScreen) {
       return out;
     },
     setTargetLocator(fn) { locateTarget = typeof fn === 'function' ? fn : () => null; },
-    /** Players from the state (names, colours, bodies) and which one is me. */
-    setPlayers(players, me) {
+    /** Players from the state (names, colours, bodies) and which one is me; `spawn(pid)`: where a farmer without a pose
+     *  stands (tiles; the porch wherever the farmhouse is now, shared/rules/grid.js spawnAt). */
+    setPlayers(players, me, spawn = null) {
       if (me !== undefined) myPid = me;
       for (const [pid, p] of Object.entries(players)) {
         const a = ensure(pid, p.color, p.name, bodyFor(pid, p));
         a.self = pid === myPid;
         a.player = p;
         dressLook(a);
-        if (!a.pose) placeRoot(a, { ...(START.spawn[pid] || START.spawn.p1), f: 0, a: 0 });
+        if (!a.pose) placeRoot(a, { ...((spawn && spawn(pid)) || START.spawn[pid] || START.spawn.p1), f: 0, a: 0 });
       }
       syncPets(players);
     },
@@ -1728,6 +1743,8 @@ export function createAvatarsView(layers, overlay, toScreen) {
       a.ghost.update({ x: g.x, z: g.z }, true, null, a.color);
     },
     poseOf(pid) { return av.get(pid)?.pose ?? null; },
+    /** The model keys a farmer on this screen stands on (v2 S5.5: the boot's painting waits for them); [] when away. */
+    rigKeysOf(pid) { const a = av.get(pid); return a && a.root.visible ? [`avatar:${a.body}`, 'tool:sickle'] : []; },
     screenPosOf(pid) {
       const a = av.get(pid);
       if (!a || !a.pose || !a.root.visible) return null;

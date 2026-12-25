@@ -18,14 +18,16 @@
 //   pointOf(tile) -> { x, z }     a target tile's middle in view.toScreen's continuous coordinates (pure)
 //   lineKeyOf(coachStep, tool?) -> 'dock.coach.firstSeed' | 'dock.coach.harvestSeeding' | null   the coach's own line
 import { assetUrl } from '../net/asset-base.js';
-import { TUTORIAL, levelFromXp, xpForLevel, CONTENT, defOf } from '../../../shared/content/index.js';
+import { TUTORIAL, ORDERS, levelFromXp, xpForLevel, CONTENT, defOf } from '../../../shared/content/index.js';
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { currentStep, currentFarmStep, stepWords } from '../../../shared/rules/actions/tutorial.js';
 import { sortedKeys } from '../../../shared/rules/order.js';
+import { canIntake } from '../../../shared/rules/economy.js';
 import { footprint } from '../../../shared/rules/grid.js';
-import { h, kv, touchPlayer, touchText } from './dom.js';
+import { h, icon, kv, touchPlayer, touchText } from './dom.js';
 import { goalText } from './goal-text.js';
 import { LAYOUT_Q } from './layout.js';
+import { beat } from './beat.js';
 import { t as tr, lang, ctext } from '../i18n/index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -160,9 +162,35 @@ export function tileCentreOf(state, id) {
 export function lineKeyOf(c, tool = null) {
   if (!c || c.waiting) return null;
   if (c.step.id === 'plant_wheat' && (c.have ?? 0) === 0) return 'dock.coach.firstSeed';
-  if (c.step.id === 'harvest_wheat' && tool && tool.id === 'hand' && tool.seeding) return 'dock.coach.harvestSeeding';
-  return null;
+  // version 2: the Hand's sweep harvests and plants again whether or not a seed was picked: she says so, and it is short
+  if (c.step.id === 'harvest_wheat' && tool && tool.id === 'hand') return 'dock.coach.harvestSeeding';
+  return SHORT.has(c.step.id) ? `first.coach.${c.step.id}` : null;
 }
+/** Steps whose own words run over her card on a phone (version 2: a card is two lines): her shorter ones. */
+const SHORT = new Set(['sell_wheat', 'first_order', 'feed_hens', 'golden_hour']);
+
+/**
+ * "Build it" on her card (version 2, phones): the piece a building step waits for, or null when it needs none (it
+ * stands already) or is not in the tray yet. A stranger had to tap the slot named "Wheat", then Build, then a card. Pure.
+ */
+export const BUILD_STEPS = Object.freeze({ place_coop: 'coop', place_feed_mill: 'feed_mill', apple_tree: 'apple_tree', flour_together: 'mill' });
+export function buildStepOf(state, c) {
+  const def = c && !c.waiting && Object.hasOwn(BUILD_STEPS, c.step.id) ? BUILD_STEPS[c.step.id] : null;
+  if (!def || levelFromXp(state.farm.xp) < (defOf(def)?.unlock ?? 1)) return null;
+  // free, or waiting in the build tray (Grandma's Apple Tree comes with her letter): her button never spends a coin
+  if (defOf(def).cost !== 0 && !((state.farm.storage?.[def] ?? 0) > 0)) return null;
+  return Object.values(state.farm.objects).some((o) => o.def === def && Number.isFinite(o.x)) ? null : def;
+}
+
+/**
+ * Where "Name your farm" stands on her card: on a desktop at every step away from the field, on a phone nowhere (version 2:
+ * it made a third row on half the field; there a news chip asks once, in the first calm stretch: nameAsk). Always behind
+ * her "\u22EF" from the first harvest on. Pure.
+ */
+const FIELD_STEPS = new Set(['plant_wheat', 'harvest_wheat', 'choose', 'sell_wheat', 'first_order']);
+export const nameChipFits = (c, phone = false) => Boolean(c && !phone && !c.waiting && !FIELD_STEPS.has(c.step.id) && !Object.hasOwn(BUILD_STEPS, c.step.id));
+/** The calm stretch where a phone asks for the farm's name: the way to level 3, the hens fed and the field growing. Pure. */
+export const nameAsk = (state, fill) => Boolean(fill && !fill.full && namingDue(state) && harvestedOnce(state) && levelFromXp(state.farm.xp) >= 2);
 
 /**
  * The screen-space point of a target tile: view.toScreen takes continuous tile coordinates, where tile (x, z) spans
@@ -206,6 +234,24 @@ function findObj(state, pred) {
     if (Number.isFinite(o.x) && pred(o, id)) return id;
   }
   return null;
+}
+
+/**
+ * The plot matching `pred` nearest the middle of the plots (version 2: the arrow stood on the field's far corner, the first
+ * by id, where the edge of the screen or her card is): ties by id. null: none. Pure.
+ */
+export function midPlot(state, pred = () => true) {
+  const all = sortedKeys(state.farm.objects).map((id) => [id, state.farm.objects[id]]).filter(([, o]) => o.def === 'plot' && Number.isFinite(o.x) && o.gh === undefined);
+  if (!all.length) return null;
+  const mid = (k) => { const v = all.map(([, o]) => o[k]).sort((a, b) => a - b); return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; };
+  const [mx, mz] = [mid('x'), mid('z')];
+  let best = null;
+  for (const [id, o] of all) {
+    if (!pred(o)) continue;
+    const d = Math.hypot(o.x - mx, o.z - mz);
+    if (!best || d < best.d - 1e-9) best = { id, d };
+  }
+  return best ? best.id : null;
 }
 
 /**
@@ -273,9 +319,8 @@ export function targetOf(state, step, now, see = null) {
   const at = (id) => (id ? { id, tile: tileCentreOf(state, id) } : null);
   switch (step.id) {
     case 'choose':
-    case 'plant_wheat': return at(findObj(state, (o) => o.def === 'plot' && !o.crop)) || { ui: '[data-tool="seed"], [data-tool="seed_bag"]' };
-    case 'harvest_wheat': return at(findObj(state, (o) => o.def === 'plot' && o.crop && o.crop.readyAt <= now))
-      || at(findObj(state, (o) => o.def === 'plot' && o.crop));
+    case 'plant_wheat': return at(midPlot(state, (o) => !o.crop)) || { ui: '[data-tool="seed"], [data-tool="seed_bag"]' };
+    case 'harvest_wheat': return at(midPlot(state, (o) => o.crop && o.crop.readyAt <= now)) || at(midPlot(state, (o) => o.crop));
     case 'sell_wheat': return { ui: '[data-dock="market"]', ...(at(findObj(state, (o) => o.def === 'market_stand')) || {}) };
     case 'first_order': return { ui: '[data-dock="orders"]', ...(at(findObj(state, (o) => o.def === 'order_board')) || {}) };
     case 'clear_weeds': return at(debrisTarget(state, see));
@@ -288,8 +333,7 @@ export function targetOf(state, step, now, see = null) {
     case 'flour_together': return at(findObj(state, (o) => o.def === 'mill')) || { ui: buildUi('mill') };
     case 'say_hello': return { ui: '#social .social-btn, #together-btn' };
     // the waiting filler (S-03): a ripe plot to harvest, else an empty one to plant, else the one that ripens first
-    case 'grow': return at(findObj(state, (o) => o.def === 'plot' && o.crop && o.crop.readyAt <= now && !o.crop.giant))
-      || at(findObj(state, (o) => o.def === 'plot' && !o.crop))
+    case 'grow': return at(midPlot(state, (o) => o.crop && o.crop.readyAt <= now && !o.crop.giant)) || at(midPlot(state, (o) => !o.crop))
       || at(sortedKeys(state.farm.objects).filter((id) => state.farm.objects[id].def === 'plot' && state.farm.objects[id].crop
         && Number.isFinite(state.farm.objects[id].x))
         .sort((a, b) => state.farm.objects[a].crop.readyAt - state.farm.objects[b].crop.readyAt)[0] ?? null);
@@ -313,18 +357,45 @@ export function waitingFiller(state, c, now) {
 }
 
 /**
+ * A Barn that can take nothing more: the step's own words ("It is ready. Tap it to take it.") sent a new farmer to a tap
+ * that is refused, so she says what helps and the arrow goes to the Market (version 2). Null while the step can go on. Pure.
+ */
+export function fullBarn(state, c, now) {
+  if (!c || canIntake(state)) return null;
+  const lv = waitingFiller(state, c, now);
+  if (!lv && c.step.id !== 'harvest_wheat' && !makeEta(state, stepOf(c.step.id), now)?.ready) return null;
+  return { key: 'first.coach.barnFull', params: {}, have: lv ? lv.have : c.have, need: lv ? lv.need : c.need, target: { ui: '[data-dock="market"]' }, full: true };
+}
+
+/**
+ * What becomes of the glide to a new step's place: 'go' 1.3 s after the step began when the place was never in sight, 'drop'
+ * once it has been in sight for 0.4 s or the view was moved since (the view is the farmer's from then on), else 'wait'.
+ * With a mouse always 'drop': a big screen shows most of the farm, the edge arrow knows the way to the rest, and a view
+ * that moves under a mouse takes its click. `b`: { at, from?, touch?, seen? }, `seen` is kept on it; `from` and `looks`:
+ * where the view looked then and looks now (metres). Pure but for that.
+ */
+export function bringDue(b, now, inSight, looks = null) {
+  if (b.touch === false) return 'drop';
+  if (inSight) { b.seen ??= now; return now - b.seen >= 400 ? 'drop' : 'wait'; }
+  if (b.seen !== undefined && now - b.seen >= 400) return 'drop';
+  if (b.from && looks && Math.hypot(looks.x - b.from.x, looks.z - b.from.z) > 1.5) return 'drop';
+  return now - b.at >= 1300 ? 'go' : 'wait';
+}
+
+/**
  * The screen box of the pointer's arrow drawn at (x, y) turned by `deg` (shell.css .pointer .arrow: 48 x 64 px whose
  * tip is the point, turned about it), with its bob (point-bob lifts it 12 px away from the tip: QA r2 S-09, the arrow
- * at the top of its bob touched the tile above). Pure.
+ * at the top of its bob touched the tile above). `k`: drawn smaller (LOW_ARROW). Pure.
  */
-export function arrowBox(x, y, deg = 0) {
+export function arrowBox(x, y, deg = 0, k = 1) {
   const a = (deg * Math.PI) / 180;
-  const pts = [[-24, -88], [24, -88], [-24, -12], [24, -12]].map(([px, py]) => [x + px * Math.cos(a) - py * Math.sin(a), y + px * Math.sin(a) + py * Math.cos(a)]);
+  const pts = [[-24, -88], [24, -88], [-24, -12], [24, -12]].map(([px, py]) => [x + k * (px * Math.cos(a) - py * Math.sin(a)), y + k * (px * Math.sin(a) + py * Math.cos(a))]);
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
   return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
 }
-/** Do two screen boxes overlap (with `pad` px of room)? Pure. */
+/** On a phone's bar and trays the arrow is this much smaller (css/mobile.css): the room it needs lifts her card. */
+export const LOW_ARROW = 0.7;
 /**
  * The next room over a phone's bar for the coach arrow (css/mobile.css --tut-room): the room grows by the overlap of the
  * arrow on her card, capped at 220 px. Over the bar it grows again only once the last growth has landed (`landed()`:
@@ -537,8 +608,10 @@ export function mountPanelTip(frame, { label, words, closeLabel, onSeen = null, 
   const markSeen = () => { if (!seen) { seen = true; onSeen?.(); } };
   const x = h('button.panel-tip-x', { type: 'button', 'aria-label': closeLabel, on: { click: () => { markSeen(); el.remove(); } } }, '✕');
   const el = h('div.hint.panel-tip', { role: 'status' }, h('span.panel-tip-t', h('b', label), ' ', words), x);
-  frame.insertBefore(el, scroll);
-  const arm = () => setTimer(() => { if (el.isConnected && el.parentNode === frame && !frame.hidden && !el.hidden) markSeen(); }, PANEL_TIP_SEEN_MS);
+  // a short phone: the strip rolls away with the words, it stood there for 13 to 15 % of the screen (QA v2 r1 L1-16)
+  if (globalThis.matchMedia?.('(max-height: 700px)').matches) scroll.insertBefore(el, scroll.firstChild);
+  else frame.insertBefore(el, scroll);
+  const arm = () => setTimer(() => { if (el.isConnected && !frame.hidden && !el.hidden) markSeen(); }, PANEL_TIP_SEEN_MS);
   // it shows on the panel's first tab only (QA r4 S4-15: the Market's selling tip stood over Seeds and Decor); el.onTab(id)
   const own = frame.querySelector('.hh-tabs [role="tab"]')?.dataset.tab;
   el.onTab = (id) => { const was = el.hidden; el.hidden = Boolean(own) && id !== own; if (was && !el.hidden) arm(); };
@@ -646,7 +719,7 @@ export function createTutorial(S) {
       if (inBar && landMq?.matches) way = [r.right + 4, r.top + r.height / 2, 90];
       else if (inBar) {
         way = [r.left + r.width / 2, r.top - 4, 0];
-        barRoom(card, arrowBox(...way));
+        barRoom(card, arrowBox(...way, LOW_ARROW));
       } else if (uiEl.closest('#dock, .dock-minis')) {
         // the dock's neighbours sit left of and above it: come in diagonally from the open farm, up-left; straight down
         // from above; up-right; never on Grandma's card or a neighbouring door
@@ -656,7 +729,7 @@ export function createTutorial(S) {
         // from above, the room over the tray (or the pop-up) grown until her card clears the arrow (QA r2 S-08: it
         // covered her "0/3")
         way = sideWays(r, ['above'])[0];
-        barRoom(card, arrowBox(...way));
+        barRoom(card, arrowBox(...way, LOW_ARROW));
       } else if (uiEl.closest('#tools-flyout, #build-tray, #seed-tray')) {
         // a tile in the tool pop-up or a card in a tray: from the side that has no neighbour (S-09: the arrow for "Строй"
         // lay on "Семена" above it, the one for the Coop card on "Upgrade" beside it); the phone's pop-up opens its rows
@@ -683,12 +756,14 @@ export function createTutorial(S) {
     // a target behind Grandma's card counts as out of sight: the edge arrow above the card points down to it
     const behind = card && s.x >= card.left && s.x <= card.right && s.y >= card.top && s.y <= card.bottom;
     let tileWay = null;
-    if (s.visible && !behind && s.x > m && s.x < W - m && s.y > m && s.y < H - m) {
+    // (v2: the arrow is 48 px wide, so 30 px from a side is room enough: at 70 a plot in plain sight counted as off screen)
+    if (s.visible && !behind && s.x > 30 && s.x < W - 30 && s.y > m && s.y < H - m) {
       // from above; from below when that lies on her card (QA r2 S-08)
       tileWay = card ? arrowWay([[s.x, s.y, 0], [s.x, s.y, 180]], [card], { w: W, h: H }) : [s.x, s.y, 0];
       if (card && overlaps(arrowBox(...tileWay), card, 2)) tileWay = null;
     }
     if (tileWay) {
+      if (bring && bringDue(bring, performance.now(), true) === 'drop') bring = null;
       el.classList.remove('edge');
       el.style.transform = `translate3d(${Math.round(tileWay[0])}px, ${Math.round(tileWay[1])}px, 0)${tileWay[2] ? ` rotate(${tileWay[2]}deg)` : ''}`;
       // a quest card (#banners, under #pointers) over the plot: the arrow steps aside while the card is up, so it never
@@ -710,7 +785,30 @@ export function createTutorial(S) {
       const qcard = document.querySelector('#banners > .unlock-banner');
       const cr = qcard?.getClientRects?.().length ? qcard.getBoundingClientRect() : null;
       el.classList.toggle('under-card', !clear || Boolean((card && overlaps(box, card, 0)) || (cr && overlaps(box, cr, 0))));
+      bringIn();
     }
+  }
+  /**
+   * She never points off a phone's screen (version 2): when a step begins and its place is out of sight, the view goes there
+   * once, by itself, as soon as nothing is in the way of it: no finger on the farm, no panel, no ghost being placed. After
+   * that the view is the farmer's; the edge arrow (and a tap on it) still knows the way. So it is when the place was in
+   * sight and when the view was moved since. Not with a mouse: the view went to the new Feed Mill while a farmer looked at
+   * the Coop, and the click meant for the hens opened the mill.
+   */
+  let bring = null;            // { step, at, from, touch, seen? }: a step just began, with the view looking at `from`
+  const viewAt = () => { const c = view.camera?.get?.(); return Number.isFinite(c?.tx) ? { x: c.tx, z: c.tz } : null; };
+  let fingers = 0;
+  S.controller?.on?.('finger', ({ n }) => { fingers = n; if (n > 0) bring = null; });
+  function bringIn() {
+    if (!bring || !coach || bring.step !== coach.dataset.step) return;
+    const due = bringDue(bring, performance.now(), false, viewAt());
+    if (due === 'drop') bring = null;
+    if (due !== 'go') return;
+    if (fingers > 0 || S.controller.tool?.build || ui.panels?.top?.() || document.body.classList.contains('celebrating')) return;
+    if (globalThis.__hh?.playableAt == null || !pointer?.target?.tile) return;
+    bring = null;
+    const a = aimOf(pointer.target);
+    view.focus(a.x, a.z);
   }
   /**
    * The arrow's point on a target object: one the farm's pick finds it at (S3-01), re-checked at most every 400 ms (a
@@ -796,19 +894,27 @@ export function createTutorial(S) {
   let coachRo = null;
   // --coach-up: her card's top from the screen's foot (the stroke chip under her lifts it: QA r4 S4-03)
   const wrap = document.getElementById('tray-wrap');
+  // (v2: only what changed is written: a variable on the body styles the whole page again, 180 elements in the middle of
+  // a stroke, although her card had not moved)
+  const vars = new Map();
+  function bodyVar(name, value) {
+    if ((vars.get(name) ?? null) === value) return;
+    vars.set(name, value);
+    if (value === null) document.body.style.removeProperty(name); else document.body.style.setProperty(name, value);
+  }
   function coachUp() {
     const r = coach?.isConnected ? coach.getBoundingClientRect() : null;
-    document.body.style.setProperty('--coach-h', `${Math.round(r?.height ?? 0)}px`);
+    bodyVar('--coach-h', r?.height ? `${Math.round(r.height)}px` : null);
     // mid stagger-in the stack is up to 32 px low, and a late one is cancelled (no animationend): take it out
-    if (r?.height) document.body.style.setProperty('--coach-up', `${coachUpAt(innerHeight, r.top, wrap ? getComputedStyle(wrap).translate : '')}px`);
+    if (r?.height) bodyVar('--coach-up', `${coachUpAt(innerHeight, r.top, wrap ? getComputedStyle(wrap).translate : '')}px`);
   }
   wrap?.addEventListener('animationend', coachUp);
   window.addEventListener('resize', coachUp);
   function closeCoach() {
     if (coach) { coach.remove(); coach = null; coachKey = ''; }
     coachRo?.disconnect();
-    document.body.style.removeProperty('--coach-h');
-    document.body.style.removeProperty('--coach-up');
+    bodyVar('--coach-h', null);
+    bodyVar('--coach-up', null);
     document.body.classList.remove('coach-on');
     setPointer(null);
     setPulse(null);
@@ -883,6 +989,20 @@ export function createTutorial(S) {
     ui.nameFarm();
   }
 
+  let nameWait = 0;
+  /** A phone asks once per farmer and device; later it is behind her "⋯", like on the first harvest. */
+  function askName(state, fill) {
+    const asked = `hh.nameAsk.${store.pid}`;
+    if (!touchMq?.matches || !nameAsk(state, fill) || kv.get(asked, false)) return;
+    // one line at a time: a quest's chip under it covered the far corner of the field
+    if (document.querySelector('#banners > *')) { clearTimeout(nameWait); nameWait = setTimeout(render, 3000); nameWait?.unref?.(); return; }
+    kv.set(asked, true);
+    ui.banner({ id: 'name-farm', kind: 'new', ribbon: () => tr('dock.coach.name'), message: '', things: [], ttl: 15_000,
+      actions: [{ label: () => tr('first.name.go'), kind: 'sky', fn: nameFarm }],
+      chip: { mark: () => icon('farmhouse', { size: 30, alt: '' }), title: () => tr('dock.coach.name'), more: () => tr('first.name.go'),
+        label: () => `${tr('dock.coach.name')}: ${tr('first.name.go')}`, fn: nameFarm } });
+  }
+
   function render() {
     const state = store.state;
     if (!state || !state.farm.tut) { closeCoach(); return; }
@@ -892,14 +1012,18 @@ export function createTutorial(S) {
     const c = coachStep(state, store.pid, { partnerOnline: partner && S.hud?.isOnline ? S.hud.isOnline(partner) : undefined });
     if (!c) { closeCoach(); return; }
     if (c.list === 'together' && c.startOpen && !c.waiting) tickStart(state);
-    const chip = namingDue(state) && harvestedOnce(state);
+    const chip = namingDue(state) && harvestedOnce(state) && nameChipFits(c, Boolean(touchMq?.matches));
+    // while the player is already placing the step's piece, the arrow would only distract from the ghost
+    const build = S.controller?.tool?.build;
+    const placing = Boolean(build && !build.moveId && Object.hasOwn(BUILD_STEPS, c.step.id) && build.def === BUILD_STEPS[c.step.id]);
+    const piece = touchMq?.matches && !build ? buildStepOf(state, c) : null;
     // a step that waits for a level: the deed that gets there, with its XP to go and the arrow (S-03)
-    const fill = waitingFiller(state, c, store.now());
+    const fill = fullBarn(state, c, store.now()) ?? waitingFiller(state, c, store.now());
     const have = fill ? fill.have : c.have;
     const need = fill ? fill.need : c.need;
     const words = stepWords(state, c.step);   // F3-10: placing the Windmill changes her words, not her count
-    const first = lineKeyOf(c, S.controller?.tool);
-    const key = `${c.track}:${c.step.id}:${c.have}:${c.waiting || ''}:${fill ? fill.params.n : ''}:${chip}:${lang()}:${words ? words.key : ''}:${first || ''}`;
+    const first = piece ? `first.coach.${piece}` : placing && touchMq?.matches ? 'first.coach.placing' : lineKeyOf(c, S.controller?.tool);
+    const key = `${c.track}:${c.step.id}:${c.have}:${c.waiting || ''}:${fill ? fill.params.n ?? fill.key : ''}:${chip}:${lang()}:${words ? words.key : ''}:${first || ''}`;
     if (key !== coachKey) {
       coachKey = key;
       menuOpen = false;
@@ -907,6 +1031,10 @@ export function createTutorial(S) {
       const acts = [];
       if (c.step.id === 'say_hello' && ACTIONS.tutDone) {
         acts.push(h('button.btn.btn--sky.btn--small', { type: 'button', on: { click: () => S.social?.sendEmote('wave') } }, tr('moments.coach.wave')));
+      }
+      if (piece) {
+        acts.push(h('button.btn.btn--small.coach-build', { type: 'button', on: { click: () => { if (S.controller.place(piece)) render(); } } },
+          tr(piece === 'apple_tree' ? 'first.coach.plantIt' : 'first.coach.buildIt')));
       }
       if (chip) acts.push(h('button.chip.coach-name', { type: 'button', on: { click: nameFarm } }, tr('dock.coach.name')));
       // the rarer choices live behind one "⋯" button with 36 px rows: four 21 px links 2 px apart made one stray
@@ -916,7 +1044,7 @@ export function createTutorial(S) {
       const menu = more.length ? h('div.coach-menu.paper', { role: 'menu', 'aria-label': tr('moments.coach.menu'), hidden: true }, ...more) : null;
       const moreBtn = menu ? h('button.coach-more', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': tr('moments.coach.more'),
         'data-tip': tr('moments.coach.moreTip'), on: { click: () => setMenu(!menuOpen) } }, h('span', { 'aria-hidden': 'true' }, '⋯')) : null;
-      const said = touchText(first ? tr(first) : stepText(c.step, state), touchPlayer(S.controller));   // a phone taps, has no G key
+      const said = touchText(first ? tr(first, { n: c.step.id === 'first_order' ? ORDERS.first.items.wheat : c.need }) : stepText(c.step, state), touchPlayer(S.controller));   // a phone taps, has no G key
       const text = fill ? tr(fill.key, fill.params) : said;
       // one line and a progress bar (S5): Grandma's face, her words, the count; her name is the face's label
       // features' tracker check (M1b) reads what the coach says: the message key and its params
@@ -927,7 +1055,7 @@ export function createTutorial(S) {
         h('div.paper.coach-paper',
           grandmaPortrait(40),
           h('div.say',
-            h('p.line', h('span.sr-only', `${tr('moments.coach.grandma')}: `), text),
+            h('p.line', h('span.sr-only', `${tr('moments.coach.grandma')}: `), h('span.said', text)),
             need > 1 || have > 0 ? h('div.prog', { 'aria-label': `${Math.min(have, need)} / ${need}` },
               h('span.bar', h('i', { style: { width: `${pct}%` } })), h('span.n', `${Math.min(have, need)}/${need}`),
               // the harvest step while the crop still grows: when it is ripe, ticking (QA r1 S-18); not read out each second
@@ -943,6 +1071,9 @@ export function createTutorial(S) {
         });
       }
       if (coach) coach.replaceWith(next); else slot.prepend(next);
+      // …and at each piece of the clearing: the next weed may stand behind the trees
+      if (coach?.dataset.step !== next.dataset.step || coach?.dataset.waiting !== next.dataset.waiting
+        || (next.dataset.step === 'clear_weeds' && coach?.dataset.params !== next.dataset.params)) bring = { step: next.dataset.step, at: performance.now(), from: viewAt(), touch: S.controller?.input === 'touch' };
       coach = next;
       // the card's height for what must stand above it on a phone (the Undo chip covered her naming chip: QA r1 S-14)
       if (typeof ResizeObserver === 'function') {
@@ -956,20 +1087,16 @@ export function createTutorial(S) {
       document.body.classList.add('coach-on');
       setShown(true, c.step.id);
     }
-    // while the player is already placing something, the arrow would only distract from the ghost
-    const build = S.controller.tool && S.controller.tool.build;
-    const t = c.step.task;
-    const wants = t && (t.verb === 'place' || (t.verb === 'plant' && CONTENT.trees.has(t.ref))) ? t.ref
-      : c.step.id === 'flour_together' ? 'mill' : null;
-    const placing = Boolean(build && wants && build.def === wants);
-    const target = fill ? fill.target : placing ? null : targetOf(state, c.step, store.now(), see());
+    askName(state, fill);
+    // her own button builds it: no arrow beside it on the tool in hand
+    const target = fill ? fill.target : placing || piece ? null : targetOf(state, c.step, store.now(), see());
     setPointer(target);
     setPulse(c.step.id === 'clear_weeds' && target?.tile ? target.tile : null);
     // the step's tool pulses in the tray until it is in hand ("Drag the Sickle across the ripe Wheat"); the Hand plants
     // through the seed picker, so a planting step asks for no other tool while the Hand is out
     for (const el of document.querySelectorAll('.tool.tool-hint')) el.classList.remove('tool-hint');
     const handPlants = c.step.tool === 'seed_bag' && S.controller.tool.id === 'hand';
-    if (!c.waiting && c.step.tool && !handPlants && S.controller.tool.id !== c.step.tool) {
+    if (!c.waiting && !piece && c.step.tool && !handPlants && S.controller.tool.id !== c.step.tool) {
       // the tool's own button, or the slot that holds it (the Tools flyout, the phone's one slot: release 1.0 S2, S3)
       (S.toolbar?.slotOf?.(c.step.tool) ?? document.querySelector(`.tool[data-tool="${c.step.tool}"]`))?.classList.add('tool-hint');
     }
@@ -990,6 +1117,7 @@ export function createTutorial(S) {
   function coachChoices(state, c) {
     const out = [];
     const me = state.players[store.pid];
+    if (namingDue(state) && harvestedOnce(state) && !nameChipFits(c, Boolean(touchMq?.matches))) out.push([tr('dock.coach.name'), nameFarm]);
     if (c.list === 'track' && c.track !== 'choose' && ACTIONS.tutSkip) {
       out.push([tr('moments.coach.skip'), () => S.controller.do('tutSkip', {})]);
       // GDD §7.4: the two tracks are "auto-assigned by who acts first and swappable"
@@ -1065,7 +1193,7 @@ export function createTutorial(S) {
   }
   ui.panels.on('open', (name) => { if (TIP_FOR_PANEL[name]) firstUse(TIP_FOR_PANEL[name], { panel: name }); });
   // a panel's tip strip goes with its sheet (unseen when it closed within 2 s: it comes again on the next open)
-  ui.panels.on('close', (name) => { document.getElementById(`panel-${name}`)?.querySelector('.panel-tip')?.remove(); });
+  ui.panels.on('gone', (name) => { document.getElementById(`panel-${name}`)?.querySelector('.panel-tip')?.remove(); });
   ui.panels.on('tab', (name, id) => document.getElementById(`panel-${name}`)?.querySelector('.panel-tip')?.onTab?.(id));
 
   // ---- step done: a quick ✓ before the next step --------------------------------------------------------------
@@ -1075,21 +1203,32 @@ export function createTutorial(S) {
     setTimeout(() => coach && coach.classList.remove('done'), 700);
   });
 
-  let raf = 0;
-  const soon = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
-  for (const t of ['players', 'tut', 'objects', 'xp', 'name']) store.subscribe(t, soon);
+  const { soon } = beat.on({ store, topics: ['players', 'tut', 'objects', 'xp', 'name', 'inventory'], draw: () => render(), priority: 1 });
   S.controller.on('tool', soon);
+  S.controller.on('build', soon);
   setInterval(soon, 4000);       // a crop ripening moves the harvest pointer without any delta
+  /** Phones (version 2): while something grows, the wait takes the place of her words, so the card stays two lines. */
+  function waitWords(text) {
+    const line = coach.querySelector('.line');
+    const said = line?.querySelector('.said');
+    if (!said) return;
+    let w = line.querySelector('.wait');
+    if (text === null) { w?.remove(); said.classList.remove('sr-only'); return; }
+    if (!w) { w = h('span.wait', { 'aria-hidden': 'true' }); line.append(w); said.classList.add('sr-only'); }   // read out once, not each second
+    if (w.textContent !== text) w.textContent = text;
+  }
   // the harvest step's "ripe in 0:42" (S-18) and a make step's "ready in 4:12, then collect it" (QA r2 S-06): a text
   // node ticking once a second, never a re-render of the card; a step with no progress bar gets a row of its own
   setInterval(() => {
     if (!coach || !store.state) return;
     const step = { id: coach.dataset.step, task: stepOf(coach.dataset.step)?.task };
     const now = store.now();
-    const ms = coach.dataset.waiting ? null : ripeEta(store.state, step, now);
-    const made = ms === null && !coach.dataset.waiting ? makeEta(store.state, step, now) : null;
+    const own = !coach.dataset.waiting && !/barnFull/.test(coach.dataset.msg);
+    const ms = own ? ripeEta(store.state, step, now) : null;
+    const made = ms === null && own ? makeEta(store.state, step, now) : null;
     const text = ms !== null ? tr('dock.coach.ripeIn', { d: clock(ms) })
       : made ? (made.ready ? tr('dock.coach.makeReady') : tr('dock.coach.makeIn', { d: clock(made.ms) })) : null;
+    if (touchMq?.matches) { waitWords(ms !== null ? tr('first.coach.ripeIn', { d: clock(ms) }) : made ? tr(made.ready ? 'first.coach.makeReady' : 'first.coach.makeIn', { d: clock(made.ms ?? 0) }) : null); return; }
     let eta = coach.querySelector('.prog .eta');
     if (!eta) {
       if (text === null) return;

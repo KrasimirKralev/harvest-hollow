@@ -133,6 +133,9 @@ export function modelKey(batch, key, fallback) {
   return { key: `hh:${key}`, bounds: g.boundingBox.clone(), real: false };
 }
 
+/** The geometry of a stand-in `modelKey` defined, or null. */
+export const standIn = (key) => (key.startsWith('hh:') && made.get(key.slice(3))) || null;
+
 /** Bounds of a stand-in or real key (stand-ins first: they are what `modelKey` defined). */
 export function boundsOfKey(key) {
   if (key.startsWith('hh:') && made.has(key.slice(3))) return made.get(key.slice(3)).boundingBox.clone();

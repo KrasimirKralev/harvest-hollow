@@ -5,8 +5,10 @@
 //   1. no naming gate: nothing modal over the farm at boot, and the coach's first instruction is planting
 //   2. the first seed is in the ground in at most 3 clicks / taps (a plot, then Wheat in the picker)
 //   3. the Hand keeps the seed: each next plot plants with one click (6 plots: the coach moves on to harvesting)
-//   4. a dev warp ripens them; each ripe plot harvests with one click (the coach moves on to selling)
-//   5. the naming chip shows after the first harvest (never before, never a gate)
+//   4. they ripen by themselves in ten seconds (version 2: a farm's first wheat, shared/rules/first-steps.js); each ripe
+//      plot harvests with one click (the coach moves on to selling)
+//   5. "Name your farm" waits behind her "⋯" from the first harvest on (never before, never a gate, and since version 2
+//      never a third row over the field: the chip comes with a later step)
 //   6. the Market's door, then Sell: the coach's count moves (or she moves on)
 // Throughout, every 500 ms: features' M1b probe (COACH_PROBE in tools/e2e-rel-features.mjs: while the coach card is
 // visible the tracker is hidden or mirrors it; read from that file's text, since importing it runs its own main).
@@ -14,10 +16,10 @@
 //
 //   node tools/first-five.mjs --port 4471 [--runs "1366x768:en,Small 360:bg"] [--slow N] [--shots <dir>]
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { ROOT, sleep, parseArgs, startServer, farmDir, launch, openPage, loadFarm, tilePoint } from './hud-audit.mjs';
 import { tapAt, locate, press, settled, door, tileTap } from './tap-count.mjs';
+import { scratchDir } from './scratch-dir.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const port = Number(args.port || 4471);
@@ -46,7 +48,7 @@ const plots = (page) => page.evaluate(() => {
 
 async function play(browser, { screen, lang }) {
   const desk = !/360|iPhone/i.test(screen);
-  const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'hh-first5-'));
+  const tmp = scratchDir('hh-first5-');
   const dataDir = farmDir(tmp, 'fresh');
   const srv = startServer({ port, dataDir });
   const errors = [];
@@ -132,7 +134,7 @@ async function play(browser, { screen, lang }) {
     for (const p of (await plots(page)).filter((q) => !q.crop)) {
       if (!(await hit(p.x, p.z))) continue;
       await sleep(900 * slow);
-      if (!(await tapButton(['.seed-pop:not([hidden]) .sp-seed[data-crop="wheat"]']))) continue;
+      if (!(await tapButton(['.seed-pop:not([hidden]) [data-crop="wheat"]']))) continue;
       await sleep(1500 * slow);
       if ((await plots(page)).find((q) => q.id === p.id)?.crop === 'wheat') { planted = p.id; break; }
       if (clicks > 6) break;
@@ -161,8 +163,9 @@ async function play(browser, { screen, lang }) {
     await shot(page, '03-six-planted');
 
     // 4. ripe: one click each
-    await page.evaluate(() => window.__hh.dev.warp(65_000));
-    await sleep(2500 * slow);
+    const sown = await page.evaluate(() => Math.max(...Object.values(window.__hh.state.farm.objects).filter((o) => o.crop).map((o) => o.crop.readyAt - o.crop.plantedAt)));
+    check('the first wheat takes ten seconds', sown <= 10_000, `${sown} ms`);
+    for (let i = 0; i < 24 && (await plots(page)).filter((q) => q.ripe).length < 6; i++) await sleep(500);
     const ripe = (await plots(page)).filter((q) => q.ripe);
     const cut = [];
     for (const p of ripe) {
@@ -177,11 +180,10 @@ async function play(browser, { screen, lang }) {
     await sleep(1500 * slow);
     const afterHarvest = await coachMsg(page);
     check('the harvest done: the coach moves on to selling', afterHarvest === 'TUTORIAL:step.sell_wheat', afterHarvest);
-    const chip = await page.evaluate(() => {
-      const c = document.querySelector('.coach-name');
-      return c ? { shown: !c.closest('[hidden]') && c.getClientRects().length > 0, text: c.textContent.trim() } : null;
-    });
-    check('the naming chip shows after the first harvest (a chip, not a gate)', chip?.shown && !(await page.evaluate(() => window.__hh.ui.panels.top())), JSON.stringify(chip));
+    const naming = await page.evaluate(() => ({ chip: Boolean(document.querySelector('.coach-name')), panel: window.__hh.ui.panels.top(),
+      first: document.querySelector('.coach-menu .coach-item')?.textContent.trim() ?? null }));
+    const nameWords = { en: 'Name your farm', bg: 'Кръсти фермата' }[lang];
+    check('"Name your farm" waits behind her ⋯ after the first harvest: no chip, no gate', !naming.chip && !naming.panel && naming.first === nameWords, JSON.stringify(naming));
     await shot(page, '04-harvested');
 
     // 5. sell: the Market's door, then Sell
@@ -209,7 +211,6 @@ async function play(browser, { screen, lang }) {
     await sleep(600);
     await page?.browserContext().close().catch(() => {});
     await srv.stop();
-    fs.rmSync(tmp, { recursive: true, force: true });
   }
   check('M1b probe (features): one voice in every 500 ms sample', samples.n > 10 && samples.bad.length === 0,
     `${samples.n} samples, coach visible in ${samples.visible}${samples.bad.length ? `, bad ${JSON.stringify(samples.bad.slice(0, 3))}` : ''}`);

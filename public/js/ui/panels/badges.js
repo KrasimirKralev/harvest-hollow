@@ -10,6 +10,7 @@
 import { boardSlots, shortfall, storyView, giftView } from './goals-model.js';
 import { barnView, levelOf } from './model.js';
 import { ORDERS } from '../../../../shared/content/index.js';
+import { beat } from '../beat.js';
 
 export const BADGE_TONE = Object.freeze({ orders: 'calm', journal: 'calm', barn: null, market: null });
 
@@ -34,9 +35,7 @@ export function badgesFor(state, pid, now) {
 /** Keep the dock badges current from store changes (throttled); returns a stop function. */
 export function startBadges(ui, store) {
   if (!ui || !ui.panels || typeof ui.panels.badge !== 'function' || !store || typeof store.on !== 'function') return () => {};
-  let timer = 0;
   const run = () => {
-    timer = 0;
     try {
       const b = badgesFor(store.state, store.pid, store.now());
       for (const [name, v] of Object.entries(b)) if (ui.panels.has(name)) ui.panels.badge(name, v, BADGE_TONE[name] ?? null);
@@ -44,8 +43,8 @@ export function startBadges(ui, store) {
       console.error('panel badges failed', err);
     }
   };
-  const off = store.on('change', () => { if (!timer) timer = setTimeout(run, 500); });
+  const off = beat.on({ store, topics: ['*'], draw: run, priority: 3, every: 500 });
   const tick = setInterval(run, 30_000);         // the day turns, orders refill: time alone changes badges too
   run();
-  return () => { off?.(); clearInterval(tick); clearTimeout(timer); };
+  return () => { off(); clearInterval(tick); };
 }

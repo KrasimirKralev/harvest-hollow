@@ -14,11 +14,15 @@
 // overflow first, and normalize() then refills the inventory from overflow, so the overflow pile only ever holds
 // what is truly above capacity.
 //
+// Version 2 (M4): supplies (feed, Compost, Fertilizer, Wood, Planks, Wooden Crates: isSupply) stand on their own shelf
+// with no limit. They are ordinary goods in `farm.inventory` (available, consume, Keep N, selling: all as before) that
+// neither count toward the Barn nor ever sit in the overflow, so running the farm never jams it.
+//
 // Percentages are basis points; every result is an integer (index.js rule 4).
 import { LEDGER_MAX, PLAYER_SLOTS } from '../content/config.js';
 import {
   itemOf, cropOf, treeOf, animalOf, recipeOf, feedOf, levelFromXp, barnCapacity, masteryStars, MASTERY, GROWTH, SAFETY,
-  MARKET, live, expansionOf, isLive, PERKS,
+  MARKET, live, expansionOf, isLive, PERKS, SUPPLIES,
 } from '../content/index.js';
 import { dayIndex, seasonOf } from './calendar.js';
 import { sortedKeys } from './order.js';
@@ -153,9 +157,15 @@ export function isBigSpend(state, pid, now, coins, acorns = 0) {
 
 // ---- goods ------------------------------------------------------------------------------------------------
 
+const SUPPLY_IDS = new Set(SUPPLIES);
+
+/** True for a supply (version 2): it stands on the shelf beside the Barn, without a limit, and never counts in it. */
+export const isSupply = (item) => SUPPLY_IDS.has(item) || itemOf(item)?.kind === 'feed';
+
+/** Units of a goods map that count toward the Barn (supplies do not). */
 const sumOf = (o) => {
   let n = 0;
-  for (const k in o) if (Object.hasOwn(o, k)) n += o[k];
+  for (const k in o) if (Object.hasOwn(o, k) && !isSupply(k)) n += o[k];
   return n;
 };
 
@@ -163,13 +173,22 @@ const sumOf = (o) => {
 // + the farmhouse upgrades (wave 4) and the Golden Barn (wave 4b, an Acorn shop relic)
 export const barnCap = (state) => barnCapacity(state.farm.barn ?? 0) + upgradeBonus(state, 'barnCap')
   + relicBarnCap(state);
-/** Units in the Barn proper (overflow excluded). */
+/** Units in the Barn proper (overflow and supplies excluded). */
 export const stockOf = (state) => sumOf(state.farm.inventory);
-/** Units in the overflow pile. */
+/** Units in the overflow pile (supplies excluded: they never belong there). */
 export const overflowOf = (state) => sumOf(state.farm.overflow);
+/** Units the Barn holds in all, overflow included: the number to show against barnCap(). Supplies are not in it. */
+export const barnCount = (state) => stockOf(state) + overflowOf(state);
+/** Units on the supplies shelf. */
+export function suppliesCount(state) {
+  let n = 0;
+  for (const m of [state.farm.inventory, state.farm.overflow]) for (const k of Object.keys(m)) if (isSupply(k)) n += m[k];
+  return n;
+}
+/** The most units optional intake may fill the Barn to (GDD §3.6: 2 x capacity). */
+export const barnRoomMax = (state) => mulBp(barnCap(state), MARKET.barn.overflowMulBp);
 /** True while optional intake (harvest, collect, tray) may still land: below 2 x capacity (GDD §3.6). */
-export const canIntake = (state) => stockOf(state) + overflowOf(state)
-  < mulBp(barnCap(state), MARKET.barn.overflowMulBp);
+export const canIntake = (state) => barnCount(state) < barnRoomMax(state);
 
 /** Units of an item available to use or sell (barn + overflow). */
 export function available(state, item) {
@@ -196,6 +215,13 @@ export const unkept = (state, item) => Math.max(0, available(state, item) - kept
  * the rest. Canonical item order (sortedKeys), so live, replayed and predicted states agree (index.js rule 3).
  */
 export function normalize(tx) {
+  // version 2: a supply an older save left in the overflow goes to the shelf
+  for (const item of sortedKeys(tx.state.farm.overflow)) {
+    if (!isSupply(item)) continue;
+    const k = tx.state.farm.overflow[item];
+    tx.del(['farm', 'overflow', item]);
+    tx.inc(['farm', 'inventory', item], k, { dropZero: true });
+  }
   const cap = barnCap(tx.state);
   let inv = stockOf(tx.state);
   if (inv < cap) {
@@ -210,6 +236,7 @@ export function normalize(tx) {
     // only an old save (M0 had no capacity) or a future capacity change can get here
     for (const item of sortedKeys(tx.state.farm.inventory).reverse()) {
       if (inv <= cap) break;
+      if (isSupply(item)) continue;
       const k = Math.min(inv - cap, tx.state.farm.inventory[item]);
       tx.inc(['farm', 'inventory', item], -k, { dropZero: true });
       tx.inc(['farm', 'overflow', item], k, { dropZero: true });
@@ -220,11 +247,13 @@ export function normalize(tx) {
 
 /**
  * Take goods in (harvest, collect, trays, gifts, rewards, refunds). Always lands: the inventory up to capacity,
- * the rest in overflow (emits `overflowed`). Optional intake checks canIntake() BEFORE calling this.
+ * the rest in overflow (emits `overflowed`); a supply always goes to its shelf. Optional intake checks canIntake()
+ * BEFORE calling this.
  */
 export function intake(tx, item, qty) {
   if (!Number.isSafeInteger(qty) || qty <= 0) throw new Error(`intake: bad qty ${qty}`);
   if (!itemOf(item)) throw new Error(`intake: unknown item ${item}`);
+  if (isSupply(item)) { tx.inc(['farm', 'inventory', item], qty, { dropZero: true }); return; }
   const room = Math.max(0, barnCap(tx.state) - stockOf(tx.state));
   const inside = Math.min(room, qty);
   if (inside > 0) tx.inc(['farm', 'inventory', item], inside, { dropZero: true });
@@ -493,12 +522,13 @@ export function demandLeft(state, item, now) {
 /**
  * What selling `qty` of `item` pays right now: { coins, demand } (demand = units at the +50 % bonus). Pure: the
  * sell panel previews with it. `pid` (the seller, M2): the Artisan perk adds 5 % on crafted goods they sell.
+ * `demand: false` (version 2, auto-sale.js): the plain price; the day's Demand units stay for a sale by hand.
  */
-export function saleOf(state, item, qty, now, pid = null) {
+export function saleOf(state, item, qty, now, pid = null, { demand: withDemand = true } = {}) {
   let p = unitPrice(state, item, now);
   const craftBp = pid && itemOf(item)?.kind === 'craft' ? playerPerk(state, pid, 'artisan', 'craftSellBp') : 0;
   if (craftBp > 0) p = mulBp(p, 10_000 + craftBp);
-  const demand = Math.min(qty, demandLeft(state, item, now));
+  const demand = withDemand ? Math.min(qty, demandLeft(state, item, now)) : 0;
   const bonusP = mulBp(p, 10_000 + MARKET.demand.bonusBp);
   return { coins: p * (qty - demand) + bonusP * demand, demand };
 }
@@ -517,11 +547,20 @@ export const targetsOf = (a) => (Array.isArray(a.ids) ? a.ids : typeof a.id === 
 /** BAD_ARGS unless exactly one of `id` / `ids` was sent. */
 export const oneTarget = (a) => (a.id === undefined) !== (a.ids === undefined);
 
+/** "There was something to do here, but for coins, goods or room." */
+const SHORT = new Set([ERR.NO_COINS, ERR.NO_ITEMS, ERR.STORAGE_FULL]);
+/**
+ * Why a stroke did nothing, target by target (`why` so far, `code` of the next one): what it was short of comes before "not
+ * ready" or "done already", whichever target was first. A hen that eats must not hide the hungry one there are no coins for.
+ */
+export const whyNone = (why, code) => (why === null || (SHORT.has(code) && !SHORT.has(why)) ? code : why);
+
 /**
  * Plan a stroke: `step(id)` checks one target against the plan so far (it may record what it reserves in its own
  * closure) and returns null (OK) or an ERR code. Partial success: the stroke applies to every target that passes,
- * in stroke order; with none, the action rejects with the first target's code. A SOFT code (RESERVED, PINNED,
- * BIG_SPEND) on any target rejects the whole stroke, so the player is asked once and the resend covers all.
+ * in stroke order; with none, the action rejects with the first target's code, or with what it was short of (whyNone).
+ * A SOFT code (RESERVED, PINNED, BIG_SPEND) on any target rejects the whole stroke, so the player is asked once and the
+ * resend covers all.
  * @param {string[]} ids @param {(id: string) => string | null} step
  * @param {Set<string>} soft the soft codes (protocol SOFT)
  * @returns {{ ok: string[], code: string | null }}
@@ -532,7 +571,7 @@ export function planBatch(ids, step, soft) {
   for (const id of ids) {
     const c = step(id);
     if (c && soft.has(c)) return { ok: [], code: c };
-    if (c) first ??= c;
+    if (c) first = whyNone(first, c);
     else ok.push(id);
   }
   return { ok, code: ok.length ? null : first };

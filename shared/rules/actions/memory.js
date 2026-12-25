@@ -5,7 +5,8 @@
 //   auto     the rules add them at the moments GDD §5.9 lists: the farm named, an animal named (its first name), every
 //            5th farm level, the first blue-ribbon animal, the first harvest together (the first Together Combo),
 //            each Restoration project, each Town Project built, a postcard at the first play of each season, and
-//            (M2) each Platinum Fair, Grandma's visit and the end of a Friendly Duel
+//            (M2) each Platinum Fair, Grandma's visit and the end of a Friendly Duel; (version 2) a prized crop one
+//            farmer planted and the other harvested, at most one a week and not counted for the ribbon
 //   offered  "a Memory Book page is offered" (Golden Hour, a duet, story cards with `memory`, a photo from photo
 //            mode): the client asks, and `memoryPage` keeps it. At most MEMORY.manualPerDay offered pages a player a
 //            day count for the ribbon (photo mode is free to use; the ribbon cannot be farmed with the shutter).
@@ -26,7 +27,7 @@ export const MEMORY = Object.freeze({ max: 200, manualPerDay: 2, textMax: 60 });
 
 /** Auto page kinds (rules) and offered kinds (`memoryPage`). */
 export const MEMORY_AUTO = Object.freeze(['farm', 'animal', 'level', 'prized', 'together', 'project', 'town',
-  'season', 'platinum', 'grandma', 'duel']);
+  'season', 'platinum', 'grandma', 'duel', 'prizedCrop']);
 export const MEMORY_OFFERED = Object.freeze(['photo', 'golden', 'duet', 'quest']);
 
 /** True when the Memory Book plays (the ribbon that counts it is live). */
@@ -47,6 +48,9 @@ export function addPage(tx, ctx, k, { by = ctx.pid, ref = null, text = null, cou
   tx.emit({ e: 'memoryPage', n: m.n, k, ref: row.ref ?? null, counts, by });
   return true;
 }
+
+/** True when a page of kind `k` was made after `since` (ms). */
+export const pageSince = (state, k, since) => memoryRows(state).some((r) => r.k === k && r.at > since);
 
 /** The season postcard (GDD §5.9 A6): the first action of a new season adds one. */
 export function seasonPostcard(tx, ctx) {

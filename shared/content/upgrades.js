@@ -97,7 +97,9 @@ export const AVATAR_LOOKS = {
   hair: [look('short', 'Short'), look('long', 'Long'), look('ponytail', 'Ponytail'), look('bun', 'Bun'),
     look('curly', 'Curly'), look('braid', 'Braid'), look('buzz', 'Buzz cut')],
   hats: [look('none', 'No hat'), look('straw_hat', 'Straw hat'), look('cap', 'Farm cap'), look('beanie', 'Beanie'),
-    look('sun_bonnet', 'Sun bonnet'), look('cowboy_hat', 'Cowboy hat'), look('flower_crown', 'Flower crown')],
+    look('sun_bonnet', 'Sun bonnet'), look('cowboy_hat', 'Cowboy hat'), look('flower_crown', 'Flower crown'),
+    // a Winter Lights prize (version 2): worn once the farm has won it (rules: event-view.js hatOpen)
+    { ...look('hat_knitted', 'Knitted hat'), event: 'winter_lights' }],
   hairColors: [look('black', 'Black', '#2A2420'), look('dark_brown', 'Dark brown', '#4A3022'),
     look('chestnut', 'Chestnut', '#7A4A2A'), look('auburn', 'Auburn', '#9A3E22'), look('blonde', 'Blonde', '#D9B26A'),
     look('strawberry', 'Strawberry blonde', '#D9875A'), look('silver', 'Silver', '#C9C6C2'),

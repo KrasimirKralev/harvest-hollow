@@ -1,0 +1,1 @@
+import{t as r}from"./chunk-BJRCEGOZ.js";function n(o,l){let e=o.controller,t=!1;try{typeof e.place=="function"?t=e.place(l)!==!1:typeof e.build=="function"?t=e.build(l)!==!1:typeof e.setTool=="function"&&(e.setTool("hammer",{def:l}),t=!0)}catch(a){console.error("placement failed to start",a),t=!1}return t?(o.close(),!0):(o.ui.toast(r("farm.place.notReady")),!1)}export{n as a};

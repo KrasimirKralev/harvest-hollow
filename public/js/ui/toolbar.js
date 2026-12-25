@@ -12,20 +12,22 @@ import { CONTENT, live, levelFromXp, masteryStars, defOf, GROWTH } from '../../.
 const GROWTH_C = GROWTH.compost;
 import * as UPG from '../../../shared/rules/upgrades.js';
 import * as FARMING from '../../../shared/rules/actions/farming.js';
+import { unitPrice } from '../../../shared/rules/economy.js';
 import { useIntent, relicIcon } from './panels/w4b-rules.js';
 import { probe, reason } from './panels/core.js';
-import { hasIcon } from '../render/icons.js';
+import { hasIcon, cloneWithIcons } from '../render/icons.js';
 import { ONCE_VERBS } from '../game/targets.js';
-import { h, icon, svgIcon, fmt, fmtDuration, kv, touchPlayer, touchText, fitLabel } from './dom.js';
+import { h, icon, svgIcon, fmt, fmtDuration, kv, touchPlayer, touchText, fitLabel, unfitLabel } from './dom.js';
 import { t as tr, tn, lang, onLang, N, name as cname, nameEntry, ctext } from '../i18n/index.js';
 import { LAYOUT_Q } from './layout.js';
 import { lazyImport } from '../net/lazy.js';
+import { beat } from './beat.js';
 
 /** A tool button's label longer than this many letters is set a size smaller (the 1366 BG shots: "Пшеница" spilled). */
 const LONG_NAME = 6;
 
 /** Wave 4 (wishes A, C, E): the Hammer hint's Sell, Rotate and Upgrade flows live in a module loaded on first use. */
-const flows = () => lazyImport('w4-flows', () => import('./panels/w4-flows.js'));
+const flows = () => lazyImport('w4-flows', () => import('./panels/w4-flows.js'), true);
 
 /** A red placement ghost's words (S7): its blocker, else the spot's reason (QA r4 S4-06, S4-12: land not ours). Pure. */
 export function placeWhy(e) {
@@ -62,12 +64,26 @@ export function strokeChip(s) {
   if (!s || !s.count) return null;
   const verb = s.verb || s.kind;
   if (ONCE_VERBS.has(verb)) return null;
+  // a sweep crosses many crops: the deed's name, with the picture of the crop it began on (v2)
+  if (verb === 'sweep') return { item: s.item || null, text: tr('v2-input.sweep.chip'), n: s.count };
   const fam = !s.item ? null : CONTENT.crops.get(s.item) ? 'crops' : CONTENT.items.get(s.item) ? 'items' : CONTENT.animals.get(s.item) ? 'animals' : null;
   const vb = STROKE_VERB[verb] ? tr(`toolbar.verb.${STROKE_VERB[verb]}`) : '';
   // "Planting Carrot" / "Засаждане: морков"
   const text = !s.item ? vb : !vb ? (fam ? cname(s.item, { family: fam }) : s.item)
     : tr('toolbar.stroke', { verb: vb, what: fam ? N(s.item, fam) : s.item });
   return { item: s.item || null, text: text.trim(), n: s.count };
+}
+
+/**
+ * What a long harvest came to, in short parts, or null (under TALLY_FROM plots the count said enough):
+ * ["95 plots", "4 prized", "2,340 XP", "seeds −1,120"]: a sweep plants again, and says what that cost (r1 N-15). Pure.
+ */
+export const TALLY_FROM = 10;
+const TALLY_MS = 3200;
+export function strokeTally(s) {
+  if (!s || !(s.reaped >= TALLY_FROM)) return null;
+  return [tn('v2-moments.tally.plots', s.reaped), ...(s.prized ? [tn('v2-moments.tally.prized', s.prized)] : []),
+    ...(s.xp ? [tr('v2-moments.tally.xp', { n: s.xp })] : []), ...(s.seeds ? [tr('v2-moments.tally.seeds', { n: s.seeds })] : [])];
 }
 
 export function shortLabel(def, fallback = '') {
@@ -154,7 +170,7 @@ export function createToolbar(S) {
   function refit() {
     for (const n of document.querySelectorAll('#toolbar .tool .name, #tools-flyout .tool .name')) {
       delete n.dataset.fit;
-      if (isPhone()) fitLabel(n); else n.style.fontSize = '';
+      if (isPhone()) fitLabel(n); else unfitLabel(n);
     }
   }
   document.fonts?.ready?.then?.(() => refit());
@@ -393,7 +409,7 @@ export function createToolbar(S) {
         const ico = curSlot.querySelector('.ico');
         const proxy = buttons.get(cur.id);
         paintTool(proxy, cur, state, t, sn);
-        ico.replaceChildren(...[...proxy.querySelector('.ico').childNodes].map((n) => n.cloneNode(true)));
+        ico.replaceChildren(...cloneWithIcons(proxy.querySelector('.ico').childNodes));
         curSlot.querySelector('.name').textContent = proxy.querySelector('.name').textContent;
         curSlot.querySelector('.name').classList.toggle('long', proxy.querySelector('.name').classList.contains('long'));
         fitLabel(curSlot.querySelector('.name'));
@@ -498,8 +514,9 @@ export function createToolbar(S) {
   function renderSeeds() {
     const state = store.state;
     const now = store.now?.() ?? Date.now();
-    // the price this farmer pays (mastery, perks), the one `plant` charges, not the base table's (QA r1 F-02)
-    const rows = seedRows(state).map((r) => (r.open ? { ...r, seed: FARMING.plantPreview(state, r.id, null, store.pid, now).price } : r));
+    // the price this farmer pays (mastery, perks), the one `plant` charges, and what the stand pays for one now, as the
+    // Market says it: not the base table's (QA r1 F-02; v2 r1 N-7)
+    const rows = seedRows(state).map((r) => (r.open ? { ...r, seed: FARMING.plantPreview(state, r.id, null, store.pid, now).price, sell: unitPrice(state, r.id, now) } : r));
     const t = controller.tool;
     const sn = seen() || { crops: {} };
     tray.replaceChildren(arrow(-1));
@@ -552,7 +569,9 @@ export function createToolbar(S) {
     const F = FARMING.FERTILIZER;
     const n = (id) => (st.farm.inventory[id] || 0) + (st.farm.overflow[id] || 0);
     const cur = t.spread === 'fertilizer' ? 'fertilizer' : 'compost';
-    const key = `${cur}|${n('compost')}|${n(F.item)}|${lang()}`;
+    // version 2 (playui): Fertilizer on every crop that can take it, in one tap
+    const all = cur === 'fertilizer' ? FARMING.spreadView(st, { now: store.now?.() ?? Date.now(), pid: store.pid, grace: 0 }).ids.length : 0;
+    const key = `${cur}|${n('compost')}|${n(F.item)}|${all}|${lang()}`;
     spread.hidden = false;
     if (key === spreadKey) return;
     spreadKey = key;
@@ -564,9 +583,10 @@ export function createToolbar(S) {
     spread.replaceChildren(h('span.ss-label', { 'aria-hidden': 'true' }, tr('toolbar.spread.spread')),
       chipBtn('compost', tr('toolbar.compost'), tr('toolbar.spread.compostTip', { units: GROWTH_C.bonusUnits })),
       chipBtn('fertilizer', tr('toolbar.fertilizer'), tr('toolbar.spread.fertTip', { pct: Math.round(F.timeBp / 100), units: F.bonusUnits })),
-      h('span.spread-what', cur === 'fertilizer' ? tr('toolbar.fertilizer') : tr('toolbar.compost')));
+      all > 1 ? h('button.btn.btn--small.spread-all', { type: 'button', dataset: { spread: 'all' }, on: { click: () => controller.do('spreadFertilizer', {}) } }, tr('v2-playui.bar.spreadAll', { n: all }))
+        : h('span.spread-what', cur === 'fertilizer' ? tr('toolbar.fertilizer') : tr('toolbar.compost')));
   }
-  store.subscribe('inventory', renderSpread);
+  beat.on({ store, topics: ['inventory', 'objects'], draw: (ch) => { if (!spread.hidden || ch.topics.has('inventory') || ch.topics.has('*')) renderSpread(); }, priority: 2 });
 
   // ---- the Golden Watering Can (wave 4b, owner wish 2): while the Watering Can is in hand on a farm that owns it, one
   // button over the toolbar waters every growing crop and tree that wants it (the rules' waterAll, predicted)
@@ -591,8 +611,7 @@ export function createToolbar(S) {
     golden.replaceChildren(...[icon(art.id, { size: 34, cls: art.gilded ? 'pn-gilded' : '' }), h('span.ss-label', tr('toolbar.golden.short')), btn,
       why ? h('span.golden-why', why) : null].filter(Boolean));
   }
-  store.subscribe('objects', () => { if (!golden.hidden) renderGolden(); });
-  store.subscribe('relics', renderGolden);
+  beat.on({ store, topics: ['objects', 'relics'], draw: (ch) => { if (!golden.hidden || ch.topics.has('relics') || ch.topics.has('*')) renderGolden(); }, priority: 2 });
 
   // ---- the seed tray's overflow cue (QA wave 1 UI-38): a fading arrow at each end that has more cards ----------
   /** A scroll arrow for any tray (the build tray's are always there: release 1.0 S2). */
@@ -637,6 +656,7 @@ export function createToolbar(S) {
     const strip = document.querySelector('#tray-wrap > .seed-strip:not(.spread-strip)');
     const open = !tray.hidden || !btray.hidden || !fly.hidden || Boolean(strip && !strip.hidden);
     document.body.classList.toggle('tray-open', open);
+    document.body.classList.toggle('strip-open', Boolean(strip && !strip.hidden));   // a phone on its side: only one of the two over the field
     if (!open || !wrap) return;
     const scale = (S.settings?.scale?.() ?? 100) / 100;
     const w = wrap.getBoundingClientRect();
@@ -688,7 +708,7 @@ export function createToolbar(S) {
     tools.push(h('button.seed.build-card', {
       type: 'button', role: 'menuitem', dataset: { def: 'move' }, 'aria-label': tr('toolbar.build.moveLabel'),
       'data-tip': tr('toolbar.build.moveTip'),
-      on: { click: () => { buildOpen = false; btray.hidden = true; controller.setTool('hammer'); } },
+      on: { click: () => { buildOpen = false; btray.hidden = true; controller.setTool('hammer', { move: true }); } },
     }, icon('hammer', { size: 46 }), h('span.nm', tr('toolbar.build.move')), h('span.row', tr('toolbar.build.moveSub'))));
     // the farmhouse, Market Stand, Well and benches upgrade from here too (wave 4, wish E)
     if (ui.panels.has('upgrades')) {
@@ -763,10 +783,29 @@ export function createToolbar(S) {
 
   // ---- "Planting Carrot × 14" ------------------------------------------------------------------------------
   let chipT = 0;
+  let chipKey = null;
   controller.on('stroke', (s) => {
+    // v2 (moments): a pull of ten plots and more ends on its tally ("95 plots · 4 prized · 2,340 XP"), in the same chip
+    const sum = s?.active === false ? strokeTally(s) : null;
+    chip.classList.toggle('tally', Boolean(sum));
+    if (sum) {
+      chipKey = null;
+      // the last part is a price: it has its minus and the coin ("seeds 32" read as 32 seeds won, QA r2 S-5)
+      chip.replaceChildren(...(s.item ? [icon(s.item, { size: 26 })] : []), ...sum.map((x, i) => h('span', x, s.seeds && i === sum.length - 1 ? svgIcon('coin', 18) : null)));
+      chip.hidden = false;
+      clearTimeout(chipT);
+      chipT = setTimeout(() => { chip.hidden = true; }, TALLY_MS);
+      return;
+    }
     const c = strokeChip(s);
     if (!c) { if (!s || !s.count || s.active === false || ONCE_VERBS.has(s.verb || s.kind)) chip.hidden = true; return; }
-    chip.replaceChildren(...(c.item ? [icon(c.item, { size: 26 })] : []), c.text, h('span.n', `× ${fmt(c.n)}`));
+    // a phone has one place for Grandma's card and this line (css/mobile.css): one tap on one plot leaves it to her words
+    if (chip.hidden && c.n < 2 && isPhone() && document.body.classList.contains('coach-on')) return;
+    // under the finger only the count changes: the chip is built once per stroke, not once per plot
+    const key = `${c.item ?? ''}|${c.text}`;
+    if (chipKey === key && !chip.hidden) chip.lastChild.textContent = `× ${fmt(c.n)}`;
+    else chip.replaceChildren(...(c.item ? [icon(c.item, { size: 26 })] : []), c.text, h('span.n', `× ${fmt(c.n)}`));
+    chipKey = key;
     chip.hidden = false;
     clearTimeout(chipT);
     chipT = setTimeout(() => { chip.hidden = true; }, s.active === false ? 900 : 2500);
@@ -792,7 +831,7 @@ export function createToolbar(S) {
   hint.addEventListener('pointerleave', () => { onHint = false; hideHintSoon(); });
   function hideHintSoon() {
     clearTimeout(hintT);
-    hintT = setTimeout(() => { if (!onHint) { hint.hidden = true; hintId = null; shown(); } }, 1500);
+    hintT = setTimeout(() => { if (!onHint) { hint.hidden = true; hintId = null; shown(); if (idle) showIdle(); } }, 1500);
   }
   // Ctrl+Z with the Hammer acts on the object this hint names while it shows ("Move back (Ctrl+Z)"), even when the
   // pointer has just left it or is crossing another object on its way to the hint's buttons
@@ -880,6 +919,16 @@ export function createToolbar(S) {
     hint.classList.add('carry');
     hint.hidden = false;
   }
+  /** The Hammer with nothing in it: what to do, and the way out (QA v2 r1 L1-04). */
+  let idle = false;
+  function showIdle() {
+    if (carryKey === 'idle' && !hint.hidden) return;
+    carryKey = 'idle';
+    hint.replaceChildren(icon('hammer', { size: 26 }), h('span', tr('toolbar.hint.pick')),
+      h('button.hint-btn', { type: 'button', on: { click: (ev) => { ev.stopPropagation(); controller.cancel?.(); } } }, tr('common.done')));
+    hint.classList.add('carry');
+    hint.hidden = false;
+  }
   function hideCarry() {
     carryKey = '';
     hint.classList.remove('carry');
@@ -899,7 +948,9 @@ export function createToolbar(S) {
 
   controller.on('build', (e) => {
     const carry = carryOf(e);
+    idle = Boolean(e?.idle);
     if (carry) { showCarry(carry, e); return; }
+    if (idle && !(hintId && !hint.hidden)) { showIdle(); return; }
     if (carryKey) hideCarry();
     if (e && e.pickUp) {
       clearTimeout(hintT);
@@ -919,7 +970,11 @@ export function createToolbar(S) {
       }
       dropSwitch();
       if (e.pickUp !== hintId || hint.hidden || mw !== hintMw) { hintId = e.pickUp; hintMw = mw; renderHint(); }
-    } else if (hintId) { dropSwitch(); hideHintSoon(); }
+    } else if (hintId) {
+      dropSwitch();
+      // a finger's piece in the hand brings the ⟳ ✕ ✓ bar to where the hint stands (r1 L1-03)
+      if (e?.moveId && touchPlayer(controller)) { onHint = false; clearTimeout(hintT); hint.hidden = true; hintId = null; shown(); } else hideHintSoon();
+    }
   });
   store.on('change', (ch) => { if (hintId && !hint.hidden && (ch.ids.has(hintId) || ch.topics.has('*'))) renderHint(); });
 
@@ -933,18 +988,17 @@ export function createToolbar(S) {
     if (t.id !== 'hammer') { hint.hidden = true; hintId = null; dropSwitch(); shown(); }
     render();
   });
-  store.subscribe('xp', render);
-  store.subscribe('tools', render);
+  beat.on({ store, topics: ['xp', 'tools'], draw: () => render(), priority: 2 });
   // a language switch: the open trays and the hint re-draw (render() itself runs from ui/index.js relocalize)
   onLang(() => {
     if (seedsOpen) renderSeeds();
     if (buildOpen) renderBuild();
     if (hintId && !hint.hidden) renderHint();
     carryKey = '';
+    if (idle && !hintId) showIdle();
     paintMore();
   });
-  store.subscribe('mastery', () => { if (seedsOpen) renderSeeds(); });
-  store.subscribe('inventory', () => { if (seedsOpen) renderSeeds(); });
+  beat.on({ store, topics: ['mastery', 'inventory'], draw: () => { if (seedsOpen) renderSeeds(); }, priority: 1 });
   // a click on the farm closes the seed tray (the chosen seed stays)
   document.getElementById('world').addEventListener('pointerdown', () => {
     if (seedsOpen) { seedsOpen = false; tray.hidden = true; }

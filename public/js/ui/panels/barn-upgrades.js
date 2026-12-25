@@ -72,7 +72,7 @@ function nextCard(ctx, kit, v) {
     nx.missing.length && !v.sawmill && nx.missing.some((m) => m.item === PLANKS || m.item === CRATES)
       ? hintable(h('p.hb-tip', svgIcon('hammer', 18), t('market.ladder.sawmill')), PLANKS)
       : null,
-    kit.button({ label: t('market.ladder.btn'), glyph: 'hammer', cls: 'btn--sun', type: () => I.barnUpgrade().type, args: () => I.barnUpgrade().args,
+    kit.button({ label: t('market.ladder.btn'), glyph: 'hammer', type: () => I.barnUpgrade().type, args: () => I.barnUpgrade().args,
       data: { upgrade: 'barn' },
       gate: () => {
         const x = nextBarnUpgrade(ctx.store.state);

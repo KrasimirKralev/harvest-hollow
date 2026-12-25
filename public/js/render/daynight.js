@@ -4,7 +4,9 @@
 // day) and 'real' (the local clock). Golden Hour (the co-op buff) tints the sky golden for its window.
 // Owned by the render-world lane.
 //
-//   skyAt(now, { mode = 'cycle', localHour?, gold = 0, weather? }) -> Sky   pure (tested)
+//   skyAt(now, { mode = 'cycle', localHour?, gold = 0, weather?, winter = 0 }) -> Sky   pure (tested)
+//     winter 0..1 (version 2, R1): snow light. A whiter sun, a blue sky fill, a snow bounce instead of brown soil, a deep
+//     blue night, and a snowfall that lifts the frame instead of dimming it
 //     Sky: { phase, k, night, sunDir: [x,y,z], sunColor, sunI, hemiSky, hemiGround, hemiI, top, horizon, fog,
 //            exposure, rim, windows, grade: { vib, split, curve } }   colours are LINEAR rgb triples, light
 //            intensities in three units; grade = the tone-mapping chunk's colour grade (renderer.js GRADE, release 1.0)
@@ -44,18 +46,18 @@ const DEG = Math.PI / 180;
 // Release 1.0 (render-look; the measured why is in docs/agent-notes/rel-render-look.md): G2 more sun, less flat fill,
 // a stronger rim; G3 a GOLDEN key (afternoon -> golden over day k 0.8-1, golden -> dusk over dusk k 0-0.5), an evening
 // dusk (>= 85 % of noon), a blue-grey night bounce so red stays red, a golden dawn (>= 5 golden minutes a cycle);
-// G5 `grade` per key (renderer.js GRADE).
+// G5 `grade` per key (renderer.js GRADE; version 2, R14: the keys apply at last, a little less vibrance on green days).
 const K = {
   morning: { az: 170, el: 42, sun: '#FFE7C4', sunI: 2.8, hemiSky: '#D3E6FF', hemiGround: '#8C7A4B', hemiI: 1.11,
-    top: '#5AAEF0', horizon: '#DDF2FF', fog: '#D9EFFA', exposure: 1.0, rim: 0.27, grade: [0.26, 0.6, 0.15] },
+    top: '#5AAEF0', horizon: '#DDF2FF', fog: '#D9EFFA', exposure: 1.0, rim: 0.27, grade: [0.2, 0.6, 0.15] },
   noon: { az: 158, el: 54, sun: '#FFF1D6', sunI: 3.14, hemiSky: '#CFE8FF', hemiGround: '#8C7A4B', hemiI: 1.07,
-    top: '#4FA8EE', horizon: '#D6F1FF', fog: '#D6EEF9', exposure: 1.0, rim: 0.27, grade: [0.26, 0.6, 0.15] },
+    top: '#4FA8EE', horizon: '#D6F1FF', fog: '#D6EEF9', exposure: 1.0, rim: 0.27, grade: [0.2, 0.6, 0.15] },
   afternoon: { az: 140, el: 34, sun: '#FFE3B8', sunI: 2.95, hemiSky: '#D8E4F8', hemiGround: '#8F7748', hemiI: 1.03,
-    top: '#56A2E8', horizon: '#E8EEE6', fog: '#E2EAE6', exposure: 1.02, rim: 0.32, grade: [0.26, 0.6, 0.15] },
+    top: '#56A2E8', horizon: '#E8EEE6', fog: '#E2EAE6', exposure: 1.02, rim: 0.32, grade: [0.2, 0.6, 0.15] },
   // the golden key (graphics#5): the Golden Hour buff's light every cycle, at the hour the owners play
   // QA r1 R-05: exposure 1.05 (1.22 lifted golden over noon: "a late sunny afternoon")
   golden: { az: 132, el: 24, sun: '#FFD6A0', sunI: 4.9, hemiSky: '#D0DAF7', hemiGround: '#86704A', hemiI: 1.72,
-    top: '#F2B55E', horizon: '#FFD7A0', fog: '#F3D6A8', exposure: 1.05, rim: 0.45, grade: [0.26, 0.7, 0.15] },
+    top: '#F2B55E', horizon: '#FFD7A0', fog: '#F3D6A8', exposure: 1.05, rim: 0.45, grade: [0.24, 0.7, 0.15] },
   // dusk (astra#2): the sun still 20 degrees up, a real fill and exposure: an evening, never darker than night. QA r1
   // R-05 (it read as a second afternoon): its own light, a softer orange key under a cool lavender fill and a harder
   // split tone (warm highlights, blue-violet shadows); the exposure holds it at >= 85 % of noon
@@ -64,14 +66,43 @@ const K = {
   // night (RD-05): a dim moon key and a blue ambient: the farm reads as night (calm, blue, still readable) and the warm
   // windows and lanterns become the focal points; wave 4 (owner wish 11): a ~12 % brighter moon and ambient. 1.0 (G3):
   // the ground bounce leans blue-grey (#4E5878), the fill a little less violet, so a red roof stays red
-  night: { az: -20, el: 50, sun: '#B9C2EC', sunI: 1.38, hemiSky: '#949CBE', hemiGround: '#4E5878', hemiI: 1.62,
-    top: '#16224E', horizon: '#46508C', fog: '#3E4880', exposure: 1.4, rim: 0.2, grade: [0.05, 0.1, 0.15] },
+  // Version 2 (R9): a bluer, clearer night (moonlight '#B1C2F4', fill '#8092C6'), a little less fill, the same moon: the
+  // lawn stays green-blue instead of grey-violet, and the lamps stand out more. The frame keeps >= 60 % of noon
+  night: { az: -20, el: 50, sun: '#B1C2F4', sunI: 1.42, hemiSky: '#8092C6', hemiGround: '#46527A', hemiI: 1.5,
+    top: '#16224E', horizon: '#46508C', fog: '#3E4880', exposure: 1.4, rim: 0.2, grade: [0.2, 0.4, 0.15] },
   // dawn: pale golden light under a cool ambient (its low sun counts as golden too)
   dawn: { az: 195, el: 16, sun: '#F6C9A0', sunI: 2.1, hemiSky: '#C3CBE8', hemiGround: '#6E6258', hemiI: 1.0,
     top: '#7F9FDC', horizon: '#FFD7C2', fog: '#F0D3C6', exposure: 1.04, rim: 0.36, grade: [0.2, 0.6, 0.2] },
 };
+// Version 2 (R1, R9): what winter does to the keys. Snow has no colour of its own: it shows the light. The day keys were
+// painted for green lawns (a cream sun over a soil-brown bounce made the snow beige), so winter gets its own light.
+//   sun, warm   the sun leans to a clean white; `warm` is how far by plain day, golden hour and dusk (the evening stays warm)
+//   sky, bounce the fill from a clear winter sky (it is what the shadows on the snow are made of) and from the snow
+//   shadow      how much of the sun a shadow takes (phase 2: 0.9 -> 0.68; the dark blue plates were the first thing one saw)
+//   high        the noon sun stands this many degrees higher: short shadows, and the ground as bright as before
+//   late        the exposure at dusk: snow doubles the evening's fill, and a dusk as bright as noon is not an evening
+//   n*          the night: moonlit snow, deep blue, the lamps the only warm thing in the frame
+//   flake       under snowfall: the cloud is bright (it is lit by the snow below); the frame stays as bright as a clear noon,
+//               no brighter: over ground lifted to pure white no flake shows (phase 2: 1.2 and 1.16 did that)
+const WINTER = Object.freeze({
+  sun: '#FFF3E0', warm: { day: 0.75, golden: 0.2, dusk: 0.12 }, sunI: 1.08, early: 0.1,
+  sky: '#8AB6FF', skyK: 0.75, late: 0.88, bounce: '#B4C6E8', bounceK: 0.8, hemiI: 1.2, shadow: 0.68, high: 9, lowShadow: 0.7, eveSun: 0.3, eveFill: 0.4,
+  nSun: '#A9C6FF', nSunK: 0.6, nSunI: 1.02, nSky: '#6C84CC', nSkyK: 0.62, nBounce: '#3A4778', nBounceK: 0.55, nHemiI: 0.66,
+  flakeSky: '#C2D3F2', flakeK: 0.6, flakeSun: 0.42, flakeFill: 1.12, flakeExposure: 1.06,
+});
 /** The keyframes, for look-dev scripts and tools/look-perf.mjs --pre only (the game never writes them). */
 export const SKY_KEYS = K;
+export const WINTER_LIGHT = WINTER;
+/** Version 2: the sun's shadow strength for a moment (`base`: renderer.js shadowSoftness): deeper on snow by day, softer
+ *  again under a low sun (`sinEl`), whose long blue streaks cut the roads and the yard to pieces. */
+export const shadowIntensity = (base, winter, night, sinEl = 1) => {
+  const top = mix(WINTER.shadow, WINTER.lowShadow, smooth(Math.max(0, Math.min(1, (0.58 - sinEl) / 0.16))));
+  const green = base * SHADE;
+  return mix(mix(green, top, Math.max(0, Math.min(1, winter))), base, night);
+};
+/** Phase 2: over grass a shadow keeps more of the sun by day (it is a darker green, not black), and by day it is soft. */
+const SHADE = 0.8;
+export const shadowSpread = (winter, night) => mix(winter ? 1.65 : 1.5, 1, night);
 
 // Golden Hour (RD-05, QA wave 2: "mustard"): the light does it, not a yellow grade on every material. A low, warm key
 // (#FFD7A0, the sun 20 degrees lower: long shadows; a touch stronger so the lower sun still lights the ground) against
@@ -116,7 +147,7 @@ export function phaseAtHour(h) {
 }
 
 /** The sky for a moment. Pure: same inputs, same sky on both screens. */
-export function skyAt(now, { mode = 'cycle', localHour = null, gold = 0, weather = null } = {}) {
+export function skyAt(now, { mode = 'cycle', localHour = null, gold = 0, weather = null, winter = 0 } = {}) {
   let ph;
   if (mode === 'day') ph = { phase: 'day', k: 0.3 };
   else if (mode === 'real' && Number.isFinite(localHour)) ph = phaseAtHour(localHour);
@@ -139,6 +170,34 @@ export function skyAt(now, { mode = 'cycle', localHour = null, gold = 0, weather
   } else {
     s = k < 0.45 ? lerpKey(K.night, K.dawn, smooth(k / 0.45)) : lerpKey(K.dawn, K.morning, smooth((k - 0.45) / 0.55));
     night = k < 0.45 ? 1 - smooth(k / 0.45) : 0;
+  }
+  const w = Math.max(0, Math.min(1, winter));
+  let eve = 0;
+  if (w > 0) {
+    const d = (1 - night) * w;
+    const n = night * w;
+    // how white the winter sun is: by plain day nearly white, warmer into the golden hour, warmest at dusk
+    const late = phase === 'dusk' ? mix(WINTER.warm.golden, WINTER.warm.dusk, Math.min(1, k * 2))
+      : phase === 'day' && k > 0.8 ? mix(WINTER.warm.day, WINTER.warm.golden, smooth((k - 0.8) / 0.2))
+        : phase === 'dawn' ? mix(WINTER.warm.dusk, WINTER.warm.day, k) : WINTER.warm.day;
+    s.sunColor = mix3(mix3(s.sunColor, hexLinear(WINTER.sun), late * d), hexLinear(WINTER.nSun), WINTER.nSunK * n);
+    // the evening: more low sun, less blue fill, so the lit snow turns peach and only the shadows are blue
+    eve = phase === 'dusk' ? 1 : phase === 'day' && k > 0.8 ? smooth((k - 0.8) / 0.2) : 0;
+    s.sunI *= mix(1, WINTER.sunI + WINTER.eveSun * eve, d) * mix(1, WINTER.nSunI, n);
+    s.hemiSky = mix3(mix3(s.hemiSky, hexLinear(WINTER.sky), WINTER.skyK * (1 - 0.35 * eve) * d), hexLinear(WINTER.nSky), WINTER.nSkyK * n);
+    s.hemiGround = mix3(mix3(s.hemiGround, hexLinear(WINTER.bounce), WINTER.bounceK * d), hexLinear(WINTER.nBounce), WINTER.nBounceK * n);
+    s.hemiI *= mix(1, WINTER.hemiI - WINTER.eveFill * eve, d) * mix(1, WINTER.nHemiI, n);
+    // short shadows at noon: the sun stands higher, a little weaker, so the snow under it is as bright as before
+    if (phase === 'day') {
+      const lift = WINTER.high * w * smooth(Math.max(0, 1 - Math.abs(k - 0.36) / 0.36));
+      s.sunI *= Math.sin(s.el * DEG) / Math.sin((s.el + lift) * DEG);
+      s.el += lift;
+    }
+    // a new farm opens in the morning's low sun (skyClock): as bright on the snow as noon, not a shade under it
+    const early = phase === 'dawn' ? smooth(k) : phase === 'day' ? 1 - smooth(Math.min(1, k / 0.3)) : 0;
+    s.exposure *= 1 + WINTER.early * early * d;
+    s.grade = { ...s.grade, vib: s.grade.vib + 0.06 * d };
+    if (phase === 'dusk') s.exposure *= mix(1, WINTER.late, smooth(Math.min(1, k * 2)) * d);
   }
   // Golden Hour: warm gold over whatever the cycle shows (stronger by day than at night).
   const g = Math.max(0, Math.min(1, gold)) * (1 - 0.5 * night);
@@ -168,11 +227,18 @@ export function skyAt(now, { mode = 'cycle', localHour = null, gold = 0, weather
     s.top = mix3(s.top, greyOf(s.top, 0.95), grey * 0.9);
     s.horizon = mix3(s.horizon, greyOf(s.horizon, 0.92), grey * 0.85);
     s.fog = mix3(s.fog, greyOf(s.fog, 0.9), grey * 0.85);
-    s.sunI *= 1 - 0.6 * grey;
-    s.hemiSky = mix3(s.hemiSky, greyOf(s.hemiSky, 0.92), grey * 0.7);
+    s.sunI *= 1 - mix(0.6, WINTER.flakeSun, w) * grey;
+    s.hemiSky = mix3(s.hemiSky, greyOf(s.hemiSky, 0.92), grey * 0.7 * (1 - 0.65 * w * night));   // a snowy night stays blue
     s.hemiI *= 1 + 0.12 * grey;
     s.sunColor = mix3(s.sunColor, greyOf(s.sunColor, 1), grey * 0.5);
-    s.exposure *= 1 - 0.06 * rain;
+    // snowfall is bright (R8): no dimming, a pearl-blue fill from a white sky; rain keeps a little
+    // more light than version 1 (it was gloomy on a phone out of doors)
+    // (in the evening the low light keeps its mood: less of the lift)
+    s.exposure *= 1 + mix(0.06, (WINTER.flakeExposure - 1) * (1 - 1.15 * eve), w) * rain;
+    if (w > 0) {
+      s.hemiSky = mix3(s.hemiSky, hexLinear(WINTER.flakeSky), WINTER.flakeK * rain * w * (1 - night * 0.8));
+      s.hemiI *= 1 + (WINTER.flakeFill - 1) * rain * w * (1 - night) * (1 - 0.9 * eve);
+    }
     // G5: a grey day is quieter (less vibrance, a softer split)
     s.grade = { vib: s.grade.vib * (1 - 0.6 * grey), split: s.grade.split * (1 - 0.4 * grey), curve: s.grade.curve };
   }

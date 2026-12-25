@@ -32,7 +32,7 @@ test('M28: the quick-seed strip shows the Barn count only when the barn holds so
   const { document, S } = rig({ wheat: 0, corn: 7 });
   const { createSeeds } = await import('../public/js/ui/seeds.js');
   createSeeds(S).renderStrip();
-  const chips = document.body.querySelectorAll('.ss-seed');
+  const chips = document.body.querySelectorAll('.ps-chip');
   assert.ok(chips.length >= 2, 'the strip shows the open crops');
   const badge = (crop) => chips.find((c) => c.dataset.crop === crop)?.querySelector('.ss-n') ?? null;
   assert.equal(badge('wheat'), null, 'no badge on a crop the barn holds none of');

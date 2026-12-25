@@ -34,6 +34,8 @@ test('intents: every intent names a registered action and builds schema-valid ar
     fillOrder: [0, 5], discardOrder: [0, 5], pinOrder: [0, 5], flagOrder: [0, 5], rushOrder: [0], claimGift: [], rerollTask: [0],
     deliverQuest: ['a1'], postNote: ['hi', 20, 30], removeNote: ['a.1.0'], thank: [3], keepsake: ['wheat', 'p2', 'for you'], openGift: ['a.1.0'],
     markSeen: ['level', undefined, 3], titlePick: [], nameAnimal: ['a.1.0', 'Clover'], sellSurplus: [],
+    buyMachine: ['tractor'], runMachine: ['tractor', { crop: 'same' }], rememberLayout: [], refill: [['a.1.0']], setKeep: ['wheat', 20],
+    tendAll: [['a.1.0'], ['BIG_SPEND']], spreadFertilizer: [], enrichSoil: [['a.1.0']],
   };
   const missing = [];
   for (const [name, fn] of Object.entries(I)) {

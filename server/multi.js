@@ -392,7 +392,7 @@ export async function startMultiServer(cfg) {
   // every host line is redacted too: an uncaught error's stack or a library message may carry a farm's path
   const log = redactLog(cfg.log || createLogger({ quiet: cfg.quiet, json: cfg.logJson }));
   const perf = new Perf();
-  const staticFiles = new StaticFiles({ root: cfg.root, log });
+  const staticFiles = new StaticFiles({ root: cfg.root, log, bundle: cfg.bundle === true });
   const reg = new FarmRegistry({ cfg, mc, log, perf, staticFiles });
   const stored = reg.scan();
   const hh = { cfg, mc, log, reg, perf, static: staticFiles, startedAt: Date.now() };
@@ -455,10 +455,12 @@ export async function startMultiServer(cfg) {
   reg.start();
   const port = server.address().port;
   hh.harness?.listening(port);
+  const stopWarm = cfg.bundle ? staticFiles.warm() : null;    // production: the brotli bodies of the first visit
   let closing = null;
   const close = () => {
     closing ??= (async () => {
       clearInterval(prune);
+      stopWarm?.();
       wss.close();
       const done = new Promise((r) => server.close(() => r()));
       server.closeAllConnections?.();

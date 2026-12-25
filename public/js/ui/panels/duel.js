@@ -327,12 +327,15 @@ export function startDuel(ui, store) {
     const seenArgs = ARGS.duelSeen(d.last.end);
     const tell = () => { if (canAct('markSeen') && passes(probe(store, 'markSeen', seenArgs))) store.act('markSeen', seenArgs); };
     if (shown.has(id) || kv.get(key) === id) { tell(); return; }
-    shown.add(id);
-    kv.set(key, id);
+    const over = () => { shown.add(id); kv.set(key, id); live = false; tell(); };
     // a duel nobody scored in ends quietly (no crown, no Hearts): no card, only the panel's line
-    if (d.last.scored) ui.panels.open('duelResult', { catchUp: !live }, { stack: true });
-    live = false;
-    tell();
+    if (!d.last.scored) { over(); return; }
+    // the bell rings while both are still at it: the card waits for the finger and the hand (as the Fair's, QA r3 D3-2)
+    (ui.whenIdle ?? ((k, fn) => fn()))('duel', () => {
+      if (shown.has(id) || ui.panels.isOpen('duelResult')) return;
+      ui.panels.open('duelResult', { catchUp: !live }, { stack: true });
+      over();
+    }, { over: 'duel' });
   };
   const offs = [
     store.on('change', (ch) => { kick(); if (ch.source !== 'local' && (ch.topics.has('duel') || ch.topics.has('*'))) setTimeout(check, 0); }),

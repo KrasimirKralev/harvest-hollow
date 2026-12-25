@@ -7,7 +7,7 @@
 //   createModeChip({ hud, input? }) -> chip
 //     chip.show(key, { text, icon?, action?: { label, fn }, extra?: { label, fn }, tone? }) / chip.hide(key) / chip.key
 //       action: the way out (Cancel, Leave: a paper button); extra: one more thing to do here (Furnish: a sky button)
-//   ICONS                                 the chip's small glyphs ('heart', 'house', 'chair')
+//   ICONS                                 the chip's small glyphs ('heart', 'house', 'chair', 'soil')
 
 const CSS = `
 /* under the HUD's top row (the portraits and the pills), centred; while it shows, toasts and notices step down below it.
@@ -25,12 +25,14 @@ const CSS = `
 .mode-chip .mc-text { flex: 1 1 auto; min-width: 0; }
 .mode-chip .btn { flex: none; }
 .mode-chip.touch { font-size: .9375rem; }
-#hud:has(.mode-chip:not([hidden])) .toasts, #hud:has(.mode-chip:not([hidden])) .notice { margin-top: 56px; }
+#hud.has-mode.has-mode .toasts, #hud.has-mode.has-mode .notice { margin-top: 56px; }
 .mode-chip.touch .btn { min-height: 44px; padding-left: 18px; padding-right: 18px; }
 @keyframes mode-in { from { opacity: 0; transform: translateY(-12px) scale(.94); } }
 /* phones: under the Goal Tracker's chip (mobile.css puts it at 58 px), where the toasts go too */
 @media (max-width: 600px), (max-height: 500px) {
-  .mode-chip { top: calc(var(--sat, 0px) + 108px); padding: 4px 6px 4px 12px; gap: 8px; }
+  /* the turn-the-view button keeps its corner: the chip ends beside it */
+  .mode-chip { top: calc(var(--sat, 0px) + 108px); right: calc(76px + var(--sar, 0px)); max-width: calc(100vw - 88px - var(--sal, 0px) - var(--sar, 0px)); padding: 4px 6px 4px 12px; gap: 8px; }
+  .mode-chip.touch .btn { padding-left: 12px; padding-right: 12px; }
   .mode-chip .mc-text { font-size: .9375rem; line-height: 1.2; }
 }
 @media (prefers-reduced-motion: reduce) { body:not(.motion-set) .mode-chip { animation: none; } }
@@ -41,6 +43,7 @@ body.motion-reduced .mode-chip { animation: none; }
 export const ICONS = Object.freeze({
   heart: '<svg class="mc-ico" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 22S3 15.5 3 9.2C3 6 5.4 4 8.1 4c2 0 3.7 1.1 4.9 2.9C14.2 5.1 15.9 4 17.9 4 20.6 4 23 6 23 9.2 23 15.5 13 22 13 22z" fill="#FF7A6B" stroke="#C2483C" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 8.2c-1 .3-1.6 1.1-1.7 2.2" stroke="#FFD0C8" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>',
   house: '<svg class="mc-ico" viewBox="0 0 26 26" aria-hidden="true"><path d="M3 12L13 4l10 8" fill="none" stroke="#8A5224" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 11v11h14V11" fill="#F7D9A0" stroke="#8A5224" stroke-width="1.8" stroke-linejoin="round"/><rect x="11" y="15" width="4" height="7" fill="#B87533"/><rect x="16.5" y="13.5" width="2.5" height="2.5" fill="#FFD18A"/></svg>',
+  soil: '<svg class="mc-ico" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 16l11-6 11 6-11 6z" fill="#FFC83D" stroke="#8A5224" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.500 16.200l6-3.300M12.500 18.800l6-3.300" stroke="#B87533" stroke-width="1.8" stroke-linecap="round"/><path d="M13 2.500l1.200 2.800L17 6.500l-2.800 1.200L13 10.500l-1.200-2.800L9 6.500l2.800-1.200z" fill="#FFF4D6" stroke="#8A5224" stroke-width="1.200" stroke-linejoin="round"/></svg>',
   chair: '<svg class="mc-ico" viewBox="0 0 26 26" aria-hidden="true"><path d="M7 4h12v9H7z" fill="#E8556E" stroke="#7E2620" stroke-width="1.6" stroke-linejoin="round"/><path d="M5 13h16v4H5z" fill="#FF9B8F" stroke="#7E2620" stroke-width="1.6" stroke-linejoin="round"/><path d="M7 17v5M19 17v5" stroke="#5A3215" stroke-width="2.2" stroke-linecap="round"/></svg>',
 });
 

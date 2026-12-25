@@ -23,14 +23,15 @@ const make = () => { const fx = createFx(stubLayer(), overlay(), stubToScreen, {
 /** Flight layers' busy children: the DOM nodes a flight moved off-screen park at -999 px. */
 function flightsIn(fx) { return fx.stats().flights; }
 
+// (v2, moments lane: `preload` and a pop ask the same cache; without a WebGL renderer a pop is a DOM flight with an img of its own)
 test('M15: an icon that failed to load is requested again on the next pop (no session-long white dot)', async () => {
   dom.images.images = 'fail';
   const fx = make();
   const before = dom.loads.filter((u) => u.includes('/icons/') && u.includes('blueberry')).length;
-  fx.pop('blueberry', at());
+  fx.preload('blueberry');
   await sleep(20);                                  // the failed load settles
   fx.update(0.016);
-  fx.pop('blueberry', at());
+  fx.preload('blueberry');
   await sleep(20);
   const after = dom.loads.filter((u) => u.includes('/icons/') && u.includes('blueberry')).length;
   assert.equal(after - before, 2, `the icon was asked for ${after - before} time(s); a failure must not be cached`);
@@ -39,9 +40,9 @@ test('M15: an icon that failed to load is requested again on the next pop (no se
 test('M15: a loaded icon is kept (one request for many pops)', async () => {
   dom.images.images = 'ok';
   const fx = make();
-  fx.pop('raspberry', at());
+  fx.preload('raspberry');
   await sleep(20);
-  for (let i = 0; i < 4; i++) fx.pop('raspberry', at());
+  for (let i = 0; i < 4; i++) fx.preload('raspberry');
   await sleep(20);
   assert.equal(dom.loads.filter((u) => u.includes('raspberry')).length, 1);
   dom.images.images = 'fail';
@@ -96,13 +97,16 @@ test('M4: a flight starts at the button that caused it and flies in #fx-top abov
 // Reviewed (life-feel, release 1.0): events that are bookkeeping, or whose feedback lives elsewhere (a panel, a toast,
 // a celebration, the sky, avatars-view, crates-view, gift-view), so fx draws nothing for them on purpose.
 const SILENT = new Map(Object.entries({
+  // version 2: the strokes inside a run draw themselves (harvested, planted, fed, sold ...), each when the machine is there
+  machineRun: 'machines-view.js: the machine drives over its plots', fertilizedAll: 'its plots are drawn (fertilized)', autoSet: 'a Barn switch',
+  machineBought: 'the Machine Shed panel; the partner\'s toast (bigSpend)', layoutRemembered: 'a panel line',
   pinned: 'a panel chip', bigSpend: 'the partner\'s toast (feedback.js)',
   regrown: 'the crop model swaps', rained: 'the weather', compostPoints: 'the compost meter', overflowed: 'the Barn toast',
   keepSet: 'a Barn switch', noFeedSet: 'a panel switch', wishAdded: 'a panel list', wishDeposit: 'the panel\'s meter',
   wishWithdrawn: 'the panel\'s meter', wishAsked: 'a panel line', wishDenied: 'a panel line', wishRemoved: 'a panel list',
   surplusUndone: 'the Undo toast', expansionOpened: 'the panel opens',
   restoreFlagged: 'a flag chip', townPosted: 'the board panel', breedCancelled: 'a panel line', furnishStored: 'the room panel', furnishRefunded: 'the room panel',
-  slotGranted: 'the toast (feedback.js)', savingFor: 'a panel line',
+  swept: 'its plots\' own harvested and planted events speak', slotGranted: 'the toast (feedback.js)', savingFor: 'a panel line',
   reordered: 'the queue panel', pairCancelled: 'the pen panel', petStay: 'avatars-view: the pet sits or follows',
   landRedrawn: 'the ground redraws', orderNew: 'the board panel', orderGone: 'the board panel', orderPinned: 'a chip',
   orderFlagged: 'a chip', orderRushed: 'the board panel', questStarted: 'the letter in the Journal', hearts: 'the You page',

@@ -105,7 +105,12 @@
 //                            cinnamon_tree, building spice_mill, animals quail (quail_coop) and bison (bison_range), feed
 //                            prairie_hay, 14 recipes; unlocksAt lists parcels (not pieces)
 //
+// Added in version 2 (rules lane): MACHINES SUPPLIES AUTO_SALE (machines.js), machineOf(id)
 // Added in release 1.0 (features lane): CRATES.powerups, the crates' rare power-ups (shared/rules/powerups.js)
+//
+// Added in version 2 (season lane): GROWTH.soil, golden soil's tiers; WAGON, the merchant's daily deals.
+// Added in version 2 (season lane): the festivals play. CONTENT.festivals rows with `enabled: true` (their prizes are
+//   decor of tier 'event', `event: <festival id>`: `shop: false` with a coin price for after the event), FESTIVAL_RULES
 //
 // Added for Harness Hollow (mods lane, additive; docs/agent-notes/harness-contract.md §2.3):
 //   resetDerived()           clears the caches derived from the Maps (live()); shared/mod/install.js calls it after it
@@ -139,7 +144,8 @@ import {
   RESTORATION, RESTORATION_SPECIALS, TOWN_PROJECT_RULES, TOWN_PROJECTS, FARM_BEAUTY, DECOR_SETS, MASTERWORK,
   SEASONAL_TRACK, LEGACY, FESTIVAL_PAVILION,
 } from './projects.js';
-import { FESTIVALS } from './festivals.js';
+import { FESTIVALS, FESTIVAL_DECOR, FESTIVAL_RULES } from './festivals.js';
+import { WAGON } from './wagon.js';
 import { HEARTS_SHOP, PERKS, PETS, NURSERY, BREEDING, RESTED } from './personal.js';
 import { FISHING, DUEL } from './leisure.js';
 import { INTERIOR, FURNITURE, GRANDMA_VISIT } from './farmhouse.js';
@@ -154,6 +160,7 @@ import { RIBBONS, HIDDEN_RIBBONS, MEDAL_RANKS, RIBBON_REWARDS, RIBBON_WALL } fro
 import { ORDERS } from './orders.js';
 import { DAILY_GIFT, FARM_WEEKS, ALMANAC, COUPLE_CHALLENGE, RECAP } from './daily.js';
 import { COOP, SAFETY, FEED, GIFT_DEF } from './coop.js';
+import { MACHINES, SUPPLIES, AUTO_SALE } from './machines.js';
 import { GROWTH, BOOSTS, MASTERY } from './boosts.js';
 import { TOOLS } from './tools.js';
 import { MARKET } from './market.js';
@@ -211,7 +218,7 @@ const TABLES = {
   crops: CROPS, trees: [...TREES, ...RELIC_TREES], feeds: FEEDS, animals: ANIMALS, homes: HOMES, buildings: BUILDINGS,
   recipes: RECIPES,
   items: ITEMS, decor: [...DECOR.map(playerText), ...TROPHIES, ...COLLECTION_DISPLAYS,
-    ...TOWN_SOUVENIRS, ...RELIC_DECOR], plots: PLOTS, landmarks: [...LANDMARKS, CRATE_DEF, GIFT_DEF],
+    ...TOWN_SOUVENIRS, ...RELIC_DECOR, ...FESTIVAL_DECOR], plots: PLOTS, landmarks: [...LANDMARKS, CRATE_DEF, GIFT_DEF],
   debris: DEBRIS, expansions: EXPANSIONS, parcels: PARCELS, levels: LEVELS, barn: BARN_UPGRADES, quests: QUEST_DEFS,
   ribbons: [...RIBBONS, ...HIDDEN_RIBBONS], npcs: NPCS, tools: TOOLS, features: FEATURES, titles: TITLES,
   collections: COLLECTIONS, expansionDebris: EXPANSION_DEBRIS, restoration: RESTORATION, townProjects: TOWN_PROJECTS,
@@ -225,6 +232,8 @@ const TABLES = {
     UPGRADES, WEEDS, AVATAR_LOOKS,
     CRATES, RELICS, HOME_GROWTH, TREE_AGE, QUEUE_FINISH,
     PEN_BABIES,
+    MACHINES, SUPPLIES, AUTO_SALE,
+    FESTIVAL_RULES, WAGON,
   },
 };
 deepFreeze(TABLES);
@@ -242,7 +251,7 @@ const isNonNegInt = (n) => Number.isSafeInteger(n) && n >= 0;
 const isBp = (n) => Number.isSafeInteger(n) && n >= 0;
 const HUE_RE = /^#[0-9A-Fa-f]{6}$/;
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
-const DECOR_TIERS = ['coin', 'acorn', 'grand', 'reward'];
+const DECOR_TIERS = ['coin', 'acorn', 'grand', 'reward', 'event'];
 const EFFECT_KEYS = new Set(['forage', 'bonus', 'water', 'inSeason', 'seats', 'heartsPerGoldenHour', 'pathBonusBp',
   'autojoin', 'petHome', 'cosmetic', 'grow']);
 const ITEM_KINDS = ['crop', 'fruit', 'material', 'feed', 'animal', 'premium', 'craft', 'consumable'];
@@ -270,6 +279,68 @@ export function placeableProblems(family, d) {
   } else {
     if (d.layer !== 'object' && d.layer !== 'ground') errs.push(`${family}.${d.id}.layer`);
     if (!Array.isArray(d.size) || d.size.length !== 2 || !d.size.every(isPosInt)) errs.push(`${family}.${d.id}.size`);
+  }
+  return errs;
+}
+
+const isDate = (d) => Array.isArray(d) && d.length === 2 && isPosInt(d[0]) && d[0] <= 12 && isPosInt(d[1]) && d[1] <= 31;
+
+/** Golden soil (version 2): every tier dearer, later and better than the one before. */
+function soilProblems(t, inLevels) {
+  const S = t.rules?.GROWTH?.soil;
+  const tiers = S?.tiers;
+  const up = (k) => tiers.every((x, i) => isPosInt(x[k]) && (i === 0 || x[k] > tiers[i - 1][k]));
+  const ok = isPosInt(S?.yieldMul) && Array.isArray(tiers) && tiers.length > 0 && tiers.every((x) => inLevels(x.unlock))
+    && ['unlock', 'coins', 'ribbonBp'].every(up) && tiers.at(-1).ribbonBp + t.rules.GROWTH.compost.maxBp < 10_000;
+  return ok ? [] : ['GROWTH.soil'];
+}
+
+/** The merchant's wagon (version 2): every deal is usable at its level and costs a quarter to one and a half hours. */
+function wagonProblems(t, maps, inLevels) {
+  const errs = [];
+  const bad = (msg) => errs.push(msg);
+  const W = t.rules?.WAGON;
+  if (!W || !inLevels(W.unlock) || !isPosInt(W.days) || !Array.isArray(W.deals) || !W.deals.length) return ['WAGON'];
+  const usable = (family, id) => { const d = maps[family].get(id); return Boolean(d) && (d.unlock ?? 1) <= W.unlock; };
+  const others = new Set([...(t.rules.BREEDING?.coats ?? []), ...(t.rules.BREEDING?.seasonCoats ?? [])].map((c) => c.id));
+  const coats = new Set((W.coats ?? []).filter((c) => !others.has(c.id) && /^#[0-9A-F]{6}$/.test(c.hue)
+    && /^#[0-9A-F]{6}$/.test(c.spot)).map((c) => c.id));
+  if (coats.size !== W.coats?.length) bad('WAGON.coats');
+  for (const d of W.deals) {
+    const g = d.give ?? {};
+    const ok = g.goldenSeeds !== undefined ? isPosInt(g.goldenSeeds)
+      : g.items ? Object.keys(g.items).length > 0 && Object.entries(g.items).every(([id, n]) => usable('items', id) && isPosInt(n))
+        : g.decor ? g.decor.length > 0 && g.decor.every((id) => usable('decor', id) && maps.decor.get(id).tier === 'reward')
+          : Boolean(g.coat?.length) && g.coat.every((c) => coats.has(c)) && t.rules.SEASONAL_TRACK.unlock <= W.unlock;
+    if (!ok) bad(`WAGON.deals.${d.id}: gives nothing a farm can use`);
+    if (!isPosInt(d.priceBp) || d.priceBp < 2500 || d.priceBp > 15_000) bad(`WAGON.deals.${d.id}: price`);
+  }
+  return errs;
+}
+
+/** The festivals that play (version 2): the window, a rising ladder and prizes the rules can hand over. */
+function festivalProblems(t, list, maps, inLevels) {
+  const errs = [];
+  const bad = (msg) => errs.push(msg);
+  const R = t.rules?.FESTIVAL_RULES;
+  if (!R || !inLevels(R.unlock) || !isPosInt(R.flakesPerE) || !isPosInt(R.perDay) || !isPosInt(R.leftoverHoursBp)
+    || !isPosInt(R.snowman?.parts) || !isPosInt(R.snowman?.hearts)
+    || !isPosInt(R.hatAgainAcorns)) bad('FESTIVAL_RULES');
+  const hats = new Set((t.rules?.AVATAR_LOOKS?.hats ?? []).filter((h) => h.event).map((h) => h.id));
+  for (const f of list('festivals')) {
+    if (typeof f.enabled !== 'boolean') bad(`festivals.${f.id}: enabled is true or false`);
+    if (f.enabled !== true) continue;
+    if (!isDate(f.start) || !isDate(f.last)) bad(`festivals.${f.id}: start / last`);
+    let before = 0;
+    for (const s of f.ladder ?? []) {
+      if (!isPosInt(s.tickets) || s.tickets <= before) bad(`festivals.${f.id}: step ${s.step} does not rise`);
+      before = s.tickets;
+      const g = s.give ?? {};
+      const decor = maps.decor.get(g.decor);
+      const ok = g.decor !== undefined ? decor?.event === f.id && isPosInt(g.n)
+        : g.hat !== undefined ? hats.has(g.hat) : isPosInt(g.acorns);
+      if (!ok) bad(`festivals.${f.id}: step ${s.step} gives nothing the rules know`);
+    }
   }
   return errs;
 }
@@ -408,6 +479,31 @@ function m2Problems(t, list, maps, placeableSeen, inLevels) {
     bad('FAIR.league.npcs must match farms');
   }
   if (lg.names.length !== lg.leagues || !maps.restoration.has(lg.topNeedsProject)) bad('FAIR.league names/top');
+  return errs;
+}
+
+/** Version 2: the Machine Shed (three rising tiers each, reach growing to "every one") and the supplies shelf. */
+function v2MachineProblems(t, maps, inLevels) {
+  const errs = [];
+  const { MACHINES: M, SUPPLIES: S, AUTO_SALE: A } = t.rules ?? {};
+  if (!Array.isArray(M) || !Array.isArray(S) || !A) return ['rules: a version 2 rule object is missing'];
+  const seen = new Set();
+  for (const d of M) {
+    if (!ID_RE.test(d.id ?? '') || seen.has(d.id) || typeof d.name !== 'string' || !msOk(d.m)) errs.push(`MACHINES.${d.id}`);
+    seen.add(d.id);
+    if (!['plots', 'homes', 'workshops', 'trees'].includes(d.works)) errs.push(`MACHINES.${d.id}.works`);
+    if (!Array.isArray(d.tiers) || d.tiers.length !== 3) { errs.push(`MACHINES.${d.id}.tiers`); continue; }
+    d.tiers.forEach((r, i) => {
+      const prev = d.tiers[i - 1];
+      const last = i === d.tiers.length - 1;
+      if (!inLevels(r.lvl) || !isPosInt(r.coins) || !(last ? r.reach === null : isPosInt(r.reach))
+        || (prev && !(r.lvl > prev.lvl && r.coins > prev.coins && (last || r.reach > prev.reach)))) {
+        errs.push(`MACHINES.${d.id}.tiers[${i}]`);
+      }
+    });
+  }
+  for (const id of S) if (!maps.items.has(id)) errs.push(`SUPPLIES: no item ${id}`);
+  if (!isPosInt(A.keep) || !isPosInt(A.rows)) errs.push('AUTO_SALE');
   return errs;
 }
 
@@ -652,6 +748,9 @@ export function validateContent(t = TABLES) {
     if (d.tier === 'acorn' && !(d.acorns > 0 && d.cost === 0 && d.shop)) bad(`decor.${d.id}: Acorn price`);
     if (d.tier === 'reward' && (d.cost !== 0 || d.acorns !== 0
       || d.shop !== false)) bad(`decor.${d.id}: reward decor is free and not sold`);
+    // a festival prize (version 2): not in the store before the farm won it, a coin price for afterwards
+    if (d.tier === 'event' && !(d.cost > 0 && d.acorns === 0 && d.shop === false
+      && maps.festivals.has(d.event))) bad(`decor.${d.id}: festival decor`);
     if (!inLevels(d.unlock)) bad(`decor.${d.id}.unlock`);
     for (const k of Object.keys(d.effect ?? {})) if (!EFFECT_KEYS.has(k)) bad(`decor.${d.id}: unknown effect ${k}`);
     if (d.effect?.bonus && !(['crops', 'trees'].includes(d.effect.bonus.target) && isPosInt(d.effect.bonus.radius)
@@ -1048,8 +1147,10 @@ export function validateContent(t = TABLES) {
   for (const k of PETS.kinds) if (!maps.decor.has(k.home) || !item(k.treat)) bad(`PETS.${k.id}: home/treat`);
   if (!maps.restoration.has(FAIR.medals.at(-1).needsProject)) bad('FAIR: Platinum needs an unknown project');
   for (const f of list('festivals')) if (f.ladder?.length !== 8) bad(`festivals.${f.id}: 8 ladder steps`);
+  errs.push(...soilProblems(t, inLevels), ...wagonProblems(t, maps, inLevels), ...festivalProblems(t, list, maps, inLevels));
   errs.push(...m2Problems(t, list, maps, placeableSeen, inLevels));
   errs.push(...w4bProblems(t, list, maps, inLevels));
+  errs.push(...v2MachineProblems(t, maps, inLevels));
   // every unlock level is reachable
   for (const fam of ['crops', 'trees', 'animals', 'homes', 'buildings', 'recipes', 'decor', 'tools', 'features']) {
     for (const d of list(fam)) if (d.unlock !== undefined
@@ -1130,6 +1231,9 @@ export const furnitureOf = getter('furniture');
 const RELIC_BY_ID = new Map(TABLES.rules.RELICS.map((r) => [r.id, r]));
 /** A RELICS row (the Acorn shop's unique items, wave 4b) by id, own key; undefined when unknown. */
 export const relicOf = (id) => (typeof id === 'string' ? RELIC_BY_ID.get(id) : undefined);
+const MACHINE_BY_ID = new Map(TABLES.rules.MACHINES.map((r) => [r.id, r]));
+/** A MACHINES row (the Machine Shed, version 2) by id, own key; undefined when unknown. */
+export const machineOf = (id) => (typeof id === 'string' ? MACHINE_BY_ID.get(id) : undefined);
 
 const liveCache = new Map();
 /** Frozen array of the live defs of a Map family, in table order. */
@@ -1144,7 +1248,11 @@ export function live(family) {
 /** Forget everything derived from the Maps (a mod overlay was installed or removed: shared/mod/install.js). */
 export function resetDerived() {
   liveCache.clear();
+  derivedV += 1;
 }
+let derivedV = 0;
+/** Counts resetDerived() calls: a cache of content facts kept elsewhere (rules/actions/farming.js) checks it (v2). */
+export const derivedVersion = () => derivedV;
 
 /** Live defs of a family unlocked at or below `level` (defs without `unlock` count as level 1). */
 export const liveAt = (family, level) => live(family).filter((d) => (d.unlock ?? 1) <= level);
@@ -1421,5 +1529,5 @@ export {
   MEDAL_RANKS, COLLECTION_RULES, COLLECTION_SOURCES, MODEL, FAIR, BARGE, TOWNSFOLK, TOWN_PROJECT_RULES, FARM_BEAUTY,
   MASTERWORK, SEASONAL_TRACK, LEGACY, HEARTS_SHOP, PERKS, PETS, NURSERY, BREEDING, RESTED, FISHING, DUEL, INTERIOR,
   GRANDMA_VISIT, FESTIVAL_PAVILION, UPGRADES, WEEDS, AVATAR_LOOKS, CRATES, RELICS, HOME_GROWTH, TREE_AGE, QUEUE_FINISH,
-  PEN_BABIES, GIFT_DEF,
+  PEN_BABIES, GIFT_DEF, MACHINES, SUPPLIES, AUTO_SALE, FESTIVAL_RULES, WAGON,
 };

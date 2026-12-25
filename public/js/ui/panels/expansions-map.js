@@ -178,7 +178,7 @@ function parcelCard(ctx, kit, p, v) {
       h('ul.pn-reqs', rows),
       c.proof.length && p.status !== 'later' ? h('p.pn-land-note', c.opened ? t('market.land.counting') : t('market.land.startsCounting')) : null,
       p.status === 'later' ? null : h('div.pn-card-foot', price(c.price, { big: c.big && c.code === null }),
-        kit.button({ label: t('market.land.buy'), glyph: 'hammer', cls: 'btn--sun', type: () => I.expand(c.id).type, args: () => I.expand(c.id).args,
+        kit.button({ label: t('market.land.buy'), glyph: 'hammer', type: () => I.expand(c.id).type, args: () => I.expand(c.id).args,
           data: { expand: c.id },
           gate: () => {
             const f = atlasView(ctx.store.state, { now: ctx.now(), pid: ctx.store.pid }).parcels.find((x) => x.id === c.id)?.card;

@@ -78,7 +78,7 @@ export const CRATE_DEF = {
  *                     every tree within 3 tiles at the start of each fruit cycle (the -15 % / -20 % of a watering)
  *   golden_can        waterAll: one click waters every growing crop and tree on the farm that wants water
  *   farmhand          daily: once a farm day, tends every animal (collects their goods, feeds the hungry ones;
- *                     Keep N is respected: kept feed is never used)
+ *                     with his own feed: version 2, none leaves the Barn)
  *   growth_totem      def effect grow { radius: 3, bp: 2000 }: crops planted within 3 tiles grow 20 % faster
  *   lucky_clover      luckBp 500: +5 points of blue-ribbon chance on every harvest (crops even without Compost,
  *                     fruit, animal goods)
@@ -98,7 +98,7 @@ export const RELICS = [
   { id: 'growth_totem', name: 'Growth Totem', kind: 'placed', def: 'growth_totem', acorns: 160, unlock: 14, m: 'M1b',
     fx: {}, text: 'Crops planted within 3 tiles grow 20 % faster' },
   { id: 'farmhand', name: 'Farmhand', kind: 'charm', acorns: 200, unlock: 12, m: 'M1a', fx: { daily: 'tend' },
-    text: 'Once a day the farmhand feeds every animal and collects their goods' },
+    text: 'Once a day the farmhand collects from every animal and feeds it with his own feed' },
   { id: 'time_turner', name: 'Time Turner', kind: 'charm', acorns: 220, unlock: 16, m: 'M1b', fx: { daily: 'queues' },
     text: 'Once a day it finishes everything in every workshop queue' },
   { id: 'golden_barn', name: 'Golden Barn', kind: 'charm', acorns: 250, unlock: 15, m: 'M1b',

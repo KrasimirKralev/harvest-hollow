@@ -84,6 +84,18 @@ test('M6: the collect card names the biggest group with its verb and the Hand, a
   assert.ok(ripe.some((id) => s.farm.objects[id].x === f.target.tile.x && s.farm.objects[id].z === f.target.tile.z));
 });
 
+test('version 2: only Pines ready says chop them, never "Pick fruit"', () => {
+  const s = farmAt(21);
+  for (const id of Object.keys(s.farm.objects)) if (s.farm.objects[id].def === 'plot') s.farm.objects[id].crop = { def: 'carrot', plantedAt: T0, readyAt: T0 + HOUR, by: 'p1', cycle: 0 };
+  put(s, 'pine', { readyAt: T0 - MIN, cycle: 3 });
+  put(s, 'pine', { readyAt: T0 - MIN, cycle: 3 });
+  const pines = goals(s, 'p1', T0).now;
+  assert.equal(pines.text, 'Chop 2 trees');
+  assert.equal(pines.target.tool, 'axe');
+  put(s, 'apple_tree', { readyAt: T0 - MIN, cycle: 3 });
+  assert.match(goals(s, 'p1', T0).now.text, /^Pick fruit from/);
+});
+
 test('M29: one NOW priority: Golden Hour (both online) > collect > Plant for later > All done for now', () => {
   const s = farmAt(21);
   s.farm.wallet.coins = 500_000;

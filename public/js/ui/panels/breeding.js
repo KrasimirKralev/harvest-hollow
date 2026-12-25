@@ -10,7 +10,7 @@
 // Rules (rules-economy, shared/rules/actions/breeding.js): breed {a, b}, breedCancel {}, breedCollect {name?, home?};
 // breedingOpen / breedingOf / breedCost / breedMs; state farm.breed = { cur, n: { sp }, pity: { sp } }; events
 // breedStarted, breedCancelled, bred { id, species, coat, golden, name? }.
-import { BREEDING, animalOf, itemOf, isLive } from '../../../../shared/content/index.js';
+import { BREEDING, WAGON, animalOf, itemOf, isLive } from '../../../../shared/content/index.js';
 import * as breedA from '../../../../shared/rules/actions/breeding.js';
 import * as animalsA from '../../../../shared/rules/actions/animals.js';
 import { sortedKeys } from '../../../../shared/rules/order.js';
@@ -21,7 +21,9 @@ import { animalSwitch, babyNoun, animalName, nameEditor, nameOf } from './nurser
 import { t, has, lang, N, ctext, fmtDec, ordinal, name as cname } from '../../i18n/index.js';
 
 const COAT_NAMES = { white: 'White', brown: 'Brown', spotted: 'Spotted', golden: 'Golden' };
-const coatEnglish = (id) => COAT_NAMES[id] ?? BREEDING.seasonCoats?.find((c) => c.id === id)?.id?.replace(/^./, (c) => c.toUpperCase()) ?? id;
+/** A chest coat's def: a season's, or one of the merchant's wagon (version 2). */
+const chestCoat = (id) => [...(BREEDING.seasonCoats ?? []), ...WAGON.coats].find((c) => c.id === id);
+const coatEnglish = (id) => COAT_NAMES[id] ?? chestCoat(id)?.id.replace(/^./, (c) => c.toUpperCase()) ?? id;
 /** A coat's name ("Spotted"; Bulgarian "Петниста", agreeing with "окраска"): lane B's coats texts, else this catalog. */
 export const coatName = (id) => {
   if (lang() === 'en') return coatEnglish(id);
@@ -222,7 +224,7 @@ function coatsBook(v) {
   return h('section.br-coats', h('h3.pn-h', h('span', t('home.breed.coats'))),
     h('ul', ...rows.map((x) => h('li.br-coat-row', icon(x.id, { size: 36, alt: '' }), h('b', x.name),
       h('span.br-coat-swatches', ...x.coats.map((c) => coatSwatch(c.id, { size: 30, found: c.found, label: c.found ? coatName(c.id) : t('home.breed.notYet', { coat: coatName(c.id) }) })),
-        ...x.seasonCoats.map((c) => coatSwatch(c, { size: 30, hue: BREEDING.seasonCoats?.find((s2) => s2.id === c)?.hue, label: t('home.breed.season', { coat: coatName(c) }) }))),
+        ...x.seasonCoats.map((c) => coatSwatch(c, { size: 30, hue: chestCoat(c)?.hue, label: t(chestCoat(c)?.season ? 'home.breed.season' : 'home.breed.coatLabel', { coat: coatName(c) }) }))),
       h('small', x.bred ? t('home.breed.bred', { n: x.bred }) : t('home.breed.noneBred'))))));
 }
 

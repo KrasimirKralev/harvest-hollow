@@ -34,6 +34,8 @@
 //   name      what ('farm' | 'animal'), text
 //   wish      what ('bought' | 'deposit' | 'withdraw' | 'asked' | 'denied'), def, id?, c   the Wishlist
 //   keep      item, q                        Keep N changed (q = the new n)
+//   auto      item, q | off: 1               version 2: a "keep q, sell the rest" rule set, or taken off
+//   machine   def, q (tier), c               version 2: a machine bought (q 1) or improved to tier q
 //   fair      item, q, p (points x 10)       Fair entries (coalesced per item); or medal, p, c: the ceremony (by 'sys')
 //   barge     item, q, c                     a crate loaded; or row, c, a: a barge row completed
 //   folk      npc, c                         a townsfolk request filled
@@ -51,6 +53,9 @@
 //   pen       def (species), id               wave 5: a baby appeared in the pen (by = who paired the parents)
 //   land      q (pieces given)                wave 5: the land was redrawn into bigger parcels (by 'sys'): the
 //                                            parcels owned in part were completed with q pieces
+//   soil      q (plots), c (coins)           version 2: golden soil painted, coalesced per stroke
+//   wagon     what (deal), def?, c           version 2: bought from the merchant's wagon (actions/wagon.js)
+//   event     what, id, n?, q?, c?           version 2: the festival (actions/event.js)
 //   key       what ('new' | 'back'), pid      multi-farm hosting (`_key`): `by` made a new key for farmer `pid`, or
 //                                            `pid` came back with it (by = pid)
 // Optional: ty = pid who said thanks (one thanks per line, from someone other than the actor).
@@ -111,7 +116,7 @@ export function feedAdd(tx, ctx, row) {
 /** How far back a stroke may sit behind lines its own action wrote (level-up, quest, ribbon, chest). */
 const LOOKBACK = 6;
 
-const COALESCE = new Set(['harvest', 'tree', 'collect', 'tend', 'craft', 'sell', 'water', 'fair']);
+const COALESCE = new Set(['harvest', 'tree', 'collect', 'tend', 'craft', 'sell', 'water', 'fair', 'soil']);
 // "Finish all growing Pumpkins" sends one hurry per plot: one stroke row, never one row per plot (a 60-plot batch
 // evicted the whole 60-row ring, the partner's lines and their recap with it)
 const coalesces = (row) => COALESCE.has(row.k) || (row.k === 'buy' && row.what === 'hurry');
@@ -163,6 +168,23 @@ function weeklyStatus(state, pid, now, since) {
 }
 
 /**
+ * v2: the unopened balloon crates of an absence as ONE line with the total, where the newest of them stood (a night away
+ * said "An unopened balloon crate went to the Barn" twelve times, and nothing else): { k: 'crate', auto, n, c, a?, g?,
+ * item?, q? } with n = how many; `item` only while they all held the same one. Pure.
+ */
+export function foldCrates(list) {
+  const auto = list.filter((r) => r.k === 'crate' && r.auto);
+  if (auto.length < 2) return list;
+  const last = auto.at(-1);
+  const sum = (f) => auto.reduce((n, r) => n + (r[f] ?? 0), 0);
+  const items = [...new Set(auto.map((r) => r.item).filter(Boolean))];
+  const one = { i: last.i, at: last.at, by: last.by, k: 'crate', auto: 1, n: auto.length, c: sum('c'),
+    ...(sum('a') ? { a: sum('a') } : {}), ...(sum('g') ? { g: sum('g') } : {}),
+    ...(items.length === 1 ? { item: items[0], q: auto.reduce((n, r) => n + (r.item ? r.q ?? 1 : 0), 0) } : {}) };
+  return list.filter((r) => r === last || !(r.k === 'crate' && r.auto)).map((r) => (r === last ? one : r));
+}
+
+/**
  * "While you were away" (GDD §5.8, RECAP.sections): what this player missed since their last visit. Pure; the
  * client calls it on welcome with its own pid and the server clock. Sections that have nothing are omitted.
  * @param {object} state @param {string} pid @param {number} now
@@ -192,8 +214,8 @@ export function recap(state, pid, now, extra = {}) {
       && (x.what === 'left' ? x.by === r.by : x.from === r.by));
     return Boolean(next && next[1].what === 'shelved');
   };
-  const partnerDid = rows.filter(([i, r]) => r.by !== pid && !waiting(r) && !shelvedForMe(r) && !settled(r, i))
-    .slice(-RECAP.maxFeedLines).map(([i, r]) => ({ i, ...r }));
+  const partnerDid = foldCrates(rows.filter(([i, r]) => r.by !== pid && !waiting(r) && !shelvedForMe(r) && !settled(r, i))
+    .map(([i, r]) => ({ i, ...r }))).slice(-RECAP.maxFeedLines);
   const keepsakes = rows.filter(([, r]) => shelvedForMe(r)).map(([i, r]) => ({ i, ...r, ...(r.k === 'surprise' ? { by: r.from } : {}) }));
   const notes = Object.entries(state.farm.notes ?? {}).filter(([, n]) => n.by !== pid && n.at > since)
     .sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1)).map(([id, n]) => ({ id, ...n }));

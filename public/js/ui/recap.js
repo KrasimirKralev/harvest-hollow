@@ -15,7 +15,7 @@
 //   thankable(state, pid, rows) -> feed indexes to thank                    (pure; tests)
 // QA r1: L-01 a surprise shelved while away shows the giver's note in quotes; L-08 the surprise line wraps its
 // "Show me" under the words on a narrow screen (css/feel.css)
-import { CONTENT, STORY_BEATS } from '../../../shared/content/index.js';
+import { CONTENT, STORY_BEATS, defOf } from '../../../shared/content/index.js';
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { recap as rulesRecap } from '../../../shared/rules/feed.js';
 import { unseenLevels } from '../../../shared/rules/actions/social.js';
@@ -30,7 +30,8 @@ import { lazyImport } from '../net/lazy.js';
 // ui-weekly's reader of the Fair / Barge / townsfolk / village state (GDD §5.8: the recap names "the Fair and barge
 // status"), loaded with the panels so the shell keeps no static import of them
 let weeklyLines = null;
-lazyImport('town', () => import('./panels/town.js')).then((m) => { weeklyLines = m.weeklyLines; }).catch(() => {});
+const weekly = (m) => { weeklyLines = m.weeklyLines; };
+lazyImport('town', () => import('./panels/town.js'), weekly).then(weekly).catch(() => {});
 
 /** M10: the lines a recap list shows before "and N more". */
 export const RECAP_LINES = 4;
@@ -54,7 +55,8 @@ export function recapDue(lastSeenAt, now, lastShownSince = null) {
 // 11 minutes of play on a new farm left it where it was, and the card came back on every reload. This device keeps,
 // per farmer: `shown`, the absence the card was last shown for, and `here`, when it last saw the farmer here (server
 // clock; every 30 s while the page shows, and when it hides or unloads). The absence began at the later of lastSeenAt
-// and `here`. Per device in localStorage (in try/catch; without it the module's own memory still guards the page).
+// and `here`. `owed` (v2, QA r1 CL-2): the absence whose card nobody has answered yet: a page load while it was up, or in
+// the middle of the flight, offers it again. Per device in localStorage (in try/catch; without it the module's own memory still guards the page).
 const MEM_KEY = 'hh.recap';
 const memKey = (st, pid) => `${pid}:${st?.players?.[pid]?.joinedAt ?? 0}`;
 function readMem(st, pid) {
@@ -93,7 +95,7 @@ export function ripenedNow(state, now) {
     if (trayReady(o, now)) { r.trays++; continue; }
     if (!Number.isSafeInteger(o.readyAt) || o.readyAt > now) continue;
     if (typeof o.home === 'string') r.animals++;
-    else if (CONTENT.trees.has(o.def)) r.trees++;
+    else if (CONTENT.trees.has(o.def)) { if (defOf(o.def).tool !== 'axe') r.trees++; }   // a Pine is chopped: "full of fruit" and the button beside it do not mean it
     else r.trays++;
   }
   r.total = r.crops + r.animals + r.trees + r.trays;
@@ -106,7 +108,7 @@ export function buildRecap(state, pid, now, since = undefined) {
   const unlocks = [];
   try {
     for (const level of unseenLevels(state, pid)) {
-      const u = unlocksFor(level);
+      const u = unlocksFor(level, state.farm.machines);
       for (const t of u.things) unlocks.push({ level, ...t });
     }
   } catch { /* the rules may not track seen levels on old saves */ }
@@ -136,12 +138,44 @@ export function createRecap(S) {
   const { store, ui } = S;
   let lastShownSince = null;          // the absence (absenceStart) the card was last shown for on this page
   let data = null;
+  let bring = null;                   // v2: "Bring it all in" (ui/bring-in.js), once it is loaded
+  let offers = false;                 // the open card has its honey button
+  let peek = false;                   // the farmer went to look at something the card names: that answers nothing
+  let flying = false;
+  const whenIdle = ui.whenIdle ?? ((key, fn) => fn());
+  /** The card was answered (or its flight is over): this absence is told. */
+  const spend = () => { if (!flying && lastShownSince !== null) writeMem(store.state, store.pid, { shown: lastShownSince, owed: null }); };
+
+  /**
+   * "Show me", "Show me the new things", "Make room in the Barn": the card sends the farmer somewhere and comes back when they
+   * are done there, as long as there is something to bring in (QA r2 S-1, R-3: the blue button took the honey one away for
+   * good). `there`: still on the way (the box on the porch is still shut); after a quarter of a minute that counts as done.
+   */
+  function look(go, there = null) {
+    peek = Boolean(bring);
+    const back = peek;
+    closeCard();
+    go();
+    let n = 0;
+    // (with what the sheet put in the hand put down again: the card stood over the seeds and the ghost, QA r3 R3-1)
+    if (back) whenIdle('recap', () => {
+      if (!data || !bring.offer(store.now() - data.since)?.n) { spend(); return; }
+      // what is new was looked at
+      data = { ...data, sections: data.sections.filter((x) => x.name !== 'newUnlocks')
+        .map((x) => (x.name === 'surprises' ? { ...x, items: x.items.filter((g) => store.state.farm.objects[g.id]) } : x)).filter((x) => x.items.length !== 0) };
+      ui.panels.open('recap');
+    }, { wait: () => Boolean(there?.() && ++n < 40) });
+  }
+
+  const waited = (r) => t('moments.recap.waited', { list: [r.crops && tn('moments.recap.crops', r.crops), r.animals && tn('moments.recap.animals', r.animals),
+    r.trees && tn('moments.recap.trees', r.trees), r.trays && tn('moments.recap.trays', r.trays)].filter(Boolean).join(', ') });
 
   // M10: a list of at most RECAP_LINES lines, then "and N more" (the rest is in the Journal and the feed)
   const more = (n, tag = 'li', key = 'cheer.recap.more') => (n > 0 ? h(`${tag}.recap-more`, tn(key, n)) : null);
   const capped = (items, draw, tag = 'li') => [...items.slice(0, RECAP_LINES).map(draw), more(items.length - RECAP_LINES, tag)];
   const glyphOf = (glyph) => (glyph === 'basket' ? icon('basket', { size: 26 }) : glyph === 'gift' ? icon('gift_box', { size: 26 }) : svgIcon(glyph, 26));
   let closeCard = () => {};
+  let markSeen = () => {};
 
   function section(sec) {
     const [key, glyph] = TITLES[sec.name] || [null, 'star'];
@@ -154,15 +188,11 @@ export function createRecap(S) {
           const by = st.players[g.by];
           const box = st.farm.objects[g.id];
           return h('li', icon('gift_box', { size: 26 }), h('span', t('cheer.recap.surprise', { name: by?.name ?? t('common.partner') })),
-            box ? h('button.btn.btn--sky.btn--small', { type: 'button', on: { click: () => { closeCard(); S.view?.focus?.(box.x + 0.5, box.z + 0.5); } } }, t('moments.showMe')) : null);
+            box ? h('button.btn.btn--sky.btn--small', { type: 'button', on: { click: () => look(() => S.view?.focus?.(box.x + 0.5, box.z + 0.5), () => Boolean(store.state.farm.objects[g.id])) } }, t('moments.showMe')) : null);
         })));
       }
-      case 'ripened': {
-        const r = sec.items;
-        const bits = [r.crops && tn('moments.recap.crops', r.crops), r.animals && tn('moments.recap.animals', r.animals),
-          r.trees && tn('moments.recap.trees', r.trees), r.trays && tn('moments.recap.trays', r.trays)].filter(Boolean);
-        return h('section', head, h('p.body', { style: 'margin:0' }, t('moments.recap.waited', { list: bits.join(', ') })));
-      }
+      case 'ripened':
+        return h('section', head, h('p.body.recap-ripe', { style: 'margin:0' }, waited(sec.items)));
       case 'partnerDid': {
         // the newest lines first in view: the last RECAP_LINES of the folded list, "N earlier" above them (L4-05)
         const rows = foldGiants(sec.items).slice(-8);
@@ -221,37 +251,80 @@ export function createRecap(S) {
     get title() { return t('moments.recap.title'); },
     size: 'wide',
     modal: true,
+    onClose: () => { offers = false; markSeen(); if (peek) peek = false; else spend(); },
+    topics: ['objects', 'inventory'],
+    // a stray tap on the dimmed farm took "Bring it all in" away for good (O-10): the card has a ✕ and "Let's farm!"
+    stay: () => offers,
     mount(body, ctx) {
       const d = data || buildRecap(store.state, store.pid, store.now());
       const away = store.now() - d.since;
+      const gone = fmtDuration(store.now() - (d.left ?? d.since), { cut: 'ms<10' });
       const me = store.state.players[store.pid];
-      const lead = h('p.hello', me ? t('moments.recap.hello', { name: me.name, d: fmtDuration(away, { cut: 'ms<10' }) })
-        : t('moments.recap.helloAny', { d: fmtDuration(away, { cut: 'ms<10' }) }));
-      const done = () => {
-        // the tour of new unlocks counts as seen once the card is closed (per player, in the rules)
+      const lead = h('p.hello', me ? t('moments.recap.hello', { name: me.name, d: gone }) : t('moments.recap.helloAny', { d: gone }));
+      // the tour of new unlocks counts as seen once the card is closed (per player, in the rules), whatever closed it: its
+      // buttons, the X, a swipe, a tap beside it, Esc, Back (v2, glitch 4: only the two buttons did, so the news came
+      // back as a card over the field at the next reconnect). Once per card.
+      markSeen = () => {
+        markSeen = () => {};
         const lvl = Math.max(0, ...d.sections.filter((s) => s.name === 'newUnlocks').flatMap((s) => s.items.map((u) => u.level)));
         if (lvl > 0 && ACTIONS.markSeen) S.controller.do('markSeen', { kind: 'level', level: lvl });
         for (const s of d.sections) {
           if (s.name === 'storyBeats' && ACTIONS.markSeen) for (const b of s.items) S.controller.do('markSeen', { kind: 'beat', id: b.id });
         }
-        ctx.close();
       };
+      const done = () => ctx.close();
       closeCard = done;
       const news = d.sections.find((x) => x.name === 'newUnlocks');
       const pick = () => (news ? news.items.map((u) => showMeTarget(u, store.state)).find((x) => x && ui.panels.has(x.panel)) : null);
-      const showNew = (f) => h('button.btn.btn--sky', { type: 'button', on: { click: () => { done(); ui.panels.open(f.panel, f.args); } } }, t('moments.recap.showNew'));
+      const showNew = (f) => h('button.btn.btn--sky', { type: 'button', on: { click: () => look(() => ui.panels.open(f.panel, f.args)) } }, t('moments.recap.showNew'));
       const first = pick();
       // M10: the buttons in a footer that stays in view however long the card is
-      const foot = h('div.acts.recap-foot', first ? showNew(first) : null, h('button.btn', { type: 'button', on: { click: done } }, t('moments.recap.farm')));
-      body.append(h('div.recap', lead, ...d.sections.map(section).filter(Boolean), foot));
+      // v2 (moments): twenty ready things after an hour away: one honey button brings them all in (ui/bring-in.js); then
+      // "Let's farm!" is the quiet one. A Barn with no room at all sends the farmer to the Market first
+      let all = bring?.offer(away) ?? null;
+      const farm = h('button.btn', { type: 'button', on: { click: done } }, t('moments.recap.farm'));
+      const big = h('b');
+      const small = h('span');
+      const honey = all ? h('button.btn.btn--sun.recap-bring', { type: 'button', on: { click: () => {
+        if (!all.n) { look(() => ui.panels.open('market', { tab: 'sell' })); return; }
+        flying = true;
+        // the stage is the flight's from here: a card that waited for this one came back in between and stood there for the
+        // whole flight (QA r3 T3-11). Nothing to fetch any more: the stage is free again
+        ui.holdMoments?.(true);
+        done();
+        bring.start().catch(() => null).then((r) => { if (r === null) ui.holdMoments?.(false); }).finally(() => { flying = false; spend(); });
+      } } }, h('span', big, small)) : null;
+      const full = honey ? h('p.recap-full', t('v2-moments.bring.full')) : null;
+      // what the card says is what there is: the other one brings it in while this one reads (QA r2 D-3)
+      const say = (el, words) => { if (el.textContent !== words) el.textContent = words; };
+      const paint = () => {
+        if (!all) return;
+        const gone = !all.n && !all.waits;
+        offers = all.n > 0;
+        honey.disabled = gone;
+        farm.classList.toggle('btn--paper', !gone);
+        say(big, t(all.n || gone ? 'v2-moments.bring.button' : 'v2-moments.bring.sell'));
+        say(small, gone ? t('v2-moments.tally.shared') : !all.n ? '' : all.waits ? t('v2-moments.bring.some', { n: all.n, all: all.n + all.waits }) : tn('v2-moments.bring.ready', all.n));
+        small.hidden = !small.textContent;
+        full.hidden = Boolean(all.n || gone);
+      };
+      paint();
+      const foot = h(`div.acts.recap-foot${all ? '.has-bring' : ''}`, honey, first ? showNew(first) : null, farm);
+      const card = h('div.recap', lead, full, ...d.sections.map(section).filter(Boolean), foot);
+      body.append(card);
       // (QA r4) a panel that registers after the card opened (the lazy Market on a slow link) brings its Show me then
       if (news && !first) {
         const off = ui.panels.on?.('register', () => {
           const f = foot.isConnected && !foot.querySelector('.btn--sky') ? pick() : null;
-          if (f) foot.prepend(showNew(f));
+          if (f) farm.before(showNew(f));
           if (f || !foot.isConnected) off?.();
         });
       }
+      const ripe = card.querySelector('.recap-ripe');
+      return { update() {
+        if (ripe) { const r = ripenedNow(store.state, store.now()); say(ripe, r.total ? waited(r) : t('v2-moments.tally.shared')); }
+        if (all) { all = bring.left(); paint(); }
+      } };
     },
   });
 
@@ -263,16 +336,30 @@ export function createRecap(S) {
     if (!store.state) return;
     const me = store.state.players[store.pid];
     if (!me || !me.lastSeenAt) return;
-    const since = absenceStart(store.state, store.pid);
-    const shown = readMem(store.state, store.pid).shown;
+    const { shown, owed } = readMem(store.state, store.pid);
+    const left = absenceStart(store.state, store.pid);
+    const since = owed ?? left;
     if (since === lastShownSince || since === shown) return;
     const now = store.now();
     if (!recapDue(since, now, lastShownSince)) return;
     try { data = buildRecap(store.state, store.pid, now, since); } catch (err) { console.warn('recap failed', err); return; }
     if (!data.sections.length) return;
+    // the news of a card nobody answered, the hours of this absence: "away for 79d 3h" after three (QA r3 D3-4)
+    data.left = Number.isFinite(left) && now - left >= RECAP_MIN_MS ? left : since;
     lastShownSince = since;
-    writeMem(store.state, store.pid, { shown: since });
-    setTimeout(() => { if (!ui.panels.top()) ui.panels.open('recap'); }, 900);
+    writeMem(store.state, store.pid, { owed: since });
+    // the flight's code comes with the card that may offer it, never with the game
+    let code = null;
+    if (!bring && ripenedNow(store.state, now).total >= 20) {
+      code = lazyImport('bring-in', () => import('./bring-in.js'), true).then((m) => { bring ??= m.createBringIn(S); }).catch(() => {});
+    }
+    // the card waits a moment for it on a slow line, then comes without the button
+    const soon = code ? Promise.race([code, new Promise((r) => { setTimeout(r, 2500); })]) : null;
+    setTimeout(async () => {
+      if (soon) await soon;
+      // it waits for whatever lies on top: the Fair's results took the card and its honey button away for the visit (QA r3 D3-1)
+      whenIdle('recap', () => ui.panels.open('recap'));
+    }, 900);
   }
   // L2-01: this device saw the farmer here (every 30 s while the page shows, and as it hides or unloads)
   const stamp = () => { if (store.state && store.pid && store.state.players?.[store.pid]) writeMem(store.state, store.pid, { here: store.now() }); };

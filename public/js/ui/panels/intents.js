@@ -11,6 +11,8 @@ import { t } from '../../i18n/index.js';
 const first = (...names) => pick(...names) ?? names[0];
 /** True when this build's `type` takes the argument `arg` (a rule lane may add an identity argument later). */
 const takes = (type, arg) => Boolean(ACTIONS[type] && ACTIONS[type].schema && Object.hasOwn(ACTIONS[type].schema, arg));
+/** The coin price the button showed, for the actions that compare it (PRICE_SEEN). */
+const seen = (type, coins) => (takes(type, 'max') && Number.isSafeInteger(coins) ? { max: coins } : {});
 /**
  * An order intent names the slot AND the order the player saw (order.n, wave-1 QA RC-07): a stale click whose
  * order was filled or skipped meanwhile answers NOT_FOUND instead of acting on the new order in that slot.
@@ -19,8 +21,8 @@ const orderArgs = (type, slot, n) => (takes(type, 'n') && Number.isSafeInteger(n
 
 export const I = {
   // market and storage (rules-economy: actions/market.js, storage.js)
-  sell: (item, qty) => ({ type: first('sell'), args: { item, qty } }),
-  sellSurplus: () => ({ type: first('sellSurplus'), args: {} }),
+  sell: (item, qty, keep) => ({ type: first('sell'), args: { item, qty, ...(keep === undefined ? {} : { keep }) } }),
+  sellSurplus: () => ({ type: first('sellSurplus'), args: { goods: true } }),      // supplies stay (version 2)
   storeBuy: (item, qty) => ({ type: first('storeBuy'), args: { item, qty } }),
   keep: (item, n) => ({ type: first('keep'), args: { item, n } }),
   noFeed: (item, on) => ({ type: first('noFeed'), args: { item, on } }),
@@ -85,6 +87,16 @@ export const I = {
   markSeen: (kind, id, level) => ({ type: first('markSeen'), args: { kind, ...(id !== undefined ? { id } : {}), ...(level !== undefined ? { level } : {}) } }),
   titlePick: (ribbon) => ({ type: first('titlePick'), args: ribbon ? { ribbon } : {} }),
   nameAnimal: (id, name) => ({ type: first('nameAnimal'), args: { id, name } }),
+  // version 2: the Machine Shed (machines.js), "keep N, sell the rest" (auto-sale.js), the soil (farming.js)
+  // `max`: the price on the button (the answer is PRICE when the next step costs more by now), where the rules take it
+  buyMachine: (id, coins) => ({ type: 'buyMachine', args: { id, ...seen('buyMachine', coins) } }),
+  runMachine: (id, { crop, buy } = {}) => ({ type: 'runMachine', args: { id, ...(crop ? { crop } : {}), ...(buy ? { buy: true } : {}) } }),
+  rememberLayout: () => ({ type: 'rememberLayout', args: {} }),
+  refill: (ids) => ({ type: 'refill', args: ids ? { ids } : {} }),
+  setKeep: (item, n) => ({ type: 'setKeep', args: { item, n } }),
+  tendAll: (homes, confirm) => ({ type: 'tend', args: { ids: homes, buy: true, ...(confirm ? { confirm } : {}) } }),
+  spreadFertilizer: () => ({ type: 'spreadFertilizer', args: {} }),
+  enrichSoil: (ids) => ({ type: 'enrichSoil', args: { ids } }),
 };
 
 /** How long an Undo toast stays (ms): long enough to read the line and reach the button with a thumb. */

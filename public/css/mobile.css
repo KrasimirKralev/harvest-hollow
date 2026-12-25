@@ -64,18 +64,21 @@
 
   /* ---- toasts never squeeze between a banner and the tracker; with a banner up they sit over the bar. The column
      spans the screen (left: 50% alone let an absolute box shrink-wrap to half of it and wrap every toast) ---- */
-  .toasts, #hud:has(#banners > :not(.banner-more)) .toasts { left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); transform: none; }
-  .notice, #hud:has(#banners > :not(.banner-more)) .notice { left: 50%; width: max-content; }
-  #hud:has(#banners > :not(.banner-more)) .toast, #hud:has(#banners > :not(.banner-more)) .notice { max-width: min(560px, calc(100vw - 24px)); }
-  #hud:has(#banners > .unlock-banner, #banners > .rosette, #banners > .bloom-banner) .toasts { top: auto; bottom: calc(var(--bar-h) + var(--sab) + 16px); }
+  .toasts, #hud.has-banner:not(#_) .toasts { left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); transform: none; }
+  .notice, #hud.has-banner:not(#_) .notice { left: 50%; width: max-content; }
+  #hud.has-banner:not(#_) .toast, #hud.has-banner:not(#_) .notice { max-width: min(560px, calc(100vw - 24px)); }
+  /* (.at-foot is set with the column's first line and stays until it is empty: toasts.js, QA r2 S-6) */
+  #hud:not(#_) .toasts.at-foot { top: auto; bottom: calc(var(--bar-h) + var(--sab) + 16px); }
   /* an urgent notice (Reload) never under a card: it sits over the bar too, above the toasts (QA r4 I4-01) */
-  #hud:has(#banners > .unlock-banner, #banners > .rosette, #banners > .bloom-banner) .notice { top: auto; bottom: calc(var(--bar-h) + var(--sab) + 16px); }
+  #hud:not(#_) .notice.at-foot { top: auto; bottom: calc(var(--bar-h) + var(--sab) + 16px); }
   .toast { max-width: min(560px, calc(100vw - 24px)); }
 
   /* the tutorial's arrow over a tool gets its own room above the bar (tutorial.js body.tut-bar) */
   /* grown by tutorial.js (--tut-room) until Grandma's card stands clear of the arrow (QA r2 S-08) */
   body.tut-bar #toolbar { margin-top: var(--tut-room, 66px); }
   body.tut-tray #build-tray, body.tut-tray #seed-tray { margin-top: var(--tut-room, 0px); }
+  /* v2: a smaller arrow over the bar and the trays (tutorial.js LOW_ARROW), so her card stands lower over the farm */
+  :is(body.tut-bar, body.tut-tray, body.tut-fly) .pointer.ui .arrow { scale: .7; transform-origin: 24px 76px; }
   /* small buttons on cards a finger presses: 44 px tall at least */
   .unlock-banner .x { width: 44px; height: 44px; }
   .unlock-banner .btn--small, .toast .btn--small, .coach .btn--small { min-height: 42px; }
@@ -94,13 +97,13 @@
   .panel-tip-x { width: 44px; height: 44px; }
   .coach-more { min-width: 44px; }
   .swatch { width: 44px; height: 44px; }
-  /* the farmer dots stay small to look at; the finger gets 44 px across them (two stacked dots share the height) */
+  /* the farmer dots stay small to look at; the finger gets 44 px across them (two dots share the width) */
   .players .farmer { position: relative; }
-  .players .farmer::before { content: ''; position: absolute; inset: -1px -10px; }
-  /* two dots stacked share their height: the top one reaches up, the bottom one down (QA r1 S-23: 26 px tall); each
-     gets 37 x 44 px (the 24 px dots meet WCAG 2.5.8's 24 px; the 44 px exception is in the lane notes) */
-  .players li:first-child:not(:only-child) .farmer::before { inset: -12px -10px -1px; }
-  .players li:last-child:not(:only-child) .farmer::before { inset: -1px -10px -12px; }
+  .players .farmer::before { content: ''; position: absolute; inset: -10px -5px; }
+  /* two dots side by side share their width: the first one reaches left, the second one right (QA r1 S-23); each
+     gets 39 x 44 px (the 24 px dots meet WCAG 2.5.8's 24 px; the 44 px exception is in the lane notes) */
+  .players li:first-child:not(:only-child) .farmer::before { inset: -10px -5px -10px -10px; }
+  .players li:last-child:not(:only-child) .farmer::before { inset: -10px -10px -10px -5px; }
   .players li:only-child .farmer::before { inset: -10px; }
   .ss-seed .ic { width: 34px; height: 34px; }
   /* a card is flicked away with a finger (toasts.js swipeAway): the browser must not take that drag */
@@ -113,12 +116,12 @@
   /* the captions' pills a little narrower, the same for every one: five Bulgarian captions keep the book's one size in
      the iPhone's Together row (QA r2 S-21: "Изненада" was set at 11.5 px, "Бележки" at 12.5 px) */
   .farm-book .dock-mini .lbl, .farm-book .social-btn > .lbl, .farm-book .m-tile .lbl { padding-left: 5px; padding-right: 5px; }
-  /* five Together tiles in a column too narrow for five (360): three over two, centred, never the surprise alone on a
-     second row (QA r2 S2-C1, coop#9; five 13 px captions do not fit 5 x 65 px) */
+  /* 360 px: still five in a row (the captions have no pill now, so 13 px words need no side room), and the whole book
+     stays on one screen (it was three over two; QA r2 S2-C1) */
   @media (max-width: 374px) {
-    .farm-book #social .together-menu:not(:has(> button[hidden])):has(> button:nth-of-type(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .farm-book #social .together-menu:not(:has(> button[hidden])):has(> button:nth-of-type(5)) > button { grid-column: span 2; }
-    .farm-book #social .together-menu:not(:has(> button[hidden])):has(> button:nth-of-type(5)) > button:nth-of-type(4) { grid-column: 2 / span 2; }
+    .farm-book .m-sec:not([data-n="1"], [data-n="2"], [data-book="settings"]) > :is(.m-places, .m-tiles),
+    .farm-book #social .together-menu { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 0; }
+    .farm-book .dock-mini .lbl, .farm-book .social-btn > .lbl, .farm-book .m-tile .lbl { padding-left: 1px; padding-right: 1px; }
   }
   .farm-book { padding-bottom: calc(12px + var(--sab)); }
 }
@@ -138,43 +141,46 @@
 
 /* ======== phone (portrait and landscape) ========================================================================== */
 @media (max-width: 600px), (max-height: 500px) {
-  :root { --bar-h: 84px; }
+  /* the floating dock: its height, its side margin, its lift over the home bar (--dock-b counts --sab in), and what
+     stands above it (--bar-h: every use adds --sab) */
+  :root { --dock-h: 66px; --dock-x: 10px; --dock-b: max(10px, calc(var(--sab) - 8px));
+    --bar-h: calc(var(--dock-h) + var(--dock-b) - var(--sab)); }
 
-  /* ---- the compact top row: the level star and its XP bar, the two farmers as stacked dots, coins and acorns ---- */
+  /* ---- the compact top row: the level star and its XP bar, the two farmers as two dots, coins and acorns ---- */
   .hud-tl { top: calc(6px + var(--sat)); left: calc(6px + var(--sal)); gap: 6px; }
-  .level-star { width: 48px; height: 48px; margin-right: -16px; }
-  .level-num { font-size: 1.25rem; padding-top: 5px; }
-  .level-body { padding: 4px 8px 5px 20px; gap: 0; }
+  .level-star { width: 46px; height: 46px; margin-right: -20px; }
+  .level-num { font-size: 1.1875rem; padding-top: 4px; }
+  .level-body { padding: 5px 14px 7px 27px; gap: 0; }
   .farm-name { display: none; }
-  #hud-xp-bar { width: 88px; height: 20px; }
-  .xp-text { font-size: .8125rem; }
+  #hud-xp-bar { width: 62px; height: 20px; }
   .xp-text .xp-unit { display: none; }
-  .players { flex-direction: column; gap: 1px; }
+  /* version 2: side by side; stacked, they stood on each other, on the level's pill and on the goal's chip */
+  .players { flex-direction: row; align-items: center; gap: 11px; margin-left: 3px; }
   .players .face, .players li.partner .face { width: 24px; height: 24px; font-size: .875rem;
-    box-shadow: 0 0 0 2px var(--paper-50), 0 0 0 4px var(--pcd), 0 2px 0 4px rgba(62, 38, 18, .25); }
+    box-shadow: 0 0 0 2px var(--v2-paper), 0 0 0 4px var(--pcd); }
   .players li.partner[data-slot="p2"] .face, .players li[data-slot="p2"] .face { border-radius: 7px; }
-  .players .face::after { width: 9px; height: 9px; right: -4px; bottom: -3px; box-shadow: 0 0 0 2px var(--paper-50); }
+  .players .face::after { width: 9px; height: 9px; right: -4px; bottom: -3px; box-shadow: 0 0 0 2px var(--v2-paper); }
   body.cb-safe .players li.offline .face { outline-offset: 3px; outline-width: 2px; }
   .hud-tr { top: calc(10px + var(--sat)); right: calc(6px + var(--sar)); gap: 10px; }
-  .pill { height: 34px; gap: 4px; padding: 0 10px 0 30px; font-size: 1.0625rem; }
-  .pill > .icon { width: 38px; height: 38px; left: -9px; }
+  .pill { height: 36px; gap: 4px; padding: 0 12px 0 34px; font-size: 1.0625rem; }
+  .pill > .icon { width: 28px; height: 28px; left: 4px; }
   .pill > .more { display: none; }
-  .pill .badge { top: -9px; right: -9px; }
+  .pill .badge { top: -7px; right: -5px; }
   .buffs { left: 0; top: 102px; }
   .buff { height: 30px; font-size: .875rem; }
   /* Settings, the together buttons and Farm Beauty live in the Farm book on a phone (release 1.0 S3) */
   #hud-gear, #hud .hud-bl > .social { display: none; }
   .bench-chip { left: calc(6px + var(--sal)); top: calc(108px + var(--sat)); max-width: calc(100vw - 80px); }
   /* the Golden Hour / Spark pill sits at the chip's top-left: the chip goes under it (QA r2 L2-04, life-feel's note) */
-  #hud:has(.buffs > *) .bench-chip { top: calc(150px + var(--sat)); }
+  #hud.has-buffs .bench-chip { top: calc(150px + var(--sat)); }
   .hud-right { top: calc(56px + var(--sat)); }
 
   /* ---- the Goal Tracker: one chip under the top row; a tap opens every card under it ---- */
   .tracker-chip-wrap { display: flex; position: absolute; top: calc(58px + var(--sat)); left: calc(6px + var(--sal)); right: calc(6px + var(--sar)); }
   .tracker-chip { position: relative; display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 42px; padding: 0 12px 0 5px;
     border: 0; border-radius: var(--r-pill); text-align: left; pointer-events: auto; color: var(--ink-900);
-    background: radial-gradient(120% 90% at 30% 30%, var(--paper-50), var(--paper-100) 60%, var(--paper-200));
-    box-shadow: inset 0 0 0 2px var(--paper-edge), 0 0 0 2.5px var(--wood-700), 0 4px 0 2.5px rgba(62, 38, 18, .3); }
+    background: var(--v2-surface);
+    box-shadow: var(--v2-edge), var(--v2-shadow); }
   .tracker-chip .slot-tag { flex: none; padding: 4px 7px; border-radius: var(--r-pill); font: 800 .8125rem/1 var(--font-display); letter-spacing: .05em;
     color: #fff; background: var(--go-900); }
   .tracker-chip .tc-art { flex: none; display: grid; place-items: center; width: 26px; height: 26px; }
@@ -186,15 +192,15 @@
   .tracker-chip { height: auto; min-height: 44px; padding-top: 3px; padding-bottom: 3px; }
   .tracker-chip .slot-tag { display: none; }
   .tracker-chip { padding-left: 8px; }
-  .tracker-chip .tc-n { flex: none; padding: 2px 7px; border-radius: var(--r-pill); font: 800 .8125rem/1.2 var(--font-ui); color: #fff; background: var(--wood-700); }
+  .tracker-chip .tc-n { flex: none; padding: 2px 7px; border-radius: var(--r-pill); font: 700 .8125rem/1.2 var(--font-ui); color: var(--v2-honey-ink); background: var(--v2-honey); }
   .tracker-chip .chev { flex: none; font: 800 .875rem/1 var(--font-ui); color: var(--ink-700); transition: transform var(--t-micro) var(--ease-out); }
   .tracker-chip[aria-expanded="true"] .chev { transform: rotate(180deg); }
   .tracker-chip.bang::after { content: '!'; position: absolute; right: -6px; top: -7px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
-    font: 800 .875rem/1 var(--font-display); color: var(--ink-900); background: var(--sun-500); box-shadow: 0 0 0 2px var(--sun-900); }
+    font: 800 .875rem/1 var(--font-display); color: var(--v2-ink); background: var(--v2-honey-2); box-shadow: 0 0 0 2px var(--v2-paper); }
   .tracker { display: none; top: calc(108px + var(--sat)); left: calc(6px + var(--sal)); width: min(360px, calc(100vw - 12px - var(--sal) - var(--sar)));
     max-height: calc(100% - 116px - var(--sat) - var(--bar-h) - var(--sab)); overflow-y: auto; overscroll-behavior: contain;
-    gap: 12px; padding: 12px 10px 10px; border-radius: var(--r-l);
-    background: rgba(255, 244, 214, .94); box-shadow: inset 0 0 0 2px var(--paper-edge), 0 0 0 3px var(--wood-700), var(--drop); }
+    gap: 12px; padding: 14px 12px 12px; border-radius: 24px;
+    background: rgba(255, 249, 238, .97); box-shadow: var(--v2-edge), var(--v2-shadow); }
   .tracker.m-open { display: flex; z-index: 20; pointer-events: auto; }
   .tracker .tracker-mode { display: none; }
   .goal { min-height: 56px; }
@@ -211,8 +217,8 @@
   .tool .crop-on .ic { width: 20px; height: 20px; }
 
   /* ---- above the bar ---- */
-  .coach { padding: 5px; }
-  .coach-paper { gap: 8px; padding: 7px 9px; }
+  .coach { padding: 0; border-radius: 22px; }
+  .coach-paper { gap: 8px; padding: 9px 10px; }
   .coach .grandma-art, .coach .gran { width: 40px !important; height: 40px !important; }
   .coach .line { font-size: .9375rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .coach .who { font-size: .875rem; }
@@ -233,47 +239,58 @@
     max-width: calc(100vw - 8px - var(--sal) - var(--edge-lane)); }
   .conn:not(:empty) ~ .toasts, .conn:not(:empty) ~ .notice { top: calc(160px + var(--sat)); }
   /* a running Friendly Duel's score chip sits under the tracker (ui-league): toasts and notices go below it */
-  #hud:has(> .lg-duel-chip:not([hidden])) .toasts, #hud:has(> .lg-duel-chip:not([hidden])) .notice { top: calc(156px + var(--sat)); }
+  #hud.has-duel.has-duel .toasts, #hud.has-duel.has-duel .notice { top: calc(156px + var(--sat)); }
   .notice { max-width: calc(100vw - 16px); }
   .banners { top: calc(108px + var(--sat)); right: calc(12px + var(--sar)); left: calc(12px + var(--sal)); align-items: center; }
-  .unlock-banner .x { right: -6px; }
+  .unlock-banner .x { right: 4px; top: 4px; }
   /* the right edge column (Harvey, zoom, turn) keeps its own lane: banners, toasts and notices stop short of it, so none
      of them ever lies over its buttons, whatever their height or the column's place (verifier 2026-10-13: the land
      banner covered Harvey's button on an iPhone 13 and the tap landed on the banner). 16 px edge + 44 px button + gap */
   #hud { --edge-lane: calc(var(--safe) + 56px + var(--sar)); }
   .banners { right: var(--edge-lane); }
-  .toasts, #hud:has(#banners > :not(.banner-more)) .toasts { right: var(--edge-lane); }
-  .toast, #hud:has(#banners > :not(.banner-more)) .toast { max-width: min(560px, calc(100vw - 8px - var(--sal) - var(--edge-lane))); }
-  .notice, #hud:has(#banners > :not(.banner-more)) .notice { left: calc(8px + var(--sal)); right: var(--edge-lane); width: fit-content;
+  .toasts, #hud.has-banner:not(#_) .toasts { right: var(--edge-lane); }
+  .toast, #hud.has-banner:not(#_) .toast { max-width: min(560px, calc(100vw - 8px - var(--sal) - var(--edge-lane))); }
+  .notice, #hud.has-banner:not(#_) .notice { left: calc(8px + var(--sal)); right: var(--edge-lane); width: fit-content;
     margin-inline: auto; transform: none; max-width: min(560px, calc(100vw - 8px - var(--sal) - var(--edge-lane))); }
-  body.tut-bar #hud:has(#banners > .unlock-banner, #banners > .rosette, #banners > .bloom-banner) .toasts {
+  body.tut-bar #hud:not(#_) .toasts.at-foot {
     bottom: calc(var(--bar-h) + var(--sab) + 82px); }
   .unlock-banner, .bloom-banner, .rosette { width: min(360px, 100%); }
+  /* a ribbon is a line like the chips beside it (version 2): its 95 px card lay over the field at the first harvest */
+  .rosette { gap: 10px; min-height: 46px; padding: 5px 16px 5px 12px; border-radius: 23px; }
+  .rosette .medal { width: 30px; height: 36px; }
+  .rosette b { font-size: 1rem; }
+  .rosette span { display: block; font-size: .8125rem; line-height: 1.2; }
   .banner-more { align-self: center; }
   /* a drip-fed system card ("Changed your mind?") folds into a slim chip on a phone (wave 4b): one 48 px line under the
      tracker instead of a quarter of the screen; a tap opens the whole card, Got it / × / a swipe put it away */
-  .unlock-banner.compact:not(.open) { padding: 4px; border-radius: var(--r-pill); width: min(340px, 100%); }
+  .unlock-banner.compact:not(.open) { padding: 2px; border-radius: var(--r-pill); width: min(340px, 100%); }
   .unlock-banner.compact:not(.open) > .ribbon, .unlock-banner.compact:not(.open) > .sheet { display: none; }
   .unlock-banner.compact:not(.open) > .card-chip { display: flex; }
   .unlock-banner.compact:not(.open) > .x { top: 50%; right: 2px; translate: 0 -50%; }
   .card-chip { align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 50px 4px 10px; border: 0;
-    border-radius: var(--r-pill); background: linear-gradient(180deg, var(--paper-50), var(--paper-100));
-    box-shadow: inset 0 0 0 2px var(--paper-edge); color: var(--ink-900); text-align: left; cursor: pointer; }
+    border-radius: var(--r-pill); background: none; color: var(--v2-ink); text-align: left; cursor: pointer; }
   .card-chip-bulb { flex: none; font-size: 1.15rem; line-height: 1; }
+  .unlock-banner[data-kind="quest"] .card-chip-bulb { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: #fff; background: var(--v2-leaf); font: 800 1rem/1 var(--font-ui); }
   /* release 1.0 M12a (integrator): the title takes a second line rather than "Changed you…" at 360 x 640 */
   .card-chip-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font: 800 1rem/1.15 var(--font-display); }
-  .card-chip-more { flex: none; padding: 3px 10px 4px; border-radius: var(--r-pill); font: 700 .8125rem/1.2 var(--font-ui);
-    color: #fff; background: var(--sky-700, #2F7FC1); }
+  .card-chip-more { flex: none; padding: 4px 10px; border-radius: var(--r-pill); font: 700 .8125rem/1.2 var(--font-ui);
+    color: var(--v2-honey-ink); background: var(--v2-honey); }
+  @media (max-width: 374px) { .card-chip { gap: 6px; padding-right: 46px; } .card-chip-title { font-size: .9375rem; } .card-chip-more { padding: 4px 8px; } }
   .card-chip:focus-visible { outline: 3px solid var(--sky-900); outline-offset: 2px; }
   .unlock-banner.compact.open { animation: none; }
 
   /* the level-up: the same show, phone-sized */
   .lvl { scale: .62; }
+  /* its small print is written larger, so it is read at 13 px and more once the show is drawn smaller (QA r2 S-9) */
+  .lvl .sub, .lvl .lvl-chip, .lvl .lvl-bloom { font-size: 1.375rem; }
+  .lvl .lvl-bloom { top: 238px; max-width: min(140vw, 640px); }
 
   /* the seed picker at a plot: four columns, inside the screen (release 1.0 M12a, ux-phone#2 appendix): 12 px from each
      edge, no "then tap or drag" line, names on up to two lines in their card, the price and the clock wrapping */
-  .seed-pop { max-width: calc(100vw - 24px - var(--sal) - var(--sar)); }
+  .seed-pop:not(.low) { max-width: calc(100vw - 24px - var(--sal) - var(--sar)); }
+  .seed-strip.plant-strip { width: calc(100% - 16px); grid-auto-columns: minmax(0, 104px); }
   .sp-grid { grid-template-columns: repeat(4, minmax(72px, 1fr)); }
+  .sp-grid:not(:has(> :nth-child(4))) { grid-template: auto / repeat(3, minmax(78px, 1fr)); }   /* a new farm's three seeds: one row, no empty column */
   /* the clock glyph steps aside: "утре 04:00" keeps one line in a 4-column picker (QA r2 S-23) */
   .sp-clk { display: none; }
   .sp-head span { display: none; }
@@ -281,21 +298,22 @@
     overflow-wrap: break-word; hyphens: auto; max-width: 100%; font-size: .8125rem; }
   .sp-seed { min-width: 0; }
 
-  /* ---- panels: sheets with a grip; the banner title sits inside the sheet, the close button in its corner ---- */
-  .hh-sheet-grip { display: block; position: absolute; z-index: 3; left: 50%; top: 6px; width: 46px; height: 5px; margin-left: -23px; border-radius: 3px;
-    background: rgba(90, 50, 21, .5); box-shadow: 0 1px 0 rgba(255, 255, 255, .35); }
+  /* ---- panels: sheets with a grip; the title at the left, the quiet close button in the corner ---- */
+  .hh-sheet-grip { display: block; position: absolute; z-index: 3; left: 50%; top: 6px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px;
+    background: var(--v2-line-2); }
   .hh-sheet-grip::before { content: ''; position: absolute; inset: -6px -50px -10px; }
   .hh-sheet-grip, .hh-panel-title { touch-action: none; }
-  .hh-panel-title { top: 15px; max-width: calc(100% - 124px); padding: 6px 20px 8px; font-size: 1.375rem;
-    text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o), 1.5px 1.5px 0 var(--o), 0 2.5px 0 var(--o); }
-  .hh-panel.size-side .hh-panel-title { font-size: 1.375rem; }
-  .hh-panel-title .ic { width: 30px; height: 30px; margin: -6px 0 -6px -8px; }
-  .hh-panel-close { right: calc(10px + var(--sar)); top: 11px; width: 44px; height: 44px; }
-  .hh-panel-close .glyph { width: 22px; height: 22px; }
-  .hh-tabs { padding: 0 2px; --tab-pad: 2px; }
-  .hh-tab { min-height: 44px; padding: 8px 12px 9px; }
-  .hh-panel-body { padding: 12px 10px 16px; }
-  .hh-panel .scroll-fade { left: 10px; right: 10px; }
+  .hh-panel-title { left: calc(8px + var(--sal)); top: 13px; max-width: calc(100% - 76px - var(--sal) - var(--sar)); font-size: 1.375rem; }
+  .hh-panel-title .ic { width: 30px; height: 30px; }
+  .hh-panel-close { right: calc(10px + var(--sar)); top: 13px; }
+  .hh-tabs { padding: 0 10px; --tab-pad: 10px; }
+  .hh-tab { padding: 0 12px; }
+  /* a long strip (the Market's nine, the Journal's nine) is words alone: five tabs in sight instead of three */
+  .hh-tabs:has(> .hh-tab:nth-of-type(6)) > .hh-tab { padding: 0 11px; gap: 4px; }
+  .hh-tabs:has(> .hh-tab:nth-of-type(6)) > .hh-tab > :is(.ic, .glyph) { display: none; }
+  .hh-panel-body { padding: 8px 14px calc(16px + var(--sab)); }
+  .hh-panel .panel-tip { margin: 0 14px 6px; }
+  .hh-panel .scroll-fade { height: calc(28px + var(--sab)); }
   @keyframes sheet-up { from { transform: translateY(100%); } }
   @keyframes sheet-down { to { transform: translateY(100%); } }
   @keyframes sheet-left { from { transform: translateX(100%); } }
@@ -309,8 +327,7 @@
     grid-template-columns: minmax(0, 1fr); }
   .pn-cards, .wk-entries { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
   .pn-stacks { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
-  .pn-barnrow { grid-template-columns: 40px minmax(0, 1fr) 56px; }
-  .pn-barnrow .pn-keep, .pn-barnrow .pn-keep-open, .pn-barnrow-acts { grid-column: 2 / -1; }
+  .pn-barnhead > .pn-upgrade { grid-column: 1; grid-row: auto; }
   .pn-upgrade { max-width: none; }
   .pn-tree { grid-template-columns: 96px minmax(0, 1fr); }
   .pn-tree-art { width: 96px; height: 96px; }
@@ -320,7 +337,8 @@
   .pc-tiers, .pc-btop-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-stickers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pc-next-list { grid-template-columns: minmax(0, 1fr); }
-  .pc-project { min-width: 0; }
+  /* the restoration's chapters are one column of even rows */
+  .pc-project { min-width: 0; flex: 1 1 100%; }
   /* the village across the river keeps readable names: it scrolls sideways instead of shrinking to 5 px text (M-11) */
   .wk-village-wrap { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .wk-village-wrap::-webkit-scrollbar { display: none; }
@@ -341,8 +359,8 @@
   .pc-bhero { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .pn-store-intro { flex-wrap: wrap; }
   /* the Market's sell slip rides at the bottom of the sheet while the goods scroll under it */
-  .pn-slip { top: auto; bottom: 0; z-index: 2; gap: 8px; padding: 12px 12px 12px; margin-top: 4px;
-    box-shadow: inset 0 0 0 2px rgba(217, 182, 119, .8), 0 -8px 16px rgba(62, 38, 18, .18); }
+  .pn-slip { top: auto; bottom: 0; z-index: 3; gap: 8px; margin: 4px -14px calc(-16px - var(--sab)); padding: 12px 14px calc(12px + var(--sab));
+    border-radius: 20px 20px 0 0; box-shadow: 0 -1px 0 var(--v2-line), 0 -10px 24px rgba(62, 38, 18, .12); }
   .pn-slip-head .ic { width: 52px; height: 52px; }
   .pn-slip-title { font-size: 1.25rem; }
   .pn-sell-btn { min-height: 48px; }
@@ -359,6 +377,11 @@
   /* all the colours share one row: each 44 px where there is room, a little less on a 360 px phone (QA r1 S-19: the
      sixth wrapped alone onto a second row) */
   .slot .swatches .swatch { flex: 1 1 0; min-width: 0; max-width: 44px; height: auto; aspect-ratio: 1; }
+  /* the dot is drawn small inside its 44 px target, so six of them breathe and none touches the farmer's face (v2) */
+  .slot .swatches .swatch, .slot .swatches .swatch[aria-disabled="true"] { background: radial-gradient(circle, var(--sw) 0 15px, transparent 15.7px); box-shadow: none; }
+  .slot .swatches .swatch[aria-checked="true"] { transform: none;
+    background: radial-gradient(circle, var(--sw) 0 13px, #fff 13.7px 15.7px, var(--ink-900) 16.4px 18.4px, transparent 19px); }
+  .slot .swatches .swatch[aria-disabled="true"]::after { inset: calc(50% - 15px); }
   .slot .swatches .sw-name { flex: 1 1 100%; text-align: center; margin: 2px 0 0; }
   .slot .pass { margin-left: 0; max-width: 100%; }
   .slot .btn { margin-left: auto; min-height: 44px; }
@@ -375,9 +398,9 @@
 @media (max-width: 600px) {
   /* portrait: a running duel's chip (top 112 px) sits where the Golden Hour / Spark pill is; the pill goes under it
      (the chip covered it: "Golden" was all that showed) and toasts under both */
-  #hud:has(> .lg-duel-chip:not([hidden])) .buffs { top: 152px; }
-  #hud:has(> .lg-duel-chip:not([hidden])):has(.buffs > *) .toasts,
-  #hud:has(> .lg-duel-chip:not([hidden])):has(.buffs > *) .notice { top: calc(196px + var(--sat)); }
+  #hud.has-duel.has-duel .buffs { top: 152px; }
+  #hud.has-duel.has-duel.has-buffs .toasts,
+  #hud.has-duel.has-duel.has-buffs .notice { top: calc(196px + var(--sat)); }
   /* the Barn is a phone-bar button; Acorns and Hearts live on the Farm book's You page (M12a, ux-phone#1) */
   .pill-hearts, .pill-barn, body.acorn-price #hud-acorns-pill { display: none; }
 
@@ -394,74 +417,108 @@
   .buffs { max-width: calc(100vw - 12px - var(--sal) - var(--edge-lane)); flex-wrap: wrap; }
 
   /* the phone bar (release 1.0 S3, ux-phone#3): five slots across the screen, [tool in hand] [Market] [Orders] [Barn]
-     [Farm book]; the other tools pop up from the tool slot (with Build); the bar's wood is the toolbar itself */
-  :root { --slot: calc((100vw - 12px - var(--sal) - var(--sar)) / 5); }
+     [Farm book]; the other tools pop up from the tool slot (with Build). Version 2: one floating paper dock with a
+     margin all round, the farm goes on under and beside it; the paper is the toolbar itself */
+  :root { --slot: calc((100vw - 2 * var(--dock-x) - 8px - var(--sal) - var(--sar)) / 5); }
   /* before Orders opens (L2) the bar has four slots: they share its width, no empty cell (QA r1 S-25; hud.js data-bar) */
-  body[data-bar="4"] { --slot: calc((100vw - 12px - var(--sal) - var(--sar)) / 4); }
-  .tray-wrap { left: 0; right: 0; padding: 0; gap: 8px; align-items: center; max-width: none; }
-  #toolbar { align-self: stretch; max-width: none; gap: 0; height: calc(80px + var(--sab)); border-radius: 22px 22px 0 0; overflow: visible;
-    padding: 8px 6px calc(6px + var(--sab)) calc(6px + var(--sal)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .45), 0 0 0 2.5px var(--wood-900), 0 -4px 12px rgba(62, 38, 18, .25); }
+  body[data-bar="4"] { --slot: calc((100vw - 2 * var(--dock-x) - 8px - var(--sal) - var(--sar)) / 4); }
+  .tray-wrap { left: 0; right: 0; padding: 0 0 var(--dock-b); gap: 8px; align-items: center; max-width: none; }
+  #toolbar { align-self: stretch; max-width: none; gap: 0; height: var(--dock-h); border-radius: 24px; overflow: visible; padding: 4px;
+    margin: 0 calc(var(--dock-x) + var(--sar)) 0 calc(var(--dock-x) + var(--sal)); }
   #toolbar::after { content: none; }
   .tray-wrap::after { content: none; }
-  .tool, .tool-cur { width: calc(var(--slot) - 6px); height: 66px; padding-top: 2px; }
-  .tool .ico { height: 38px; }
-  .tool .ic, .tool .glyph { width: 38px; height: 38px; }
-  /* a name too long for its slot shrinks to fit (toolbar.js fitLabel, measured): a scaleX(.86) left "Царевиц(а)" cut
+  .tool, .tool-cur { width: var(--slot); height: calc(var(--dock-h) - 8px); padding: 4px 1px 0; border-radius: 20px; }
+  .tool .ico { height: 34px; }
+  .tool .ic, .tool .glyph { width: 34px; height: 34px; }
+  /* a name too long for its slot is fitted by measure (toolbar.js fitLabel): a fixed scaleX(.86) left "Царевиц(а)" cut
      at 360 BG (QA r1 S-07); only the sides clip: the 1.0 line box is 13 px and the outlined letters reach 17 px, so a
      clip on both axes cut their feet (i18n-shots clipY, integrator QA r1) */
   .tool .name { display: block; font-size: .8125rem; max-width: 100%; overflow: hidden; overflow-x: clip; overflow-y: visible; text-overflow: clip; }
   .tool .name.long { letter-spacing: -.02em; }
+  /* toolbar.js fitLabel: a long word stands in its own width, set narrower; two words stand on two lines, their picture smaller */
+  .tool .name.narrow { max-width: none; overflow: visible; }
+  #toolbar .tool .name.two, .tool-pop .tool .name.two { white-space: normal; text-align: center; line-height: 1; margin-top: 0; }
+  .tool:has(> .name.two) { padding-top: 1px; }
+  .tool:has(> .name.two) :is(.ico, .ic, .glyph) { height: 22px; }
   .tool-cur[aria-pressed="true"] { transform: none; }
-  /* one label style for the five slots of the bar (QA r1 S-34): the tool slot's word is white and outlined like the
-     doors' (the slot in hand already shows by its yellow tile) */
-  #toolbar .tool-cur .name { font: 800 .8125rem/1 var(--font-display); letter-spacing: -.01em; color: #fff; --o: var(--wood-900);
-    text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o), 1.5px 1.5px 0 var(--o), 0 2.5px 0 var(--o); }
-  #hud > .dock { display: flex; right: calc(6px + var(--sar)); bottom: calc(6px + var(--sab)); gap: 6px; padding: 0; border-radius: 0;
+  /* one label style for the five slots of the bar (QA r1 S-34): the tool slot's word is ink like the doors' (the slot in
+     hand already shows by its honey) */
+  #toolbar .tool-cur .name { font: 700 .8125rem/1.1 var(--font-ui); letter-spacing: -.01em; color: var(--v2-ink); }
+  #hud > .dock { display: flex; right: calc(var(--dock-x) + 4px + var(--sar)); bottom: calc(var(--dock-b) + 4px); gap: 0; padding: 0; border-radius: 0;
     background: none; box-shadow: none; z-index: 3; }
   #hud > .dock::after { content: none; }
   #hud > .dock .dock-btn[data-dock="build"] { display: none; }
-  #hud > .dock .dock-btn, #hud > .dock .m-menu-btn { width: calc(var(--slot) - 6px); height: 66px; padding: 2px 1px 0; border-radius: 14px; }
-  #hud > .dock .dock-btn .ic, #hud > .dock .dock-btn .glyph, #hud > .dock .m-menu-ico .glyph { width: 38px; height: 38px; }
-  #hud > .dock .m-menu-ico { height: 38px; }
-  #hud > .dock .dock-btn .lbl, #hud > .dock .m-menu-btn .lbl { max-width: 100%; font-size: .8125rem; line-height: .95; white-space: normal; text-align: center;
-    overflow-wrap: anywhere; }
-  /* badges inside the circle (astra#8: a badge sat on the neighbour's label) */
-  #hud > .dock .badge { top: 2px; right: 2px; transform: scale(.86); transform-origin: 100% 0; }
+  #hud > .dock .dock-btn, #hud > .dock .m-menu-btn { width: var(--slot); height: calc(var(--dock-h) - 8px); padding: 4px 1px 0; border-radius: 20px; }
+  #hud > .dock .dock-btn .ic, #hud > .dock .dock-btn .glyph, #hud > .dock .m-menu-ico .glyph { width: 34px; height: 34px; }
+  #hud > .dock .m-menu-ico { height: 34px; }
+  #hud > .dock .dock-btn .lbl, #hud > .dock .m-menu-btn .lbl { max-width: 100%; font-size: .8125rem; line-height: 1.1; letter-spacing: -.01em; white-space: nowrap;
+    text-align: center; }
+  /* badges at the picture's shoulder (astra#8: a badge sat on the neighbour's label) */
+  #hud > .dock .badge { top: 2px; right: calc(50% - 26px); }
+  #hud > .dock .badge--new { top: -9px; right: 0; }   /* a word is wider than a number: over the bar's edge, not over the picture (QA v2 r1 N-12) */
   /* the tool pop-up: every tool and Build in a grid over the bar, its caret at the slot */
   .tool-flyout.tool-pop { align-self: flex-start; margin: 0 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
     width: min(calc(100vw - 12px - var(--sal) - var(--sar)), 360px); gap: 10px 6px; padding: 12px 10px 10px; }
   .tool-flyout.tool-pop .tool { width: auto; min-width: 0; height: 66px; }
+  .tool-flyout.tool-pop:has(> .tool:nth-of-type(6):nth-last-of-type(1)) { grid-template-columns: repeat(3, 1fr); }   /* six tools: two full rows */
   /* the coach's arrow into the pop-up (Build) comes from above onto Строй, which leads the pop-up while a build step
      waits; the room for the arrow opens above the pop-up (tutorial.js grows --tut-room until her card clears it), the
      grid stays compact (QA r3 S3-07, fbp#8: a 96 px band of empty cream opened between the rows and pushed her card to
      mid-screen; QA r2 S-09: the arrow lay on Семена and Лейка, the tiles above Строй) */
   body.tut-fly .tool-flyout.tool-pop { margin-top: var(--tut-room, 0px); }
   body.tut-fly .tool-flyout.tool-pop [data-act="build"] { order: -1; }
-  .coach-slot, .seed-tray, .build-tray, .stroke-chip, .seed-strip, .tray-tip, .hammer-hint, .tool-flyout { margin: 0 6px; }
-  .coach { width: calc(100vw - 12px - var(--sal) - var(--sar)); }
-  body.tray-open .coach { width: calc(100vw - 12px - var(--sal) - var(--sar)); }
+  .coach-slot, .seed-tray, .build-tray, .stroke-chip, .seed-strip, .tray-tip, .hammer-hint, .tool-flyout { margin: 0 var(--dock-x); }
+  .coach { width: calc(100vw - 2 * var(--dock-x) - var(--sal) - var(--sar)); }
+  body.tray-open .coach { width: calc(100vw - 2 * var(--dock-x) - var(--sal) - var(--sar)); }
   /* Grandma's whole line on an upright phone: four lines, three with a tray or the pop-up open (QA r3 S3-02, fbp#2:
      "…в…" and "(става и пшеницата…" were cut at 360 BG, clamped at three and two) */
   .coach .line { -webkit-line-clamp: 4; }
   body.tray-open .coach .line { -webkit-line-clamp: 3; }
+  /* the narrowest phones: 14 px words, so most Bulgarian steps stay on two lines and off the farm (v2) */
+  @media (max-width: 374px) { .coach--line .line { font-size: .875rem; line-height: 1.2; letter-spacing: -.01em; } .coach--line .grandma-art, .coach--line .gran { width: 36px !important; height: 36px !important; } }
   /* Grandma's words take the card's whole width; "⋯" (and the naming chip) ride in the progress row under them: in its
      own column "⋯" left the Bulgarian lines four and five lines long at 360, cut at three (QA r1 S-04) */
-  .coach--line .coach-paper { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 4px; align-items: center; }
-  .coach--line .grandma-art, .coach--line .gran { grid-column: 1; grid-row: 1 / span 2; align-self: start; }
+  .coach--line .coach-paper { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 5px; align-items: center; padding: 8px 12px 8px 9px; }
+  @media (max-width: 374px) { .coach--line .coach-paper { grid-template-columns: 36px minmax(0, 1fr) auto; } }
+  .coach.coach--line { width: 100%; max-width: none; padding: 0; }
+  .coach-slot { align-self: stretch; }
+  .coach--line .grandma-art, .coach--line .gran { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
   .coach--line .say { display: contents; }
   .coach--line .line { grid-column: 2 / 4; grid-row: 1; }
   .coach--line .prog { grid-column: 2; grid-row: 2; margin-top: 0; }
   .coach--line .acts { grid-column: 3; grid-row: 2; margin-left: 0; justify-self: end; }
   .coach--line .say:not(:has(.prog)) ~ .acts { grid-column: 2 / 4; }
-  .coach--line .coach-paper:has(.coach-name) .acts { grid-column: 2 / 4; grid-row: 3; }
-  /* the "⋯" in its 44 px circle sat above the middle (Astra's look at the 360 card): no lift on a phone */
-  .coach--line .coach-more { padding: 0; }
+  /* v2: the naming chip rides in the count's row (a row of its own made her card 105 px of a farm's first minutes) */
+  .coach--line .coach-paper:has(.coach-name) .acts { grid-column: 3; grid-row: 2; }
+  .coach--line .coach-paper:has(.coach-name):has(.eta:not([hidden])) .acts { grid-column: 2 / 4; grid-row: 3; }
+  /* v2: a building step's one button takes the count's row (one piece: a "0/1" says nothing) */
+  .coach--line .coach-paper:has(.coach-build) .prog { display: none; }
+  .coach--line .coach-paper:has(.coach-build) .line { grid-column: 2; }
+  .coach--line .coach-paper:has(.coach-build) .acts { grid-column: 3; grid-row: 1; gap: 0; margin: -8px -11px -8px 0; }
+  .coach--line .coach-build { min-height: 44px; min-width: 88px; }
+  .coach--line .coach-paper:has(.coach-build) .coach-more { width: 36px; }
+  /* the "⋯" in its 44 px circle sat above the middle (Astra's look at the 360 card): no lift on a phone. The finger's
+     44 px reach into the card's edge, so a one-line step is a 57 px card and not a 76 px one (version 2) */
+  .coach--line .coach-more { width: 44px; height: 44px; padding: 0; }
+  .coach--line .acts:not(:has(> :not(.coach-more-wrap))) { margin: -16px -11px -13px 0; }
+  /* a step without a count: the words and the "⋯" share the row, no empty third line (version 2) */
+  .coach--line .say:not(:has(.prog)) ~ .acts:not(:has(> :not(.coach-more-wrap))) { grid-column: 3; grid-row: 1; margin: -10px -11px -10px -6px; }
+  .coach--line .coach-paper:not(:has(.prog)):not(:has(.acts > :not(.coach-more-wrap))) .line { grid-column: 2; }
+  .coach--line .coach-paper:not(:has(.prog)) { row-gap: 0; }
   /* her count-down never runs under the "⋯" beside it: it takes a line of its own when the row has no room (QA r3 S3-03,
      fbp#3: "0/3 готово след 1:39, после го вз" with "вземи" under the ⋯ once the farm was named) */
   .coach--line .prog { min-width: 0; flex-wrap: wrap; row-gap: 2px; }
   .coach--line .prog .eta { white-space: normal; min-width: 0; }
   /* the bar keeps 56 px beside a count-down; the count-down takes the next line (QA r4 S4-10, fbp#7: a 7 px dot) */
   .coach--line .prog .bar { min-width: 56px; }
+  /* v2: a step with nothing beside it but the "⋯": the count stands over the "⋯" and the bar lies along the card's own
+     bottom edge, so a two-line step (every second one in Bulgarian) is as low as a one-line one */
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) { column-gap: 6px; row-gap: 3px; padding: 7px 12px 11px 9px; }
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) .acts:not(:has(> :not(.coach-more-wrap))) { margin-left: -12px; }   /* the circle reaches over the gap: Bulgarian's longest step takes three lines, not four */
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) .line { grid-column: 2; grid-row: 1 / span 2; }
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) .prog { display: contents; }
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) .prog .n { grid-column: 3; grid-row: 1; justify-self: center; align-self: end; }
+  .coach--line :where(.coach-paper:has(.prog):not(:has(.acts > :not(.coach-more-wrap)), :has(.eta:not([hidden])))) .prog .bar { position: absolute; left: 58px; right: 22px; bottom: 5px; max-width: none; height: 4px; }
   /* the Undo chip (and the bench chip) stand above Grandma's card, never on it: at 360 the Undo chip covered her "Name
      your farm" chip for its ten minutes (QA r1 S-14; tutorial.js sets --coach-h) */
   body.coach-on .hud-bl { bottom: calc(var(--bar-h) + var(--sab) + 20px + var(--coach-h, 0px)); }
@@ -473,20 +530,27 @@
   /* every panel is a bottom sheet; the big ones take the whole screen under the status bar */
   .hh-panel, .hh-panel.size-side, .hh-panel.size-wide, .hh-panel.size-full, .hh-panel.size-card {
     left: 0; right: 0; top: auto; bottom: 0; width: auto; height: auto; transform: none; max-height: calc(100% - 10px - var(--sat));
-    padding: 62px calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal)); border-radius: 22px 22px 0 0; }
+    padding: 64px var(--sar) 0 var(--sal); border-radius: var(--v2-r-sheet) var(--v2-r-sheet) 0 0; }
   .hh-panel.size-wide, .hh-panel.size-full { height: calc(100% - 10px - var(--sat)); }
   /* without tabs a wide panel's height never jumps, so a short one (Pets, a building) is only as tall as it needs */
   .hh-panel.size-wide:not(:has(> .hh-tabs:not([hidden]))) { height: auto; }
   .hh-panel.is-opening, .hh-panel.size-card.is-opening, .hh-panel.size-side.is-opening { animation: sheet-up 300ms var(--ease-out) both; }
   .hh-panel.is-closing, .hh-panel.size-card.is-closing, .hh-panel.size-side.is-closing { animation: sheet-down 160ms var(--ease-in) both; }
-  .hh-panel .scroll-fade { bottom: calc(8px + var(--sab)); }
+
   /* the Market on an upright phone (final release V-07): the slip was a third of the sheet (about 320 px) and the
      chalkboard another 125, so only two rows of goods showed. The chalkboard keeps only its wanted goods; the slip
      packs the quick chips and the total on one row, and an empty note takes no room */
-  .pn-chalk { margin: 0 0 8px; padding: 6px 10px 8px; }
+  /* few goods (a new farm): the slip stands at the foot of the sheet, never in its middle, and with nothing to sell
+     there is no empty slip (v2) */
+  .hh-panel-body:has(> .pn-sell) { display: flex; flex-direction: column; min-height: 100%; }
+  .hh-panel-body > .pn-sell { flex: 1 0 auto; display: flex; flex-direction: column; align-items: stretch; }
+  .pn-sell > .pn-slip { margin-top: auto; }
+  .pn-sell > .pn-slip:has(> .pn-slip-empty) { display: none; }
+  .pn-cards > .pn-card:only-child { grid-column: 1 / -1; }   /* one seed on a new farm: no empty half beside it */
+  .pn-chalk { margin: 3px 3px 11px; padding: 6px 10px 8px; }
   .pn-chalk-title { display: none; }
   .pn-chalk-body { margin-top: 0; }
-  .pn-slip { flex-flow: row wrap; align-items: center; gap: 6px 8px; padding: 8px 12px 10px; }
+  .pn-slip { flex-flow: row wrap; align-items: center; gap: 6px 8px; padding: 8px 14px calc(10px + var(--sab)); }
   .pn-slip > * { flex: 1 1 100%; min-width: 0; }
   .pn-slip-head { gap: 8px; }
   .pn-slip-head .ic { width: 40px; height: 40px; }
@@ -502,13 +566,27 @@
   /* the bottom-left column (the Undo chip, the feed lines) lies where a stroke's "Planting Wheat × 4" chip is: it steps
      aside for the chip's 2.5 s; the chip says the same thing (the integrator's QA r1 e2e-mobile: "Undo: Flower Bed" on
      "Planting Wheat × 1" at 360, "You harvested 2 Wheat" on "… × 4" on the iPhone) */
-  #hud:has(.stroke-chip:not(.hammer-hint):not([hidden])) .hud-bl { visibility: hidden; }
+  #hud.has-stroke.has-stroke.has-stroke .hud-bl { visibility: hidden; }
+  /* the Hammer's own line stays, so the Undo of the move just made stands over it (QA r2 D-8: on its words) */
+  #hud.has-hint.has-hint .hud-bl { bottom: calc(var(--dock-b) + var(--dock-h) + 72px); }
+  body.coach-on:not(.tray-open) #hud.has-stroke #stroke-chip { bottom: calc(var(--dock-b) + var(--dock-h) + 8px); }
+}
+
+/* a phone has one line over the bar (QA round 0, 0-7): under Grandma's card "Planting Wheat × 15" lifted the card by
+   49 px, up and back with every stroke, and the HUD took 29 % of a 360 x 640 screen from the field under the finger. The
+   line now stands in her card's place; the card keeps its room, unseen, so nothing moves */
+@media (max-width: 600px), (max-height: 500px) {
+  .coach-slot .coach { transition: opacity 160ms; }
+  body.coach-on:not(.tray-open) #hud.has-stroke .coach-slot .coach { opacity: 0; visibility: hidden; transition: opacity 120ms, visibility 0s 120ms; }
+  body.coach-on:not(.tray-open) #hud.has-stroke #stroke-chip { position: absolute; }
 }
 
 /* ======== small phones upright (iPhone SE, Galaxy S8, 360 x 640): the farm keeps its middle (mobile QA P1-3, M-09) === */
 @media (max-width: 600px) and (max-height: 760px) {
-  /* "Farm book" wrapped to two lines and ran out of the 360 phone bar's button: one line, set narrower */
-  #hud > .dock .m-menu-btn .lbl { display: inline-block; max-width: none; white-space: nowrap; transform: scaleX(.84); }
+  :root { --dock-h: 58px; --dock-x: 8px; }
+  .coach--line .coach-paper { padding-top: 7px; padding-bottom: 7px; row-gap: 4px; }
+  .tool .ico, #hud > .dock .m-menu-ico { height: 30px; }
+  .tool .ic, .tool .glyph, #hud > .dock .dock-btn .ic, #hud > .dock .dock-btn .glyph, #hud > .dock .m-menu-ico .glyph { width: 30px; height: 30px; }
   /* with the seed tray open the tip, the coach's progress line and a third coach line go */
   body.tray-open .tray-tip, body.tray-open .coach .prog { display: none; }
   body.tray-open .coach .line { -webkit-line-clamp: 3; }
@@ -520,10 +598,10 @@
      card clear below it (first-time FT-2: two rows went over her line, or beside the plot over Harvey) */
   .sp-grid:not(:has(> :nth-child(4))) { grid-template-rows: auto; }
   /* the Market: Mabel's chalkboard and the sell slip shrink so the goods keep three to six stacks in view */
-  .pn-chalk { margin: 0 0 8px; padding: 6px 10px 8px; }
+  .pn-chalk { margin: 3px 3px 11px; padding: 6px 10px 8px; }
   .pn-chalk-title { display: none; }
   .pn-chalk-body { margin-top: 0; }
-  .pn-slip { gap: 6px; padding: 8px 12px 10px; }
+  .pn-slip { gap: 6px; padding: 8px 14px calc(10px + var(--sab)); }
   .pn-slip-head { gap: 8px; }
   .pn-slip-head .ic { display: none; }
   .pn-slip-title { font-size: 1.0625rem; }
@@ -531,6 +609,18 @@
 
 /* ======== phone on its side: tools on the left, the view buttons and the menu on the right ===================== */
 @media (max-height: 500px) and (min-width: 601px) {
+  /* the first screen on a phone held sideways (v2): the two farmers stand side by side, so both forms and both Play
+     buttons are in sight without a scroll */
+  #slot-picker .slot-card:has(.slots > .slot + .slot) { width: min(760px, 100%); }
+  #slot-picker .slot-card { margin-top: 56px; }
+  #slot-picker .modal-error:empty { display: none; }
+  #slot-picker .slot-title { width: 232px; }
+  #slot-picker .slots:has(> .slot + .slot) { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  #slot-picker .slots > .slot { align-content: start; }
+  #slot-picker .slots:has(> .slot + .slot) > .slot:first-child { padding-right: 14px; }
+  #slot-picker .slots > .slot + .slot { padding: 0 0 0 14px; border-top: 0; border-left: 1px solid var(--v2-line); }
+  #slot-picker .slot-sub { margin-bottom: 8px; font-size: clamp(.9375rem, 2.1vw, 1.0625rem); }
+  #slot-picker .slot-paper > .lang-pick { margin-bottom: 6px; }
   :root { --side-l: 84px; --side-r: 64px; }
   .hud-tr { right: calc(6px + var(--sar)); }
   .pill-barn .cap { font-size: .875rem; }
@@ -550,42 +640,57 @@
   .tray-wrap { top: 0; justify-content: flex-end; align-items: center; gap: 6px; max-width: none;
     padding: 0 calc(var(--side-r) + 8px + var(--sar)) calc(6px + var(--sab)) calc(var(--side-l) + 4px + var(--sal)); }
   #toolbar { position: absolute; left: calc(6px + var(--sal)); top: calc(54px + var(--sat)); flex-direction: column;
-    max-width: none; width: 72px; padding: 6px; gap: 6px; overflow: visible; border-radius: 18px 18px 0 0; }
-  .tool, .tool-cur { width: 60px; height: 52px; padding-top: 1px; }
+    max-width: none; width: 72px; padding: 5px 5px 0; gap: 0; overflow: visible; border-radius: 24px 24px 0 0; box-shadow: none; }
+  .tool, .tool-cur { width: 62px; height: 52px; padding: 2px 1px 0; border-radius: 18px; }
   .tool .ico { height: 32px; }
   .tool .ic, .tool .glyph { width: 32px; height: 32px; }
   .tool .name { display: block; font-size: .8125rem; max-width: 100%; overflow: hidden; overflow-x: clip; overflow-y: visible; text-overflow: clip; }
   .tool .name.long { letter-spacing: -.02em; }
+  .tool .name.narrow { max-width: none; overflow: visible; }
+  #toolbar .tool .name.two, .tool-pop .tool .name.two { white-space: normal; text-align: center; line-height: 1; margin-top: 0; }
+  .tool:has(> .name.two) :is(.ico, .ic, .glyph) { height: 22px; }
   .tool[aria-pressed="true"], .tool-cur[aria-pressed="true"] { transform: none; }
-  #toolbar .tool-cur .name { font: 800 .8125rem/1 var(--font-display); color: #fff; --o: var(--wood-900);
-    text-shadow: -1.5px -1.5px 0 var(--o), 1.5px -1.5px 0 var(--o), -1.5px 1.5px 0 var(--o), 1.5px 1.5px 0 var(--o), 0 2.5px 0 var(--o); }
+  #toolbar .tool-cur .name { font: 700 .8125rem/1.1 var(--font-ui); color: var(--v2-ink); }
   .tool .badge { top: -6px; right: -6px; }
-  #hud > .dock { display: flex; flex-direction: column; left: calc(6px + var(--sal)); right: auto; top: calc(54px + 64px + var(--sat)); bottom: auto;
-    width: 72px; gap: 6px; padding: 0 6px 6px; border-radius: 0 0 18px 18px; }
+  #hud > .dock { display: flex; flex-direction: column; left: calc(6px + var(--sal)); right: auto; top: calc(54px + 57px + var(--sat)); bottom: auto;
+    width: 72px; gap: 0; padding: 0 5px 5px; border-radius: 0 0 24px 24px; box-shadow: var(--v2-shadow); }
   #hud > .dock .dock-btn[data-dock="build"] { display: none; }
-  #hud > .dock .dock-btn, #hud > .dock .m-menu-btn { width: 60px; height: 52px; padding: 1px 0 0; border-radius: 13px; }
+  #hud > .dock .dock-btn, #hud > .dock .m-menu-btn { width: 62px; height: 52px; padding: 2px 0 0; border-radius: 18px; }
   #hud > .dock .dock-btn .ic, #hud > .dock .dock-btn .glyph, #hud > .dock .m-menu-ico .glyph { width: 32px; height: 32px; }
   #hud > .dock .m-menu-ico { height: 32px; }
-  #hud > .dock .dock-btn .lbl, #hud > .dock .m-menu-btn .lbl { max-width: 100%; font-size: .8125rem; line-height: .95; white-space: normal; text-align: center; overflow-wrap: anywhere; }
-  /* "Farm book" on two lines ran out of the 52 px button (the iPhone 13 landscape shots): one line, set narrower */
-  #hud > .dock .m-menu-btn .lbl { display: inline-block; max-width: none; white-space: nowrap; transform: scaleX(.84); }
-  #hud > .dock .badge { top: 1px; right: 1px; transform: scale(.8); transform-origin: 100% 0; }
+  #hud > .dock .dock-btn .lbl, #hud > .dock .m-menu-btn .lbl { max-width: 100%; font-size: .8125rem; line-height: 1.1; letter-spacing: -.02em; white-space: nowrap; text-align: center; }
+  #hud > .dock .badge { top: 5px; right: 5px; }
+  #hud > .dock .badge--new { top: 0; right: -16px; }
   /* the tool pop-up opens to the right of the column */
   .tool-flyout.tool-pop { position: absolute; left: calc(84px + var(--sal)); top: calc(54px + var(--sat)); display: grid; grid-template-columns: repeat(3, 64px);
-    gap: 8px 6px; padding: 10px; }
+    gap: 8px 6px; padding: 10px; max-width: none; }   /* the tray it hangs in is as narrow as what else stands there: "100 %" left the third column without paper */
   .tool-flyout.tool-pop .tool { width: 64px; height: 56px; }
-  .tool-flyout.tool-pop .fly-caret { left: -9px; top: 22px; bottom: auto; box-shadow: -3px 3px 0 0 var(--wood-700); }
+  .tool-flyout.tool-pop .fly-caret { left: -7px; top: 22px; bottom: auto; box-shadow: -1px 1px 0 0 var(--v2-line); }
   .coach, body.tray-open .coach { width: min(560px, 100%); }
   .coach .line, body.tray-open .coach .line { -webkit-line-clamp: 2; }
   /* Grandma's buttons side by side: the card stays two lines tall and the farm keeps its middle */
   .coach .acts { flex-direction: row; align-items: center; align-self: center; }
   .hud-bl { left: calc(var(--side-l) + var(--sal)); bottom: calc(6px + var(--sab)); max-width: min(380px, 44vw); }
-  .conn, .toasts, .notice { top: calc(56px + var(--sat)); }
+  #hud.has-hint .hud-bl { bottom: calc(68px + var(--sab)); }   /* over the Hammer's line, as upright (QA r2 D-8) */
+  /* while Undo is up it stands alone (version 2): news lines under it pushed it up onto the messages of the moment, which
+     come down to 80 px over the edge while a card is up; the news keeps in the Farm book */
+  #hud.has-undo .feed { display: none; }
+  .conn { top: calc(56px + var(--sat)); }
+  /* under the goal chip, as upright: a line lay across its words. And a notice between the tools and Harvey, as the lines: on a
+     640 px phone it lay on the tool column (QA r2, the closer) */
+  .toasts, .notice { top: calc(104px + var(--sat)); }
+  .notice, #hud.has-banner:not(#_) .notice { left: calc(var(--side-l) + 4px + var(--sal)); right: calc(var(--side-r) + 4px + var(--sar));
+    max-width: min(560px, calc(100vw - var(--side-l) - var(--side-r) - 8px - var(--sal) - var(--sar))); }
   .conn:not(:empty) ~ .toasts, .conn:not(:empty) ~ .notice { top: calc(104px + var(--sat)); }
-  #hud:has(#banners > .unlock-banner, #banners > .rosette, #banners > .bloom-banner) .toasts { bottom: calc(80px + var(--sab)); }
-  .banners { top: calc(56px + var(--sat)); left: auto; right: calc(var(--side-r) + 8px + var(--sar)); width: min(360px, 46vw); }
+  #hud:not(#_) .toasts.at-foot { bottom: calc(80px + var(--sab)); }
+  /* (version 2) the column of messages starts right of the tools: across them, a message that came down for a card climbed
+     over the whole tool column and off the top of the screen */
+  .toasts, #hud.has-banner:not(#_) .toasts { left: calc(var(--side-l) + 4px + var(--sal)); right: calc(var(--side-r) + 4px + var(--sar)); }
+  .banners { top: calc(56px + var(--sat)); left: auto; right: calc(var(--side-r) + 8px + var(--sar)); width: min(338px, 46vw); }
   .buffs { top: 50px; left: calc(var(--side-l) + 280px); }
   .lvl { scale: .5; }
+  .lvl .sub, .lvl .lvl-chip, .lvl .lvl-bloom { font-size: 1.6875rem; }
+  .lvl .lvl-bloom { top: 246px; }
   /* the seed picker: two rows that scroll sideways (a half card peeks at the end), so the card fits beside its plot
      instead of on it (seeds.js popPlacement 'side'; astra P1-2) */
   .sp-grid { grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-template-columns: none; grid-auto-columns: 80px;
@@ -593,6 +698,21 @@
   .sp-grid::-webkit-scrollbar { display: none; }
   /* the quick-seed strip stays between the tool column and the menu (it ran 39 px under each, astra P1-4) */
   .seed-tray, .seed-strip { max-width: 100%; }
+  /* its chips lie flat here: 130 px of strip under Grandma's card covered the plots both are about (the 360 px e2e finger) */
+  .ps-chip { flex-flow: row wrap; justify-content: center; gap: 1px 6px; padding: 4px 4px 5px; }
+  .ps-art { flex: 0 0 100%; width: auto; height: 28px; justify-content: center; }
+  .ps-art .ic { width: 28px; height: 28px; }
+  .ps-all .ps-art { grid-template-columns: repeat(2, 14px); }
+  .ps-all .ps-art .ic { width: 14px; height: 14px; }
+  .ps-for { flex: 0 0 100%; min-height: 1.1em; }
+  /* the strip answers what her card asks ("then pick Wheat"): the card steps aside until a seed is picked */
+  body.strip-open .coach-slot, body.picking .coach-slot { visibility: hidden; }
+  .seed-pop.low { left: calc(var(--side-l) + 8px + var(--sal)); right: calc(var(--side-r) + 8px + var(--sar)); }
+  .seed-pop.low .sp-grid { grid-template: auto / repeat(5, minmax(0, 1fr)); max-width: none; }
+  /* the Machines door in the Sell tab's narrow column: its words ran under the arrow */
+  .pn-shedtile { gap: 6px; padding: 8px 6px; }
+  .pn-shedtile .ic { width: 40px; height: 40px; }
+  .pn-shedtile .pn-tile-go { display: none; }
   /* the Market on a 390 px tall screen: the tab's intro and the plots card fold so a crop and its button show (astra P1-5) */
   .pn-store-intro .pn-intro { display: none; }
   .pn-store-intro { justify-content: flex-end; }
@@ -604,7 +724,7 @@
   /* the Market's sell slip: too tall to ride along the bottom of a 340 px sheet, so it stands beside the goods */
   .pn-sell { grid-template-columns: minmax(0, 1fr) 216px; gap: 10px; }
   .pn-stacks { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
-  .pn-slip { top: 0; bottom: auto; margin-top: 0; padding: 10px; box-shadow: inset 0 0 0 2px rgba(217, 182, 119, .8), var(--pn-shadow); }
+  .pn-slip { top: 0; bottom: auto; margin: 0; padding: 10px; border-radius: var(--v2-r-card); box-shadow: var(--v2-edge), var(--pn-shadow); }
   .pn-slip-head { gap: 8px; }
   .pn-slip-head .ic { width: 40px; height: 40px; }
   .pn-slip-title { font-size: 1.125rem; }
@@ -622,8 +742,8 @@
   /* panels slide in from the right and leave the farm in view; small cards stay in the middle */
   .hh-panel.size-side, .hh-panel.size-wide, .hh-panel.size-full, #panel-menu.hh-panel {
     left: auto; right: 0; top: 0; bottom: 0; width: min(500px, 64vw); height: auto; max-height: none; transform: none;
-    padding: 58px calc(8px + var(--sar)) calc(6px + var(--sab)) 12px; border-radius: 22px 0 0 22px; }
-  .hh-panel.size-card:not(#panel-menu) { width: min(460px, calc(100vw - 24px)); max-height: calc(100% - 12px); padding-top: 56px; }
+    padding: 58px var(--sar) 0 12px; border-radius: var(--v2-r-sheet) 0 0 var(--v2-r-sheet); }
+  .hh-panel.size-card:not(#panel-menu) { width: min(460px, calc(100vw - 24px)); max-height: calc(100% - 12px); padding-top: 58px; }
   .hh-panel.size-side .hh-sheet-grip, .hh-panel.size-wide .hh-sheet-grip, .hh-panel.size-full .hh-sheet-grip, #panel-menu .hh-sheet-grip {
     left: 5px; top: 50%; width: 5px; height: 46px; margin: -23px 0 0; }
   .hh-panel.size-card:not(#panel-menu) .hh-sheet-grip { display: none; }
@@ -631,12 +751,15 @@
      on the Farm book's first column) */
   .hh-panel.size-side .hh-sheet-grip::before, .hh-panel.size-wide .hh-sheet-grip::before, .hh-panel.size-full .hh-sheet-grip::before,
   #panel-menu .hh-sheet-grip::before { inset: -8px -2px -8px -5px; }
-  .hh-panel.size-side .hh-panel-title, .hh-panel.size-wide .hh-panel-title, .hh-panel.size-full .hh-panel-title, #panel-menu .hh-panel-title { top: 10px; }
-  .hh-panel-title { top: 10px; }
-  .hh-panel-close { top: 8px; }
+  .hh-panel.size-side .hh-panel-title, .hh-panel.size-wide .hh-panel-title, .hh-panel.size-full .hh-panel-title, #panel-menu .hh-panel-title { top: 7px; left: 18px; }
+  .hh-panel-title { top: 7px; left: 12px; }
+  .hh-panel-close { top: 7px; }
+  /* a card stands in the middle of the screen, clear of the notch: its × goes in its own corner */
+  .hh-panel.size-card:not(#panel-menu) > .hh-panel-close { right: 10px; }
   .hh-panel.size-side.is-opening, .hh-panel.size-wide.is-opening, .hh-panel.size-full.is-opening, #panel-menu.is-opening { animation: sheet-left 280ms var(--ease-out) both; }
   .hh-panel.size-side.is-closing, .hh-panel.size-wide.is-closing, .hh-panel.size-full.is-closing, #panel-menu.is-closing { animation: sheet-right 160ms var(--ease-in) both; }
-  .hh-panel .scroll-fade { bottom: calc(6px + var(--sab)); }
+  /* glitch small 1: with a notch on the right the fade ended on the frame: it stops where the page does */
+  .hh-panel .scroll-fade { left: 12px; right: var(--sar); }
 }
 
 /* ======== tablets (601-1180 px wide, taller than 500 px) ========================================================== */
@@ -673,7 +796,7 @@
   .ih-src { grid-template-columns: 36px minmax(0, 1fr) auto; }
   .tip .tip-finish .btn { min-height: 44px; }
   /* a hover that sticks after a tap never rings a chip that is not open */
-  .pn-chip[data-item]:hover:not([aria-describedby="item-hint"]) { box-shadow: inset 0 0 0 2px rgba(217, 182, 119, .7); background: rgba(255, 255, 255, .55); }
+  .pn-chip[data-item]:hover:not([aria-describedby="item-hint"]) { box-shadow: none; }
 }
 
 /* wave 4 (wish 9): a phone's farmer chips are small: "Your look" lives in the Menu and Settings there */

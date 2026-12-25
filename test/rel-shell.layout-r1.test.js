@@ -11,13 +11,14 @@ const MOBILE = strip(read('public/css/mobile.css'));
 
 test('S-25: before Orders opens the phone bar has four even slots (no hole where Orders will come)', () => {
   assert.match(read('public/js/ui/hud.js'), /document\.body\.dataset\.bar = String\(2 \+ shownBig\.filter\(\(d\) => d\.name !== 'build'\)\.length\)/);
-  assert.match(MOBILE, /body\[data-bar="4"\] \{ --slot: calc\(\(100vw - 12px - var\(--sal\) - var\(--sar\)\) \/ 4\); \}/);
+  // version 2: the dock floats, so its side margins (--dock-x) and its own 4 px padding come off the screen's width
+  assert.match(MOBILE, /body\[data-bar="4"\] \{ --slot: calc\(\(100vw - 2 \* var\(--dock-x\) - 8px - var\(--sal\) - var\(--sar\)\) \/ 4\); \}/);
 });
 
-test('S-34: the tool slot\'s word wears the doors\' label style (white, outlined) in the phone bar', () => {
+test('S-34: the tool slot\'s word wears the doors\' label style (version 2: ink, no outline) in the phone bar', () => {
   const rules = [...MOBILE.matchAll(/#toolbar \.tool-cur \.name \{([^}]*)\}/g)].map((m) => m[1]);
   assert.ok(rules.length >= 2, 'portrait and landscape');
-  for (const r of rules) { assert.match(r, /color: #fff/); assert.match(r, /text-shadow:/); }
+  for (const r of rules) { assert.match(r, /color: var\(--v2-ink\)/); assert.doesNotMatch(r, /text-shadow:/); }
 });
 
 test('S-07: a phone tool name shrinks to fit by measure (no scaleX that leaves the last letter cut)', () => {
@@ -32,7 +33,9 @@ test('S-19: the join card\'s six colours share one row at 360 (they shrink a lit
 
 test('S-14: on a phone the Undo chip stands above Grandma\'s card (tutorial.js measures the card)', () => {
   assert.match(MOBILE, /body\.coach-on \.hud-bl \{ bottom: calc\(var\(--bar-h\) \+ var\(--sab\) \+ 20px \+ var\(--coach-h, 0px\)\); \}/);
-  assert.match(read('public/js/ui/tutorial.js'), /document\.body\.style\.setProperty\('--coach-h'/);
+  // v2: written through bodyVar, only when it changed (each write restyles the whole page)
+  assert.match(read('public/js/ui/tutorial.js'), /bodyVar\('--coach-h', r\?\.height/);
+  assert.match(read('public/js/ui/tutorial.js'), /function bodyVar\(name, value\) \{[^}]*document\.body\.style\.setProperty\(name, value\);/s);
 });
 
 test('S-15: an off-screen target gets an edge arrow with no ring; S-22: no hover card over the celebration', () => {
@@ -42,9 +45,10 @@ test('S-15: an off-screen target gets an edge arrow with no ring; S-22: no hover
   assert.match(read('public/js/ui/hud.js'), /partyPick = worldPick/, 'the card comes back on the next pointer move');
 });
 
-test('S-23: the stacked farmer dots reach out and down for a finger', () => {
-  assert.match(MOBILE, /\.players li:first-child:not\(:only-child\) \.farmer::before \{ inset: -12px -10px -1px; \}/);
-  assert.match(MOBILE, /\.players li:last-child:not\(:only-child\) \.farmer::before \{ inset: -1px -10px -12px; \}/);
+test('S-23: the two farmer dots share the row (version 2: side by side) and reach out for a finger', () => {
+  assert.match(MOBILE, /\.players \{ flex-direction: row; align-items: center; gap: 11px;/);
+  assert.match(MOBILE, /\.players li:first-child:not\(:only-child\) \.farmer::before \{ inset: -10px -5px -10px -10px; \}/);
+  assert.match(MOBILE, /\.players li:last-child:not\(:only-child\) \.farmer::before \{ inset: -10px -10px -10px -5px; \}/);
 });
 
 test('S-33: the Farm book fits its captions to their column; the together captions are real elements', () => {

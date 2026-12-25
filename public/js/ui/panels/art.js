@@ -102,11 +102,12 @@ export function landMap(state, cards, { selected = null, onPick = null } = {}) {
       }
       labels.append(plots, s('text', { x: cx, y: z + d - 1.6, class: 'pn-map-label home' }, t('farm.map.homestead')));
     } else if (forSale) {
-      labels.append(signpost(cx, cz - 0.4), s('text', { x: cx, y: cz + 3.4, class: 'pn-map-label sale' }, short(card.price.coins)));
+      labels.append(signpost(cx, cz - 1.3), s('text', { x: cx, y: cz + 2.9, class: 'pn-map-label sale' }, short(card.price.coins)));
     } else if (mine) {
-      const words = name.split(' ');
-      const lines = w < 12 && words.length > 1 ? words : [name];
-      lines.forEach((ln, i) => labels.append(s('text', { x: cx, y: cz + 0.8 + (i - (lines.length - 1) / 2) * 2.2, class: 'pn-map-label mine' }, ln)));
+      // the lines step in em, so the type may grow on a phone (css) without them touching
+      const lines = nameLines(name, w);
+      labels.append(s('text', { x: cx, y: cz + 0.8, class: 'pn-map-label mine' },
+        ...lines.map((ln, i) => s('tspan', { x: cx, dy: `${i ? 1.05 : (1 - lines.length) * 0.525}em` }, ln))));
     } else if (liveOne) {
       // pn-map-lvl, never .lvl (css/panels.css)
       labels.append(s('text', { x: cx, y: cz + 0.9, class: 'pn-map-label pn-map-lvl' }, t('farm.art.lvl', { n: e.unlock })));
@@ -114,6 +115,17 @@ export function landMap(state, cards, { selected = null, onPick = null } = {}) {
   }
   svg.append(layer, labels);
   return svg;
+}
+
+/** A parcel's name in lines that fit its width (about 1.15 map units a letter at the phone's type). */
+function nameLines(name, w) {
+  const out = [];
+  for (const word of name.split(' ')) {
+    const last = out.at(-1);
+    if (last !== undefined && (last.length + 1 + word.length) * 1.15 <= w) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
 }
 
 // Bulgarian: the full grouped number ("12 300" is no wider than "12.3k"; "12 хил." would be)
@@ -130,7 +142,7 @@ function signpost(x, z) {
   return s('g', { transform: `translate(${x - 1.6} ${z - 3.4})`, class: 'pn-map-sign' },
     s('rect', { x: 1.4, y: 1.6, width: 0.4, height: 3.4, fill: '#8A5224', stroke: INK, 'stroke-width': 0.2 }),
     s('rect', { x: 0, y: 0, width: 3.2, height: 2.2, rx: 0.3, fill: '#F7D9A0', stroke: INK, 'stroke-width': 0.25 }),
-    s('text', { x: 1.6, y: 1.65, class: 'pn-map-dollar' }, '$'));
+    s('circle', { cx: 1.6, cy: 1.1, r: 0.72, fill: '#FFD25E', stroke: '#A86A10', 'stroke-width': 0.22 }));
 }
 
 // ---- NPC portraits (content npcs[].portrait; GDD §5.3) --------------------------------------------------------

@@ -24,7 +24,7 @@
 //                             closes the last open season whatever the downtime; a season nobody played never opened)
 import { ERR } from '../../net/protocol.js';
 import { V } from '../schema.js';
-import { SEASONAL_TRACK, BREEDING, DAILY_GIFT, levelFromXp, levelRow, eHours, animalOf } from '../../content/index.js';
+import { SEASONAL_TRACK, BREEDING, WAGON, DAILY_GIFT, levelFromXp, levelRow, eHours, animalOf } from '../../content/index.js';
 import { systemLive, seasonKey, nextSeasonAt } from '../coop.js';
 import { seasonOf } from '../calendar.js';
 import { payPrize, bumpStat } from '../progress.js';
@@ -159,8 +159,10 @@ export const trackClaim = {
   },
 };
 
-/** True for a season coat of the track (a chest item), false for a Breeding Barn coat (the animal's own). */
-export const isSeasonCoat = (c) => typeof c === 'string' && Boolean(BREEDING.seasonCoats?.some((x) => x.id === c));
+/** True for a chest coat (a season coat of the track or one of the merchant's, version 2), false for a Breeding Barn
+ * coat (the animal's own). */
+export const isSeasonCoat = (c) => typeof c === 'string'
+  && (BREEDING.seasonCoats.some((x) => x.id === c) || WAGON.coats.some((x) => x.id === c));
 
 /** An animal leaving the farm (sold, undone) gives the season coat it wore back to the chest: only this season had it. */
 export function coatLeaves(tx, o) {

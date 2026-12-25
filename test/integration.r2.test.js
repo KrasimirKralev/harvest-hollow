@@ -56,7 +56,7 @@ test('S2-02 (ui-shell\'s X-5 to life-feel): the arrival chime waits for the shel
 });
 
 test('L2-04 (life-feel\'s note to ui-shell): on a phone the bench chip goes under the Golden Hour pill', () => {
-  assert.match(read('public/css/mobile.css'), /#hud:has\(\.buffs > \*\) \.bench-chip \{ top: calc\(150px \+ var\(--sat\)\); \}/);
+  assert.match(read('public/css/mobile.css'), /#hud\.has-buffs \.bench-chip \{ top: calc\(150px \+ var\(--sat\)\); \}/);
 });
 
 test('OBS-1 (infra\'s note to ui-shell): a hosted farm\'s page preloads the picker painting only where its gate paints it', () => {

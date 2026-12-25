@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <!-- The multi-farm front door (docs/agent-briefs/multi-farm.md): served at / when HH_MODE=multi. The game page itself is
-       /f/<farmId> (index.html). Static: it needs no build stamp. One screen (owner request 2026-10-05, "simpler, more
-       vibrant, more futuristic"): a golden-hour sky, the living farm in a glass orb, and ONE big action, Play (start a new
-       farm; release 1.0 O7, astra#9), with how the partner joins under it. Everything else is a small pill in the row
+       /f/<farmId> (index.html). Static: it needs no build stamp. One screen (owner request 2026-10-05): the
+       winter sky of version 2, the living farm in a glass snow globe, and ONE big action, Play (start a new farm; release
+       1.0 O7, astra#9), with how the partner joins under it. Everything else is a small pill in the row
        below: the way back in, Star us and GitHub, ideas, screenshots, privacy, self-hosting (js/landing.js).
        First view: this file, css/landing.css, one font, the logo and the orb's still; the farm video, the sheets' styles
        and the star count come after the first paint. Words: the i18n catalogs ([data-i18n] keys: area 'front', the title
        and the description 'multi.ld.*'), English or Bulgarian with the English · Български toggle in the top corner; the
        English here is the no-script fallback. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2A1458">
+  <meta name="theme-color" content="#A9CDE6">
   <meta name="description" content="Harness Hollow: a cozy 3D farm for two, in your browser. Start a farm in one tap and invite a friend to farm with you, live. Free and open source." data-i18n-attr="content:multi.ld.description">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/pwa/apple-touch-icon.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Harness Hollow">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>Harness Hollow · a cozy farm for two</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/fredoka-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -44,22 +44,21 @@
 </head>
 <body class="landing">
   <div class="ld-sky" aria-hidden="true">
-    <span class="ld-glow ld-glow--teal"></span><span class="ld-glow ld-glow--rose"></span>
-    <svg class="ld-hills" viewBox="0 0 1440 240" preserveAspectRatio="none" focusable="false">
-      <path class="ld-hill ld-hill--far" d="M0 120 C160 70 300 70 440 104 C600 142 720 66 900 78 C1060 88 1180 132 1300 110 C1370 98 1410 92 1440 96 V240 H0Z"/>
+    <svg class="ld-hills" viewBox="0 0 1440 240" preserveAspectRatio="xMidYMax slice" focusable="false">
+      <defs><g id="ld-pine"><path d="M0 -46 L13 -26 H7 L18 -11 H-18 L-7 -26 H-13Z M-3 -12 H3 V0 H-3Z"/><path class="ld-pine-snow" d="M-7.5 -34.5 L0 -46 L7.5 -34.5 M-13 -17.5 L-9 -23 M13 -17.5 L9 -23"/></g></defs>
+      <path class="ld-hill ld-hill--far" d="M0 112 C160 62 300 62 440 98 C600 138 720 58 900 72 C1060 84 1180 128 1300 104 C1370 90 1410 84 1440 88 V240 H0Z"/>
+      <use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(300 78) scale(0.62)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(326 80) scale(0.5)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(548 122) scale(0.56)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(572 120) scale(0.72)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(880 75) scale(0.6)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(906 76) scale(0.46)"/><use href="#ld-pine" class="ld-pine ld-pine--far" transform="translate(1230 118) scale(0.62)"/>
       <path class="ld-hill ld-hill--mid" d="M0 162 C140 120 280 128 420 150 C560 172 700 120 860 128 C1020 136 1120 176 1260 160 C1340 151 1400 140 1440 142 V240 H0Z"/>
-      <path class="ld-hill ld-hill--near" d="M0 196 C180 168 360 172 540 190 C700 206 860 178 1020 182 C1180 186 1320 210 1440 198 V240 H0Z"/>
+      <use href="#ld-pine" class="ld-pine" transform="translate(96 142) scale(1.05)"/><use href="#ld-pine" class="ld-pine" transform="translate(132 140) scale(0.8)"/><use href="#ld-pine" class="ld-pine" transform="translate(520 160) scale(0.9)"/><use href="#ld-pine" class="ld-pine" transform="translate(548 160) scale(1.15)"/><use href="#ld-pine" class="ld-pine" transform="translate(890 134) scale(1.1)"/><use href="#ld-pine" class="ld-pine" transform="translate(922 136) scale(0.82)"/><use href="#ld-pine" class="ld-pine" transform="translate(1296 160) scale(1.2)"/><use href="#ld-pine" class="ld-pine" transform="translate(1336 156) scale(0.86)"/>
+      <path class="ld-hill ld-hill--near" d="M0 200 C180 172 360 176 540 192 C700 206 860 182 1020 186 C1180 190 1320 212 1440 202 V240 H0Z"/>
     </svg>
-    <!-- fireflies rise from the hills, pollen drifts across (CSS only, still under reduced motion) -->
-    <span class="ld-motes">
-      <i class="ld-fly" style="--x:8%;--y:84%;--d:11s;--t:-2s"></i><i class="ld-fly" style="--x:19%;--y:90%;--d:14s;--t:-9s"></i>
-      <i class="ld-fly" style="--x:31%;--y:80%;--d:12s;--t:-5s"></i><i class="ld-fly" style="--x:46%;--y:92%;--d:16s;--t:-12s"></i>
-      <i class="ld-fly" style="--x:58%;--y:86%;--d:13s;--t:-1s"></i><i class="ld-fly" style="--x:71%;--y:82%;--d:15s;--t:-7s"></i>
-      <i class="ld-fly" style="--x:83%;--y:90%;--d:12s;--t:-10s"></i><i class="ld-fly" style="--x:93%;--y:78%;--d:17s;--t:-4s"></i>
-      <i class="ld-fly" style="--x:38%;--y:70%;--d:18s;--t:-14s"></i><i class="ld-fly" style="--x:66%;--y:68%;--d:19s;--t:-6s"></i>
-      <i class="ld-dust" style="--x:12%;--y:40%;--d:21s;--t:-3s"></i><i class="ld-dust" style="--x:26%;--y:22%;--d:25s;--t:-15s"></i>
-      <i class="ld-dust" style="--x:52%;--y:12%;--d:23s;--t:-8s"></i><i class="ld-dust" style="--x:77%;--y:30%;--d:27s;--t:-19s"></i>
-      <i class="ld-dust" style="--x:88%;--y:52%;--d:22s;--t:-11s"></i><i class="ld-dust" style="--x:5%;--y:62%;--d:26s;--t:-21s"></i>
+    <!-- slow snow (CSS only, still under reduced motion: --y is where a flake rests) -->
+    <span class="ld-flakes">
+      <i style="--x:6%;--s:7px;--d:14s;--t:-3s;--y:22%"></i><i style="--x:14%;--s:5px;--d:18s;--t:-11s;--y:58%"></i><i style="--x:22%;--s:8px;--d:13s;--t:-7s;--y:36%"></i>
+      <i style="--x:31%;--s:5px;--d:19s;--t:-15s;--y:12%"></i><i style="--x:39%;--s:6px;--d:16s;--t:-2s;--y:70%"></i><i style="--x:47%;--s:4px;--d:21s;--t:-9s;--y:6%"></i>
+      <i style="--x:55%;--s:7px;--d:15s;--t:-13s;--y:64%"></i><i style="--x:63%;--s:5px;--d:18s;--t:-5s;--y:28%"></i><i style="--x:71%;--s:8px;--d:14s;--t:-10s;--y:48%"></i>
+      <i style="--x:79%;--s:5px;--d:20s;--t:-1s;--y:16%"></i><i style="--x:86%;--s:7px;--d:15s;--t:-8s;--y:74%"></i><i style="--x:94%;--s:6px;--d:17s;--t:-14s;--y:40%"></i>
+      <i style="--x:2%;--s:4px;--d:22s;--t:-18s;--y:80%"></i><i style="--x:98%;--s:4px;--d:23s;--t:-6s;--y:60%"></i>
     </span>
   </div>
 
@@ -67,14 +66,12 @@
     <!-- English · Български (ui/lang-toggle.js, js/landing.js) -->
     <div class="ld-lang" id="ld-lang"></div>
     <div class="ld-stage">
-      <!-- the living farm: the still first, the orbit video once the page has painted (js/landing.js) -->
+      <!-- the living farm in a snow globe: the still first, the orbit video once the page has painted (js/landing.js) -->
       <div class="ld-orb" id="ld-orb" aria-hidden="true">
-        <span class="ld-sun"></span>
-        <span class="ld-orbit ld-orbit--back"><i></i></span>
-        <span class="ld-orb-ring"></span>
+        <span class="ld-orb-glow"></span>
         <span class="ld-orb-view" id="ld-orb-view"><img class="ld-orb-still" src="/assets/landing/farm-orbit.webp" width="480" height="480" alt="" fetchpriority="low" decoding="async"></span>
+        <span class="ld-orb-snow"><i style="--x:18%;--d:7s;--t:-2s;--y:30%"></i><i style="--x:30%;--d:9s;--t:-6s;--y:62%"></i><i style="--x:41%;--d:8s;--t:-4s;--y:18%"></i><i style="--x:52%;--d:10s;--t:-8s;--y:74%"></i><i style="--x:63%;--d:7.5s;--t:-1s;--y:44%"></i><i style="--x:74%;--d:9.5s;--t:-5s;--y:24%"></i><i style="--x:84%;--d:8.5s;--t:-7s;--y:58%"></i><i style="--x:24%;--d:11s;--t:-3s;--y:82%"></i><i style="--x:58%;--d:11.5s;--t:-9s;--y:10%"></i></span>
         <span class="ld-orb-shine"></span>
-        <span class="ld-orbit ld-orbit--front"><i></i></span>
       </div>
       <!-- the carved wordmark of the game's farmer picker (assets/art/logo-wide.webp: the same file, cached for the game);
            smaller copies of it for phones -->

@@ -256,7 +256,7 @@ const SCENARIOS = {
       await r.page.screenshot({ path: path.join(OUT, 'match-iphone13-bg.png') });
       const hostPaths = [...r.reqs.values()].map((x) => x.url).filter((u) => u.startsWith(CLOUD));
       check(c, r.meta.assets?.startsWith(`${CLOUD}/b/`), 'the host variant');
-      check(c, hostPaths.some((u) => /\/js\/i18n\/bg\//.test(u)), 'the Bulgarian catalogs from the host');
+      check(c, hostPaths.some((u) => /\/js\/i18n\/bg\/|\/dist\/bg-\w+\.js/.test(u)), 'the Bulgarian catalogs from the host');   // modules, or the chunk of them
       check(c, hostPaths.some((u) => /\/b\/[0-9a-f]{16}\/public\/assets\/fonts\/nunito-cyrillic\.woff2/.test(u)), 'the Cyrillic font from the host, under the build');
       check(c, r.origins.farmboxStatic.length === 0, `every game file from the host (${r.origins.farmboxStatic.slice(0, 4).join(', ') || 'none'})`);
       check(c, r.booted && r.milestones.playable != null, 'booted and playable');

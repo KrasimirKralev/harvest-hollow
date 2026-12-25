@@ -19,12 +19,13 @@
 //   layoutOf(w, h) -> 'desktop' | 'tablet' | 'phone' | 'phone-land'            (pure)
 //   bookGroupOf(name) -> 'week' | 'animals' | 'village' | 'you'                 (pure: a place's group)
 //   menuNames(list) -> the dock entries the Farm book holds                     (pure)
-//   menuBadge(list) -> { text, tone } | null                                    (pure: the Farm book button's badge)
+//   menuBadge(list, { gift, news }) -> { text, tone } | null                                  (pure: the Farm book button's badge)
 //   createLayout(S) -> { mode, is(name), menuButton, insets(), on(fn), bookChanged() }   html[data-layout], the Farm
 //                book button + panel; also on the ui facade as ui.layout (additive)
 import { assetUrl } from '../net/asset-base.js';
 import { h, svgIcon, fmt, fmtShort } from './dom.js';
 import { barnStatus, statsLine } from './hud.js';
+import { beat } from './beat.js';
 import * as BEAUTY from '../../../shared/rules/actions/beauty.js';
 import { giftsFor } from '../../../shared/rules/actions/coop.js';
 import { t, tn, onLang } from '../i18n/index.js';
@@ -56,11 +57,14 @@ const GROUPS = Object.freeze({
   journal: 'week', fair: 'week', barge: 'week',
   pets: 'animals', nursery: 'animals', breeding: 'animals', fishing: 'animals', animals: 'animals',
   town: 'village', townsfolk: 'village', restoration: 'village', collections: 'village',
-  farmhouse: 'you', perks: 'you', league: 'you', seasonTrack: 'you', horseshow: 'you', duel: 'you', legacy: 'you',
+  farmhouse: 'village', perks: 'you', league: 'you', seasonTrack: 'you', horseshow: 'you', duel: 'you', legacy: 'you',
 });
 export const BOOK_GROUPS = Object.freeze(['week', 'animals', 'village', 'you']);
 /** The Farm book group of a place (its panel name); a place nobody listed goes to This week. Pure. */
 export const bookGroupOf = (name) => GROUPS[name] ?? 'week';
+/** (v2) The page each group stands on: the animals and the village share one, Settings stands with what is yours. */
+const BOOK_PAGE = Object.freeze({ animals: 'farm', village: 'farm', settings: 'you' });
+export const bookPageOf = (group) => BOOK_PAGE[group] ?? group;
 
 /** The dock entries the Farm book holds: every one with a dock button that is not one of the four verbs. Pure. */
 export function menuNames(list) {
@@ -71,14 +75,15 @@ export function menuNames(list) {
  * The Farm book button's badge: red '!' when anything inside asks to be looked at now, else a calm count of the places
  * with something to do (QA2 UI-03 tones; release 1.0 S1: "its badge sums the folded places"). Pure.
  */
-export function menuBadge(list, { gift = false } = {}) {
+export function menuBadge(list, { gift = false, news = false } = {}) {
   const inside = menuNames(list).filter((p) => p.badge !== null && p.badge !== undefined && p.badge !== false);
   // a surprise waiting for me while Together lives inside the book (a phone): look now (QA r3 S3-C2, coop#2)
   if (gift) return { text: '!', tone: 'red' }; // i18n-ok
-  if (!inside.length) return null;
+  if (!inside.length) return news ? { text: 'New', tone: 'new' } : null; // i18n-ok
   // 'New' is the panels' badge sentinel, not shown text (renderBadge shows the language's word)
   if (inside.some((p) => p.badgeTone !== 'calm' && p.badge !== 'New')) return { text: '!', tone: 'red' }; // i18n-ok
-  if (inside.every((p) => p.badge === 'New')) return { text: 'New', tone: 'new' }; // i18n-ok
+  // (v2) what the farm unlocked while this farmer was away: said here, calmly, until they look (ui/levelup.js news)
+  if (news || inside.every((p) => p.badge === 'New')) return { text: 'New', tone: 'new' }; // i18n-ok
   return { text: String(inside.length), tone: 'calm' };
 }
 
@@ -99,13 +104,16 @@ export function fitCaptions(root) {
     const edge = (root.closest?.('.hh-panel-scroll') ?? root).getBoundingClientRect();
     // a caption keeps the book's one size while it meets no neighbour of its row and stays inside the book: a long one
     // reaches into the room a short neighbour leaves (QA r2 S-21: "Ribbon Track" was set at 10.4 px beside 13 px)
+    const pad = ls.length ? parseFloat(getComputedStyle(ls[0]).paddingLeft) || 0 : 0;
     const rowTop = (el) => el.parentElement.getBoundingClientRect().top;
     const clash = (el) => {
       const r = el.getBoundingClientRect();
       if (r.left < edge.left + 2 || r.right > edge.right - 2) return true;
       const top = rowTop(el);
+      // the words must not meet; the pill's padding around them may (it set "Търговец" at 11.8 px with 12 px of air beside it)
+      const air = 2 - 2 * Math.max(0, pad - 2);
       return ls.some((o) => o !== el && o.parentElement.parentElement === el.parentElement.parentElement && Math.abs(rowTop(o) - top) < 6
-        && (() => { const q = o.getBoundingClientRect(); return q.left < r.right + 2 && q.right > r.left - 2; })());
+        && (() => { const q = o.getBoundingClientRect(); return q.left < r.right + air && q.right > r.left - air; })());
     };
     // the widest first: one that wraps (or, a single long word, shrinks) gives its neighbours their room back
     for (const el of [...ls].sort((a, b) => b.offsetWidth - a.offsetWidth)) {
@@ -157,23 +165,24 @@ export function createLayout(S) {
     return waiting && !document.getElementById('together-btn')?.getClientRects?.().length;
   };
   function renderBadge() {
-    const b = menuBadge(ui.panels.list(), { gift: giftInBook() });
+    const news = Boolean(S.news?.levels().length);
+    const b = menuBadge(ui.panels.list(), { gift: giftInBook(), news });
     badge.hidden = !b;
     if (!b) { menuBtn.setAttribute('aria-label', t('dock.book.label')); return; }
     // 'New' is the badge's sentinel value (panels set it); the word shown is the language's
     badge.textContent = b.text === 'New' ? t('toolbar.new') : b.text; // i18n-ok: the sentinel
     badge.className = `badge${b.tone === 'calm' ? ' badge--calm' : b.tone === 'new' ? ' badge--new' : ''}`;
-    menuBtn.setAttribute('aria-label', t(b.tone === 'red' ? 'dock.book.labelNeeds' : 'dock.book.labelTodo'));
+    menuBtn.setAttribute('aria-label', t(b.tone === 'red' ? 'dock.book.labelNeeds' : news ? 'v2-life.news.bookLabel' : 'dock.book.labelTodo'));
   }
   onLang(() => {
     menuBtn.dataset.tip = t('dock.book.tip');
     menuBtn.querySelector('.lbl').textContent = t('dock.book.btn');
     renderBadge();
   });
-  ui.panels.on('badge', renderBadge);
-  ui.panels.on('register', renderBadge);
-  store?.subscribe?.('gifts', renderBadge);
-  store?.subscribe?.('objects', renderBadge);
+  // 'players': the news of a visit was seen (v2)
+  const badgeSoon = beat.on({ store, topics: ['gifts', 'objects', 'players'], draw: renderBadge, priority: 4 }).soon;
+  ui.panels.on('badge', badgeSoon);
+  ui.panels.on('register', badgeSoon);
   store?.on?.('welcome', renderBadge);
   subs.add(() => renderBadge());                          // a turn to a phone layout moves Together into the book
   ui.panels.on('open', (n) => { if (n === 'menu') menuBtn.setAttribute('aria-expanded', 'true'); });
@@ -191,7 +200,7 @@ export function createLayout(S) {
     const me = st.players[store.pid];
     const now = typeof store.now === 'function' ? store.now() : Date.now();
     const stat = (cls, icon, value, words, label, open) => h(`button.m-stat.${cls}`, { type: 'button', 'aria-label': label, on: { click: open } },
-      icon, h('b', value), h('span', words));
+      icon, h('span.m-stat-txt', h('b', value), h('span', words)));
     const img = (src) => h('img.ic', { src, alt: '', width: 28, height: 28, draggable: 'false' });
     const rows = [
       stat('m-hearts', img(assetUrl('/assets/icons/hearts.png')), fmt(me?.hearts || 0), tn('social.menu.hearts', me?.hearts || 0),
@@ -217,13 +226,15 @@ export function createLayout(S) {
     // dock's own word there ("Книжка" / "Farm book"); the query is the panels' phone-title one (kit.phoneTitle)
     get title() { return globalThis.matchMedia?.('(max-width: 520px), (max-height: 500px)').matches ? t('dock.book.btn') : t('dock.book.title'); },
     size: 'card',
+    lends: true,                                             // the HUD's own buttons: home the moment it closes (ui/index.js)
     topics: ['players', 'inventory', 'barn', 'wallet', 'objects'],
     mount(body, ctx) {
       const phone = matches(LAYOUT_Q.phone);
       const placed = [];                  // [{ el, parent, next }] the HUD nodes this sheet borrowed
       const take = (el, into) => { placed.push({ el, parent: el.parentNode, next: el.nextSibling }); into.append(el); };
       const sec = (key, title, ...kids) => h(`section.m-sec.m-sec--${key}`, { dataset: { book: key } }, h('h3', title), ...kids);
-      const grids = Object.fromEntries(BOOK_GROUPS.map((g) => [g, h('div.m-places', { role: 'group' })]));
+      const pages = [...new Set(BOOK_GROUPS.map(bookPageOf))];
+      const grids = Object.fromEntries(pages.map((g) => [g, h('div.m-places', { role: 'group' })]));
       body.classList.add('m-menu', 'farm-book');
       const minis = document.querySelector('.dock-minis');
       const stats = h('div.m-stats-slot', statsRow());
@@ -231,25 +242,24 @@ export function createLayout(S) {
       const partner = st ? Object.keys(st.players).some((p) => p !== store.pid) : false;
       function distribute() {
         for (const g of Object.values(grids)) g.replaceChildren();
-        for (const b of [...(minis?.children ?? [])]) take(b, grids[bookGroupOf(b.dataset?.dock)]);
+        for (const b of [...(minis?.children ?? [])]) take(b, grids[bookPageOf(bookGroupOf(b.dataset?.dock))]);
         // Your look sits in the same row as the places that are yours (a grid of its own stacked them one per row)
         if (!phone && look) grids.you.append(look);
+        if (settings) grids.you.append(settings);
         for (const [key, g] of Object.entries(grids)) {
           const sec0 = g.closest?.('section');
           sec0?.toggleAttribute?.('hidden', key !== 'you' && !g.children.length);
-          // a group of one or two places shares its row with its neighbour (one screen on an iPhone 13: S3)
-          if (sec0?.dataset) sec0.dataset.n = String(g.children.length);
         }
       }
       // You: the numbers, then the places that are yours, then Your look (desktop: Settings has it too)
       const look = ui.panels.has('avatar') ? tile('smile', t('hud.edge.look'), { tile: 'look' }, () => { ctx.close(); ui.panels.open('avatar'); }) : null;
+      const settings = phone ? tile('gear', t('game.key.settings'), { tile: 'settings' }, () => { ctx.close(); ui.panels.open('settings'); }) : null;
       const sections = [
         sec('week', t('dock.book.week'), grids.week),
-        sec('animals', t('dock.book.animals'), grids.animals),
-        sec('village', t('dock.book.village'), grids.village),
+        sec('farm', t('v2-yard.book.farm'), grids.farm),
         sec('you', t('dock.book.you'), stats, grids.you),
       ];
-      // phones: Together (with a partner: the together buttons; before one on a multi-farm host: the invite) and Settings
+      // phones: Together (with a partner: the together buttons; before one on a multi-farm host: the invite)
       const social = document.getElementById('social');
       if (phone) {
         if (partner && social) {
@@ -262,14 +272,14 @@ export function createLayout(S) {
           sections.push(sec('together', t('dock.book.together'), h('div.m-tiles',
             tile('letter', t('social.menu.invite'), { invite: 'open' }, () => { ctx.close(); S.invite.open(); }, t('multi.invite.title')))));
         }
-        sections.push(sec('settings', t('game.key.settings'), h('div.m-tiles',
-          tile('gear', t('game.key.settings'), { tile: 'settings' }, () => { ctx.close(); ui.panels.open('settings'); }))));
       }
-      body.append(...sections.filter(Boolean));
+      const today = h('div.m-today-slot', ui.today?.card(ctx.close) || null);   // what is ready today comes first
+      // version 2's line last: on top it pushed Settings under the home bar
+      body.append(...[today, S.news?.strip(ctx.close), ...sections, S.news?.v2strip?.(ctx.close)].filter(Boolean));
       distribute();
       fitCaptions(body);
       // ui.farmBook.open(section): that group comes into view (the drip's "Show me", the gift intro)
-      const want = ctx.args?.section ? body.querySelector(`[data-book="${ctx.args.section}"]`) : null;
+      const want = ctx.args?.section ? body.querySelector(`[data-book="${bookPageOf(ctx.args.section)}"]`) : null;
       if (want) setTimeout(() => want.scrollIntoView?.({ block: 'start' }), 60);
       // a tap on a place or a together button closes the sheet FIRST (capture phase), then the button's own handler runs
       // with it back home on the HUD: the chat line, the emote wheel and a panel all open over the farm
@@ -280,7 +290,7 @@ export function createLayout(S) {
       };
       body.addEventListener('click', onClick, true);
       const api = {
-        update() { stats.replaceChildren(statsRow() || ''); },
+        update() { stats.replaceChildren(statsRow() || ''); today.replaceChildren(ui.today?.card(ctx.close) || ''); },
         /** hud.js re-drew the small dock (a place opened or closed) while the sheet is open: lay it out again. */
         rebuild() { distribute(); fitCaptions(body); },
         destroy() {
@@ -329,6 +339,7 @@ export function createLayout(S) {
     get mode() { return mode; },
     is: (name) => matches(LAYOUT_Q[name]),
     menuButton: menuBtn,
+    renderBadge,
     bookChanged() { book?.rebuild(); },
     /**
      * How much of the screen the HUD covers at each edge on a phone or tablet ({ top, right, bottom, left } in CSS px,
@@ -343,10 +354,11 @@ export function createLayout(S) {
       const bar = rectOf('#toolbar');
       const edge = rectOf('.hud-right');
       const right = edge ? W - edge.left : 0;
-      if (mode === 'phone-land') return { top: Math.round(top), right: Math.round(right), bottom: 0, left: Math.round(bar ? bar.right : 0) };
+      const side = edge ? { side: [Math.round(edge.top), Math.round(edge.bottom)] } : {};       // the button column's height: names keep clear of it
+      if (mode === 'phone-land') return { top: Math.round(top), right: Math.round(right), bottom: 0, left: Math.round(bar ? bar.right : 0), ...side };
       const coach = rectOf('#coach-slot .coach');
       const bottom = H - Math.min(bar ? bar.top : H, coach ? coach.top : H);
-      return { top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom), left: 0 };
+      return { top: Math.round(top), right: Math.round(right), bottom: Math.round(bottom), left: 0, ...side };
     },
     on(fn) { subs.add(fn); return () => subs.delete(fn); },
   };

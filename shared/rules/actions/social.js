@@ -13,7 +13,7 @@
 import { ERR } from '../../net/protocol.js';
 import { V } from '../schema.js';
 import { CONTENT, COOP, DRIP_FEED, TUTORIAL, STORY_BEATS, SAFETY, isLive, levelFromXp, animalOf } from '../../content/index.js';
-import { BRUSH_TIP_PLOTS } from '../../content/features.js';
+import { BRUSH_TIP_PLOTS, V2_SINCE } from '../../content/features.js';
 import { coachRetired } from './tutorial.js';
 import { playerIds } from '../coop.js';
 import { inWorld } from '../grid.js';
@@ -157,6 +157,14 @@ export function unseenLevels(state, pid) {
  */
 export const newsFarm = (state) => state.farm.coop?.born === undefined && levelFromXp(state.farm.xp) >= 5;
 
+/**
+ * Did this farmer play before version 2 (so "New in version 2" is news to them)? By the day they joined, and at level 2 or
+ * more: a farm that never got past its first wheat learns it all from Grandma.
+ */
+export const knewV1 = (state, pid) => (state.players[pid]?.joinedAt ?? Infinity) < V2_SINCE && levelFromXp(state.farm.xp) >= 2;
+/** The same, and not yet seen: the Farm book keeps offering it until then. */
+export const v2NewsDue = (state, pid) => Boolean(state.players[pid]?.seen) && knewV1(state, pid) && !state.players[pid].seen.cards.new_2_0;
+
 /** A bigger sickle (a brush upgrade of the Sickle) the farm has unlocked and not bought. */
 function sickleToBuy(state) {
   const L = levelFromXp(state.farm.xp);
@@ -185,6 +193,7 @@ function cardReady(state, pid, f, opts) {
   if (PARTNER_CARDS.has(f.id) && playerIds(state).length < 2) return false;
   switch (f.drip) {
     case 'news': return newsFarm(state);
+    case 'v2': return knewV1(state, pid);
     case 'gift': return !newsFarm(state) && playerIds(state).length >= 2;
     case 'harvey': return opts.helper === true && coachRetired(state, pid);
     // QA r2 F2-06 (fe#6): the brush tip comes to a pre-1.0 farm too: the brushes are new to those farmers as well
@@ -215,6 +224,8 @@ function cardReady(state, pid, f, opts) {
 export function nextSystemCard(state, pid, opts = {}) {
   const p = state.players[pid];
   if (!p || !p.seen || !p.play) return null;
+  // version 2: what changed under a returning farmer's hands comes before everything else, whenever the last card was
+  if (v2NewsDue(state, pid)) return 'new_2_0';
   const L = levelFromXp(state.farm.xp);
   const gapMin = Math.floor(DRIP_FEED.minGapMs / 60_000);
   const anySeen = Object.keys(p.seen.cards).length > 0;

@@ -1,16 +1,15 @@
 // Agent lane test helpers: a HarnessCtx stand-in (auth, dirs, pushes, telemetry) with a small fake of the mods lane's
 // API (validate / preview / stage / apply / files / catalog), so the agent lane is tested alone (harness contract §7:
 // "until a lane's factory exists ... every lane can test alone").
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { agentConfig } from '../../server/agent/config.js';
+import { scratchDir } from '../../tools/scratch-dir.mjs';
 
 export const CROP_LADDER = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 960, 1440];
 
-/** A scratch dir under TMPDIR (the lane runs with TMPDIR in .scratch/hh-agent/tmp). */
+/** A scratch dir under TMPDIR (the lane runs with TMPDIR in .scratch/hh-agent/tmp), gone with the test process. */
 export function tmpRoot(name = 'agent') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `hh-${name}-`));
+  return scratchDir(`hh-${name}-`);
 }
 
 /** A logger that keeps every line (tests assert that no secret ever reaches a log). */

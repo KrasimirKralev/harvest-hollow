@@ -2,7 +2,7 @@
 // album finds). Deterministic, no DOM, no sleeps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pondPose, climbPose, perchY, separate, beePose, pathPose, WANDER_MS } from '../public/js/render/animals-view.js';
+import { pondPose, climbPose, perchY, beePose, pathPose, WANDER_MS } from '../public/js/render/animals-view.js';
 import { PET, petGoal, trailPoint, seatOf, SEAT_HIPS } from '../public/js/render/avatars-view.js';
 import { medalFamily, MEDAL_COLORS, itemName } from '../public/js/render/fx.js';
 import { CONTENT } from '../shared/content/index.js';
@@ -45,20 +45,7 @@ test('goats: some segments end on a perch, and perchY lifts them onto it', () =>
   assert.ok(!still.walking && still.x === 1 && still.z === 2, 'a path to where it stands: standing');
 });
 
-test('pens: animals are pushed apart, out of the obstacles, and kept inside the yard', () => {
-  const list = [{ x: 2, z: 2, r: 0.5 }, { x: 2.1, z: 2, r: 0.5 }, { x: 2, z: 2.05, r: 0.4 }];
-  separate(list, [{ x: 4, z: 4, r: 1 }], [0, 0, 6, 6], 8);
-  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-    const d = Math.hypot(list[i].x - list[j].x, list[i].z - list[j].z);
-    assert.ok(d > (list[i].r + list[j].r) * 0.9, `animals ${i} and ${j} apart (${d.toFixed(2)})`);
-  }
-  const shy = separate([{ x: 4.1, z: 4, r: 0.5 }], [{ x: 4, z: 4, r: 1 }]);
-  assert.ok(Math.hypot(shy[0].x - 4, shy[0].z - 4) >= 1.3 - 1e-9, 'out of the trough / hive circle');
-  const free = separate([{ x: 4.1, z: 4, r: 0.5, free: true }], [{ x: 4, z: 4, r: 1 }]);
-  assert.ok(Math.abs(free[0].x - 4.1) < 1e-9, 'a climbing goat may stand on the obstacle');
-  const kept = separate([{ x: -3, z: 9, r: 0.5 }], [], [0, 0, 6, 6]);
-  assert.ok(kept[0].x >= 0.25 && kept[0].z <= 5.75, 'inside the yard');
-});
+// (pens: the spacing moved to render/herd.js in version 2, test/life.herd.test.js)
 
 test('bees: the swarm loops close round its hive, foragers shuttle to the flowers and back', () => {
   const hive = { x: 0, y: 0.6, z: 0 };

@@ -10,6 +10,7 @@ import { WebSocketServer } from 'ws';
 import { loadConfig, ConfigError } from './config.js';
 import { ServerClock } from './clock.js';
 import { Persist } from './persist.js';
+import { RULES_VERSION } from '../shared/rules/version.js';
 import { Engine } from './engine.js';
 import { Sessions } from './sessions.js';
 import { Presence } from './presence.js';
@@ -34,6 +35,33 @@ export const EXIT_REFUSED = 78;
 export class BootRefused extends Error {}
 
 /**
+ * v2: other people's farms depend on the way back. Before this build's rules touch a farm for the first time its files
+ * are kept as they are (persist.keepPreRules: backups/pre-rules-v<R>/); a farm whose copy cannot be made is NOT opened,
+ * so nothing of it changes, and it opens by itself once there is room again. The same in single mode (the boot is
+ * refused, exit 78), for a farm of the multi-farm host (that farm is unavailable, the host and the others go on) and in
+ * a modded farm's worker.
+ */
+export function keepBeforeRules(persist, log) {
+  if (persist.preRules !== undefined) return persist.preRules;      // done, and said, by openFarm()
+  let kept;
+  try {
+    kept = persist.keepPreRules(RULES_VERSION);
+  } catch (err) {
+    const why = `${err.code ? `${err.code}: ` : ''}${err.message}`;
+    log.error(`THE FARM WAS NOT OPENED: no copy of it could be made before the move to rules ${RULES_VERSION} (${why}). `
+      + 'Its files are unchanged. Free some disk space (or fix the disk), then start it again.', { dir: persist.dir });
+    throw new BootRefused(`the farm in ${persist.dir} was not opened: keeping a copy of it before the move to rules `
+      + `${RULES_VERSION} failed (${why}). Nothing was changed. Free some disk space, then start again.`);
+  }
+  if (kept && kept.made) {
+    log.warn(`this farm moves from rules ${kept.from ?? '15 or older'} to ${RULES_VERSION}: its files as they were are kept for good in ${kept.dir}`);
+  } else if (kept) {
+    log.info(`the copy of this farm from before rules ${RULES_VERSION} is there already (${kept.dir})`);
+  }
+  return kept;
+}
+
+/**
  * Load (or create) the farm and replay the journal. Exported for the persistence tests.
  *
  * - A missing farm.json with backups present recovers from the newest backup plus the journal archive (exact).
@@ -50,9 +78,11 @@ export class BootRefused extends Error {}
  *   (HH_TZ is set): moving the zone can move the farm day, so a machine-zone change (a laptop moved, a container
  *   with UTC) must never do it silently (SV-04).
  * - `togetherPaidMin`: the together minutes the replayed lines handed out (Together restores the rest, SV-07).
+ * - `wall`: the wall clock (v2, for tests that boot a save at its own date; default Date.now).
  */
 export function loadFarm(persist, { dev = false, log = console, tz = DEFAULT_TZ, tzExplicit = true, replayAnyway = false,
-  replay = null } = {}) {
+  replay = null, wall = Date.now } = {}) {
+  keepBeforeRules(persist, log);                 // before load(): it may already move a corrupt save aside
   const { snapshot, lines, warnings, source } = persist.load();
   for (const w of warnings) log.warn(`persist: ${w}`);
   if (!snapshot && lines.length) {
@@ -69,7 +99,7 @@ export function loadFarm(persist, { dev = false, log = console, tz = DEFAULT_TZ,
   }
   let state;
   let server;
-  const wallNow = Date.now();
+  const wallNow = wall();
   // A save from before the farm had a zone (schema 1) takes this machine's (or HH_TZ's) zone once, below.
   const savedTz = snapshot && snapshot.state && snapshot.state.meta && typeof snapshot.state.meta.tz === 'string' ? snapshot.state.meta.tz : null;
   if (snapshot) {
@@ -88,7 +118,7 @@ export function loadFarm(persist, { dev = false, log = console, tz = DEFAULT_TZ,
     log.info('a new farm was created');
   }
   server = { clock: { lastNow: 0, devOffset: 0 }, clients: {}, auth: {}, ...server };
-  const clock = new ServerClock(server.clock, { dev, log });
+  const clock = new ServerClock(server.clock, { dev, log, wall });
   if (snapshot) {
     const filled = backfill(state, { now: clock.now(), tz });
     if (filled.length) log.warn(`backfilled ${filled.length} field(s) a newer build added: ${filled.join(', ')}`);
@@ -165,6 +195,8 @@ export function loadFarm(persist, { dev = false, log = console, tz = DEFAULT_TZ,
 export async function openFarm(cfg, { log, dir = cfg.dataDir, perf = null, staticFiles = null, persistOpts = {},
   makeSessions = (o) => new Sessions(o), harnessDir = null }) {
   const persist = new Persist(dir, { log, ...persistOpts });
+  keepBeforeRules(persist, log);                 // first of all: the mod below may be rebuilt for this build's content
+  persist.pruneIncidents();
   let modBoot = null;
   if (harnessDir) {
     const { ModStore } = await import('./mods/store.js');
@@ -177,12 +209,12 @@ export async function openFarm(cfg, { log, dir = cfg.dataDir, perf = null, stati
     modBoot.replay.after();                        // migrations, backfills and the state check see the farm's content
   }
   const { engine, clock, replayed, server: sidecar, togetherPaidMin } = loadFarm(persist, { dev: cfg.dev, log, tz: cfg.tz,
-    tzExplicit: cfg.tzExplicit !== false, replayAnyway: cfg.replayAnyway, replay: modBoot ? modBoot.replay : null });
+    tzExplicit: cfg.tzExplicit !== false, replayAnyway: cfg.replayAnyway, replay: modBoot ? modBoot.replay : null, wall: cfg.wall ?? Date.now });
   engine.journal = persist;
   engine.incident = (name, data) => persist.incident(name, data);
   persist.openJournal();
   const hh = { cfg, log, persist, engine, clock, parse: parseClientMessage, startedAt: Date.now(), perf: perf ?? new Perf() };
-  hh.static = staticFiles ?? new StaticFiles({ root: cfg.root, log });   // BUILD_HASH: the game files this server serves
+  hh.static = staticFiles ?? new StaticFiles({ root: cfg.root, log, bundle: cfg.bundle === true });   // BUILD_HASH: the game files this server serves
   // a farmer appears on the farmhouse porch wherever the couple moved the farmhouse (owner rule 2026-10-04)
   hh.presence = new Presence(clock, (msg) => hh.sessions.presenceOut(msg), { spawnOf: (pid) => spawnAt(engine.state, pid) });
   // Together time not paid before the last snapshot, minus what the replayed lines paid since (SV-07).
@@ -203,6 +235,7 @@ export async function openFarm(cfg, { log, dir = cfg.dataDir, perf = null, stati
     if (modBoot.act.overlay) log.info(`the farm's mod is on (version ${modBoot.act.overlay.n}${modBoot.act.suspended ? ', paused' : ''})`);
   }
   engine.facts = hh.together;
+  clock.idle = () => hh.sessions.onlinePids().length === 0;   // an absorbed clock step is paid back while nobody plays
   engine.onDelta = (d) => hh.sessions.broadcast(d);
   engine.onCommit = () => hh.scheduler.requestArm();
   if (replayed) log.info(`replayed ${replayed} journal line(s); farm at v${engine.v}`);
@@ -289,10 +322,11 @@ export async function startServer(cfg = loadConfig()) {
   }
   const port = server.address().port;
   hh.harness?.listening(port);
-
+  const stopWarm = cfg.bundle ? hh.static.warm() : null;      // production: the brotli bodies of the first visit
   let closing = null;
   const close = () => {
     closing ??= (async () => {
+      stopWarm?.();
       stopFarm(hh);
       wss.close();
       server.closeAllConnections?.();

@@ -14,7 +14,7 @@
 //   badgeSize(viewDist, scale = 1) -> metres   screen-stable size (pure, tested): ~58 px at every zoom
 //     (RD-09: 0.035 of the view distance, clamped to 0.43..2.5 m; ivory #F3E6C8 bubbles)
 import * as THREE from 'three';
-import { iconUrl } from './icons.js';
+import { setIcon } from './icons.js';
 import { WORLD } from './world-uniforms.js';
 import { retryDelay, onWake } from './models.js';
 
@@ -79,7 +79,7 @@ export function createBadges(layer) {
       const t = setTimeout(() => { iconTimers.delete(icon); if (images.get(icon) === img) loadIcon(icon); }, retryDelay(n - 1));
       iconTimers.set(icon, t);
     };
-    img.src = iconUrl(icon, 128);
+    setIcon(img, icon, 128);
     images.set(icon, img);
   }
   onWake(() => {

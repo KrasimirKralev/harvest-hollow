@@ -14,6 +14,8 @@
 //   'bool'                    true or false
 //   ['list', spec, max]       array of 1..max DISTINCT values, each valid for `spec` (drag strokes: object ids;
 //                             wave 1, additive). Order is kept: batch actions apply targets in stroke order.
+//   ['null', spec]            null, or a value valid for `spec` ("clear it"; version 2, additive)
+//   ['any', a, b, ...]        the first of these specs that accepts it (v2: `sweep`'s crop, an id or 'same')
 //   { opt: spec }             optional argument: may be absent, validated by `spec` when present
 //
 // parseArgs() returns a NEW plain object holding only schema keys, or null when any argument is missing,
@@ -37,6 +39,8 @@ export const V = Object.freeze({
   int: (lo, hi) => ['int', lo, hi],
   text: (max) => ['text', max],
   oneOf: (...values) => ['enum', ...values],
+  orNull: (spec) => ['null', spec],
+  any: (...specs) => ['any', ...specs],
   opt: (spec) => ({ opt: spec }),
 });
 
@@ -68,6 +72,7 @@ export function check(spec, val) {
   if (Array.isArray(spec)) {
     const [kind, a, b] = spec;
     switch (kind) {
+      case 'null': return val === null ? { ok: true, v: null } : check(a, val);
       case 'content': return typeof val === 'string' && lookup(a, val) !== undefined ? { ok: true, v: val } : bad;
       case 'int': return isInt(val, a, b) ? { ok: true, v: val } : bad;
       case 'text': {
@@ -88,6 +93,10 @@ export function check(spec, val) {
         // a text the eye can see (shared/net/text.js hasVisible: a letter, digit, symbol or punctuation mark that is not
         // one of the blank ones, the Hangul fillers and the braille blank; QA r2 I2-02)
         return s.length >= 1 && s.length <= a && hasVisible(s) ? { ok: true, v: s } : bad;
+      }
+      case 'any': {
+        for (const s of spec.slice(1)) { const r = check(s, val); if (r.ok) return r; }
+        return bad;
       }
       case 'enum': return typeof val === 'string' && spec.slice(1).includes(val) ? { ok: true, v: val } : bad;
       case 'list': {
@@ -149,14 +158,16 @@ export function assertSchema(schema) {
     const s = spec !== null && typeof spec === 'object' && !Array.isArray(spec) && 'opt' in spec ? spec.opt : spec;
     if (typeof s === 'string') check(s, undefined);
     else if (Array.isArray(s)) {
-      if (!['content', 'int', 'text', 'enum', 'list'].includes(s[0])) {
+      if (!['content', 'int', 'text', 'enum', 'list', 'null', 'any'].includes(s[0])) {
         throw new Error(`schema: unknown validator ${s[0]}`);
       }
+      if (s[0] === 'null') { assertSchema({ value: s[1] }); continue; }
       if (s[0] === 'list') {
         if (!(Number.isSafeInteger(s[2]) && s[2] > 0)) throw new Error(`schema: bad list max ${s[2]}`);
         assertSchema({ item: s[1] });
         continue;
       }
+      if (s[0] === 'any') { for (const one of s.slice(1)) assertSchema({ item: one }); continue; }
       // V.int(5) (a missing hi) would silently reject everything
       if (s[0] === 'int' && !(Number.isSafeInteger(s[1]) && Number.isSafeInteger(s[2]) && s[1] <= s[2])) {
         throw new Error(`schema: bad int bounds ${s[1]}..${s[2]}`);

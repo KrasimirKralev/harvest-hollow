@@ -1,0 +1,1 @@
+var t="https://github.com/KrasimirKralev/harvest-hollow",o=`${t}/discussions/categories/ideas`,s=`${t}#quick-start`,r="/privacy",c=`${t}/blob/main/PRIVACY.md`;export{t as a,o as b,s as c,r as d,c as e};

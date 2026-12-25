@@ -1,1075 +1,1117 @@
 {
  "version": 1,
- "hash": "d4fe4bf650",
+ "hash": "e2dcd2e0e4",
  "units": "metres; 1 tile = 2 m; origin = footprint centre on the ground; +Z forward",
  "files": {
   "animals/alpaca.glb": {
-   "bytes": 535792
+   "bytes": 311120
   },
   "animals/bee.glb": {
-   "bytes": 7868
+   "bytes": 6724
   },
   "animals/bison-w5.glb": {
-   "bytes": 665664
+   "bytes": 288176
   },
   "animals/cat-black.glb": {
-   "bytes": 72256
+   "bytes": 58732
   },
   "animals/cat-white.glb": {
-   "bytes": 72248
+   "bytes": 58724
   },
   "animals/cat.glb": {
-   "bytes": 72224
+   "bytes": 58700
   },
   "animals/chicken.glb": {
-   "bytes": 35324
+   "bytes": 30900
   },
   "animals/cow.glb": {
-   "bytes": 642180
+   "bytes": 268524
   },
   "animals/dog-husky.glb": {
-   "bytes": 626976
+   "bytes": 199000
   },
   "animals/dog-shepherd.glb": {
-   "bytes": 672328
+   "bytes": 218964
   },
   "animals/dog.glb": {
-   "bytes": 591300
+   "bytes": 193736
   },
   "animals/duck.glb": {
-   "bytes": 22952
+   "bytes": 19116
   },
   "animals/goat.glb": {
-   "bytes": 700392
+   "bytes": 265756
   },
   "animals/horse.glb": {
-   "bytes": 696812
+   "bytes": 266768
   },
   "animals/pig.glb": {
-   "bytes": 74196
+   "bytes": 62936
   },
   "animals/quail-w5.glb": {
-   "bytes": 23112
+   "bytes": 19272
   },
   "animals/rabbit.glb": {
-   "bytes": 25100
+   "bytes": 20076
   },
   "animals/sheep.glb": {
-   "bytes": 150696
+   "bytes": 123448
   },
   "avatars/farmer_a.glb": {
-   "bytes": 668152
+   "bytes": 167892
   },
   "avatars/farmer_b.glb": {
-   "bytes": 679328
+   "bytes": 167872
   },
   "avatars/grandma.glb": {
-   "bytes": 748592
+   "bytes": 219900
   },
   "buildings/bakery.glb": {
-   "bytes": 148248
+   "bytes": 126840
   },
   "buildings/barn.glb": {
-   "bytes": 330632
+   "bytes": 245504
   },
   "buildings/chandlery.glb": {
-   "bytes": 182076
+   "bytes": 149804
   },
   "buildings/chocolatier.glb": {
-   "bytes": 83024
+   "bytes": 69368
   },
   "buildings/compost_bin.glb": {
-   "bytes": 20220
+   "bytes": 7884
   },
   "buildings/dairy.glb": {
-   "bytes": 182312
+   "bytes": 151912
   },
   "buildings/farmhouse-1.glb": {
-   "bytes": 111712
+   "bytes": 95860
   },
   "buildings/farmhouse-2.glb": {
-   "bytes": 124660
+   "bytes": 106952
   },
   "buildings/farmhouse-3.glb": {
-   "bytes": 143776
+   "bytes": 122768
   },
   "buildings/farmhouse.glb": {
-   "bytes": 88092
+   "bytes": 77208
   },
   "buildings/feed_mill.glb": {
-   "bytes": 71904
+   "bytes": 62012
   },
   "buildings/greenhouse.glb": {
-   "bytes": 29684
+   "bytes": 24916
   },
   "buildings/juice_press.glb": {
-   "bytes": 34768
+   "bytes": 11852
   },
   "buildings/kitchen.glb": {
-   "bytes": 163924
+   "bytes": 136236
   },
   "buildings/mailbox.glb": {
-   "bytes": 8576
+   "bytes": 4104
   },
   "buildings/market_stand-1.glb": {
-   "bytes": 77224
+   "bytes": 65172
   },
   "buildings/market_stand-2.glb": {
-   "bytes": 106000
+   "bytes": 87600
   },
   "buildings/market_stand-3.glb": {
-   "bytes": 128304
+   "bytes": 105320
   },
   "buildings/market_stand.glb": {
-   "bytes": 106868
+   "bytes": 32748
   },
   "buildings/mill.glb": {
-   "bytes": 188672
+   "bytes": 156644
   },
   "buildings/oil_press.glb": {
-   "bytes": 138608
+   "bytes": 111300
   },
   "buildings/order_board.glb": {
-   "bytes": 9776
+   "bytes": 4588
   },
   "buildings/packing.glb": {
-   "bytes": 111076
+   "bytes": 90316
   },
   "buildings/pie_oven.glb": {
-   "bytes": 85684
+   "bytes": 70016
   },
   "buildings/preserves.glb": {
-   "bytes": 138392
+   "bytes": 117256
   },
   "buildings/sawmill.glb": {
-   "bytes": 116732
+   "bytes": 98824
   },
   "buildings/sewing.glb": {
-   "bytes": 75148
+   "bytes": 24940
   },
   "buildings/spice_mill-w5.glb": {
-   "bytes": 109660
+   "bytes": 88992
   },
   "buildings/sugar_shack.glb": {
-   "bytes": 76984
+   "bytes": 65024
   },
   "buildings/weaver.glb": {
-   "bytes": 140104
+   "bytes": 115372
   },
   "buildings/well-1.glb": {
-   "bytes": 22516
+   "bytes": 18884
   },
   "buildings/well-2.glb": {
-   "bytes": 25332
+   "bytes": 21140
   },
   "buildings/well-3.glb": {
-   "bytes": 30808
+   "bytes": 25772
   },
   "buildings/well.glb": {
-   "bytes": 37172
+   "bytes": 13300
   },
   "crops/blueberry.glb": {
-   "bytes": 40972
+   "bytes": 52112
   },
   "crops/cabbage.glb": {
-   "bytes": 49840
+   "bytes": 42816
   },
   "crops/carrot.glb": {
-   "bytes": 36608
+   "bytes": 33024
   },
   "crops/chili-w5.glb": {
-   "bytes": 41932
+   "bytes": 36572
   },
   "crops/coffee.glb": {
-   "bytes": 45224
+   "bytes": 44772
   },
   "crops/corn.glb": {
-   "bytes": 41536
+   "bytes": 37064
   },
   "crops/cotton.glb": {
-   "bytes": 41176
+   "bytes": 48332
   },
   "crops/cumin-w5.glb": {
-   "bytes": 39376
+   "bytes": 34632
   },
   "crops/lavender.glb": {
-   "bytes": 52304
+   "bytes": 45744
   },
   "crops/oats.glb": {
-   "bytes": 50680
+   "bytes": 43600
   },
   "crops/onion.glb": {
-   "bytes": 37384
+   "bytes": 33016
   },
   "crops/paprika-w5.glb": {
-   "bytes": 40304
+   "bytes": 35120
   },
   "crops/pepper.glb": {
-   "bytes": 42740
+   "bytes": 36980
   },
   "crops/potato.glb": {
-   "bytes": 45632
+   "bytes": 40100
   },
   "crops/pumpkin.glb": {
-   "bytes": 31288
+   "bytes": 27860
   },
   "crops/raspberry.glb": {
-   "bytes": 45420
+   "bytes": 43620
   },
   "crops/rice.glb": {
-   "bytes": 42452
+   "bytes": 37012
   },
   "crops/rose.glb": {
-   "bytes": 38388
+   "bytes": 41276
   },
   "crops/savory-w5.glb": {
-   "bytes": 53676
+   "bytes": 46536
   },
   "crops/strawberry.glb": {
-   "bytes": 40200
+   "bytes": 35152
   },
   "crops/sugarcane.glb": {
-   "bytes": 54392
+   "bytes": 48128
   },
   "crops/sunflower.glb": {
-   "bytes": 39824
+   "bytes": 36868
   },
   "crops/tomato.glb": {
-   "bytes": 44804
+   "bytes": 38624
   },
   "crops/watermelon.glb": {
-   "bytes": 39404
+   "bytes": 26032
   },
   "crops/wheat.glb": {
-   "bytes": 51636
+   "bytes": 45668
   },
   "debris/debris.glb": {
-   "bytes": 35496
+   "bytes": 31564
   },
   "decor/arbor_of_lights.glb": {
-   "bytes": 136788
+   "bytes": 105568
   },
   "decor/bandstand_souvenir.glb": {
-   "bytes": 14200
+   "bytes": 12064
   },
   "decor/bath_house.glb": {
-   "bytes": 95476
+   "bytes": 76868
   },
   "decor/beehive_skep.glb": {
-   "bytes": 3756
+   "bytes": 3564
   },
   "decor/bench_swing-1.glb": {
-   "bytes": 11324
+   "bytes": 9840
   },
   "decor/bench_swing-2.glb": {
-   "bytes": 17500
+   "bytes": 14940
   },
   "decor/bench_swing-3.glb": {
-   "bytes": 32464
+   "bytes": 26408
   },
   "decor/bench_swing.glb": {
-   "bytes": 8132
+   "bytes": 7368
   },
   "decor/bird_bath.glb": {
-   "bytes": 9432
+   "bytes": 8144
   },
   "decor/bird_feeder.glb": {
-   "bytes": 5420
+   "bytes": 4904
   },
   "decor/boathouse_souvenir.glb": {
-   "bytes": 12212
+   "bytes": 10700
   },
   "decor/bunting.glb": {
-   "bytes": 4856
+   "bytes": 4536
   },
   "decor/butterflies_display.glb": {
-   "bytes": 11088
+   "bytes": 9488
   },
   "decor/buttons_display.glb": {
-   "bytes": 8392
+   "bytes": 7492
   },
   "decor/captains_lantern.glb": {
-   "bytes": 5400
+   "bytes": 4920
   },
   "decor/carousel.glb": {
-   "bytes": 147152
+   "bytes": 114784
   },
   "decor/cat_basket.glb": {
-   "bytes": 10076
+   "bytes": 8612
   },
   "decor/champion_banner.glb": {
-   "bytes": 18908
+   "bytes": 15852
   },
   "decor/chapel_souvenir.glb": {
-   "bytes": 14148
+   "bytes": 12096
   },
   "decor/cherry_blossom.glb": {
-   "bytes": 29324
+   "bytes": 25184
   },
   "decor/clock_square_souvenir.glb": {
-   "bytes": 14308
+   "bytes": 11996
   },
   "decor/clock_tower.glb": {
-   "bytes": 70428
+   "bytes": 58744
   },
   "decor/craft_hall_souvenir.glb": {
-   "bytes": 13464
+   "bytes": 11744
   },
   "decor/dirt_path.glb": {
-   "bytes": 12800
+   "bytes": 10488
   },
   "decor/dog_house.glb": {
-   "bytes": 22304
+   "bytes": 19012
   },
   "decor/duel_pennant.glb": {
-   "bytes": 4492
+   "bytes": 4168
   },
   "decor/fair_rosettes_display.glb": {
-   "bytes": 9972
-  },
-  "decor/fair_trophy.glb": {
-   "bytes": 9420
-  },
-  "decor/feathers_display.glb": {
-   "bytes": 5956
-  },
-  "decor/ferry_landing_souvenir.glb": {
-   "bytes": 16180
-  },
-  "decor/festival_arch_souvenir.glb": {
-   "bytes": 12372
-  },
-  "decor/fig_crate.glb": {
-   "bytes": 30668
-  },
-  "decor/flower_bed.glb": {
-   "bytes": 9384
-  },
-  "decor/flower_cart.glb": {
-   "bytes": 19860
-  },
-  "decor/flower_market_souvenir.glb": {
-   "bytes": 16120
-  },
-  "decor/flower_maze.glb": {
-   "bytes": 94004
-  },
-  "decor/fossils_display.glb": {
-   "bytes": 11004
-  },
-  "decor/fountain.glb": {
-   "bytes": 34720
-  },
-  "decor/garden_gnome.glb": {
-   "bytes": 6944
-  },
-  "decor/gazebo.glb": {
-   "bytes": 48980
-  },
-  "decor/giant_trophy.glb": {
-   "bytes": 9284
-  },
-  "decor/glasshouse_garden_souvenir.glb": {
-   "bytes": 15904
-  },
-  "decor/gold_scale.glb": {
-   "bytes": 4488
-  },
-  "decor/golden_cow_statue.glb": {
-   "bytes": 46200
-  },
-  "decor/golden_gate.glb": {
-   "bytes": 75344
-  },
-  "decor/golden_scarecrow.glb": {
-   "bytes": 10744
-  },
-  "decor/grand_windmill.glb": {
-   "bytes": 148716
-  },
-  "decor/grandma_rocker.glb": {
-   "bytes": 5852
-  },
-  "decor/greenhouse_frame.glb": {
-   "bytes": 2956
-  },
-  "decor/hamper_rosette.glb": {
-   "bytes": 5544
-  },
-  "decor/harbour_inn_souvenir.glb": {
-   "bytes": 15044
-  },
-  "decor/hay_bales.glb": {
-   "bytes": 6384
-  },
-  "decor/heart_arbor.glb": {
-   "bytes": 5252
-  },
-  "decor/heirloom_seeds_display.glb": {
-   "bytes": 9792
-  },
-  "decor/honey_jars_display.glb": {
-   "bytes": 10620
-  },
-  "decor/hot_air_balloon.glb": {
-   "bytes": 24408
-  },
-  "decor/jam_shelf.glb": {
-   "bytes": 18148
-  },
-  "decor/koi_pond.glb": {
-   "bytes": 94332
-  },
-  "decor/lantern.glb": {
-   "bytes": 3404
-  },
-  "decor/legacy_statue.glb": {
-   "bytes": 30120
-  },
-  "decor/library_souvenir.glb": {
-   "bytes": 14144
-  },
-  "decor/lighthouse_souvenir.glb": {
-   "bytes": 15644
-  },
-  "decor/lost_tools_display.glb": {
-   "bytes": 6828
-  },
-  "decor/love_notes_display.glb": {
-   "bytes": 4080
-  },
-  "decor/lucky_horseshoe.glb": {
-   "bytes": 5956
-  },
-  "decor/mabel_stall.glb": {
-   "bytes": 3912
-  },
-  "decor/mastery_sign.glb": {
-   "bytes": 3312
-  },
-  "decor/mastery_sign_gold.glb": {
-   "bytes": 3284
-  },
-  "decor/melon_awning.glb": {
-   "bytes": 24176
-  },
-  "decor/milk_churn.glb": {
-   "bytes": 5660
-  },
-  "decor/millpond_bridge_souvenir.glb": {
-   "bytes": 15172
-  },
-  "decor/music_hall_souvenir.glb": {
-   "bytes": 14464
-  },
-  "decor/observatory_souvenir.glb": {
-   "bytes": 12336
-  },
-  "decor/old_coins_display.glb": {
-   "bytes": 7564
-  },
-  "decor/olive_jar.glb": {
-   "bytes": 22916
-  },
-  "decor/orangery.glb": {
-   "bytes": 131836
-  },
-  "decor/orchard_walk_souvenir.glb": {
-   "bytes": 151532
-  },
-  "decor/pavilion_souvenir.glb": {
-   "bytes": 15128
-  },
-  "decor/picket_fence.glb": {
-   "bytes": 10548
-  },
-  "decor/picnic_table.glb": {
-   "bytes": 12256
-  },
-  "decor/pig_mud_bath.glb": {
-   "bytes": 9452
-  },
-  "decor/pond_dock.glb": {
-   "bytes": 33552
-  },
-  "decor/pond_treasures_display.glb": {
-   "bytes": 9048
-  },
-  "decor/post_office_souvenir.glb": {
-   "bytes": 12928
-  },
-  "decor/pumpkin_lanterns.glb": {
-   "bytes": 9092
-  },
-  "decor/recipe_cards_display.glb": {
-   "bytes": 5864
-  },
-  "decor/relic-golden_sprinkler.glb": {
-   "bytes": 20388
-  },
-  "decor/relic-growth_totem.glb": {
-   "bytes": 16360
-  },
-  "decor/ribbon_rosette.glb": {
-   "bytes": 5544
-  },
-  "decor/ribbon_trophy.glb": {
-   "bytes": 7996
-  },
-  "decor/rope_coil.glb": {
-   "bytes": 15900
-  },
-  "decor/rose_arch.glb": {
-   "bytes": 27640
-  },
-  "decor/saddle_rack.glb": {
-   "bytes": 4512
-  },
-  "decor/scarecrow.glb": {
-   "bytes": 10732
-  },
-  "decor/schoolhouse_souvenir.glb": {
-   "bytes": 14424
-  },
-  "decor/season_pennant.glb": {
-   "bytes": 4484
-  },
-  "decor/season_trophy.glb": {
    "bytes": 8848
   },
-  "decor/ship_bell.glb": {
-   "bytes": 5692
+  "decor/fair_trophy.glb": {
+   "bytes": 8108
   },
-  "decor/silver_rosette.glb": {
-   "bytes": 5544
+  "decor/feathers_display.glb": {
+   "bytes": 5380
   },
-  "decor/skating_pond_souvenir.glb": {
-   "bytes": 17468
+  "decor/ferry_landing_souvenir.glb": {
+   "bytes": 13584
   },
-  "decor/snow_lantern.glb": {
-   "bytes": 5232
+  "decor/festival_arch_souvenir.glb": {
+   "bytes": 10560
   },
-  "decor/sprinkler.glb": {
-   "bytes": 4996
+  "decor/fig_crate.glb": {
+   "bytes": 25004
   },
-  "decor/star_lanterns.glb": {
-   "bytes": 8472
+  "decor/flower_bed.glb": {
+   "bytes": 8260
   },
-  "decor/statue_cow.glb": {
-   "bytes": 48296
+  "decor/flower_cart.glb": {
+   "bytes": 16596
   },
-  "decor/stone_well.glb": {
-   "bytes": 33900
+  "decor/flower_market_souvenir.glb": {
+   "bytes": 13436
   },
-  "decor/sunflower_planter.glb": {
-   "bytes": 5864
+  "decor/flower_maze.glb": {
+   "bytes": 75748
   },
-  "decor/sunset_bench-1.glb": {
-   "bytes": 14236
+  "decor/fossils_display.glb": {
+   "bytes": 8944
   },
-  "decor/sunset_bench-2.glb": {
-   "bytes": 20496
+  "decor/fountain.glb": {
+   "bytes": 27064
   },
-  "decor/sunset_bench-3.glb": {
-   "bytes": 35464
+  "decor/garden_gnome.glb": {
+   "bytes": 6064
   },
-  "decor/sunset_bench.glb": {
-   "bytes": 11092
+  "decor/gazebo.glb": {
+   "bytes": 41108
   },
-  "decor/tea_room_souvenir.glb": {
-   "bytes": 15464
+  "decor/giant_trophy.glb": {
+   "bytes": 7816
   },
-  "decor/topiary.glb": {
-   "bytes": 5796
+  "decor/glasshouse_garden_souvenir.glb": {
+   "bytes": 13276
   },
-  "decor/treehouse.glb": {
-   "bytes": 143824
+  "decor/gold_scale.glb": {
+   "bytes": 4176
   },
-  "decor/tulip_planter.glb": {
-   "bytes": 15648
+  "decor/golden_cow_statue.glb": {
+   "bytes": 36284
   },
-  "decor/village_bakery_souvenir.glb": {
-   "bytes": 15008
+  "decor/golden_gate.glb": {
+   "bytes": 60904
   },
-  "decor/village_carousel_souvenir.glb": {
-   "bytes": 15512
+  "decor/golden_scarecrow.glb": {
+   "bytes": 8980
   },
-  "decor/village_green_souvenir.glb": {
-   "bytes": 52004
+  "decor/grand_windmill.glb": {
+   "bytes": 119572
   },
-  "decor/watermill_souvenir.glb": {
-   "bytes": 14904
+  "decor/grandma_rocker.glb": {
+   "bytes": 5112
   },
-  "decor/wheelbarrow.glb": {
-   "bytes": 10920
+  "decor/greenhouse_frame.glb": {
+   "bytes": 2912
   },
-  "decor/wind_chime.glb": {
-   "bytes": 4788
+  "decor/hamper_rosette.glb": {
+   "bytes": 5120
   },
-  "decor/windmill_toy.glb": {
-   "bytes": 14508
+  "decor/harbour_inn_souvenir.glb": {
+   "bytes": 12632
   },
-  "furniture/armchair.glb": {
-   "bytes": 12360
+  "decor/hay_bales.glb": {
+   "bytes": 5712
   },
-  "furniture/bookcase.glb": {
-   "bytes": 37104
+  "decor/heart_arbor.glb": {
+   "bytes": 4736
   },
-  "furniture/braided_rug.glb": {
-   "bytes": 16900
+  "decor/heirloom_seeds_display.glb": {
+   "bytes": 8708
   },
-  "furniture/butter_churn.glb": {
-   "bytes": 6864
+  "decor/honey_jars_display.glb": {
+   "bytes": 9408
   },
-  "furniture/candle_stand.glb": {
-   "bytes": 7388
+  "decor/hot_air_balloon.glb": {
+   "bytes": 19708
   },
-  "furniture/couple_photo.glb": {
-   "bytes": 5884
+  "decor/jam_shelf.glb": {
+   "bytes": 15716
   },
-  "furniture/cuckoo_clock.glb": {
-   "bytes": 4476
+  "decor/koi_pond.glb": {
+   "bytes": 74744
   },
-  "furniture/daybed.glb": {
-   "bytes": 15164
+  "decor/lantern.glb": {
+   "bytes": 3296
   },
-  "furniture/dining_table.glb": {
-   "bytes": 37168
+  "decor/legacy_statue.glb": {
+   "bytes": 23772
   },
-  "furniture/dresser.glb": {
-   "bytes": 15388
+  "decor/library_souvenir.glb": {
+   "bytes": 12048
   },
-  "furniture/duet_table.glb": {
-   "bytes": 21716
+  "decor/lighthouse_souvenir.glb": {
+   "bytes": 12876
   },
-  "furniture/farmhouse_window.glb": {
-   "bytes": 8520
+  "decor/lost_tools_display.glb": {
+   "bytes": 6104
   },
-  "furniture/fern_pot.glb": {
-   "bytes": 6076
+  "decor/love_notes_display.glb": {
+   "bytes": 3916
   },
-  "furniture/fireplace.glb": {
-   "bytes": 10876
+  "decor/lucky_horseshoe.glb": {
+   "bytes": 5244
   },
-  "furniture/floor_lamp.glb": {
-   "bytes": 7044
+  "decor/mabel_stall.glb": {
+   "bytes": 3756
   },
-  "furniture/footstool.glb": {
-   "bytes": 12400
+  "decor/mastery_sign.glb": {
+   "bytes": 3240
   },
-  "furniture/gramophone.glb": {
-   "bytes": 5788
+  "decor/mastery_sign_gold.glb": {
+   "bytes": 3208
   },
-  "furniture/hall_runner.glb": {
-   "bytes": 6640
+  "decor/melon_awning.glb": {
+   "bytes": 20540
   },
-  "furniture/hazel_portrait.glb": {
-   "bytes": 7464
+  "decor/milk_churn.glb": {
+   "bytes": 5048
   },
-  "furniture/hope_chest.glb": {
-   "bytes": 4212
+  "decor/millpond_bridge_souvenir.glb": {
+   "bytes": 12952
   },
-  "furniture/keepsake_shelf.glb": {
-   "bytes": 17524
+  "decor/music_hall_souvenir.glb": {
+   "bytes": 12212
   },
-  "furniture/kitchen_hutch.glb": {
-   "bytes": 22368
+  "decor/observatory_souvenir.glb": {
+   "bytes": 10564
   },
-  "furniture/lemon_pot.glb": {
-   "bytes": 13096
+  "decor/old_coins_display.glb": {
+   "bytes": 6860
   },
-  "furniture/memory_frame.glb": {
-   "bytes": 3840
+  "decor/olive_jar.glb": {
+   "bytes": 18592
   },
-  "furniture/memory_wall.glb": {
-   "bytes": 10388
+  "decor/orangery.glb": {
+   "bytes": 105016
   },
-  "furniture/oval_mirror.glb": {
-   "bytes": 6120
+  "decor/orchard_walk_souvenir.glb": {
+   "bytes": 122268
   },
-  "furniture/pet_bed.glb": {
-   "bytes": 8192
+  "decor/pavilion_souvenir.glb": {
+   "bytes": 12956
   },
-  "furniture/piano.glb": {
-   "bytes": 16292
+  "decor/picket_fence.glb": {
+   "bytes": 10040
   },
-  "furniture/plate_rack.glb": {
-   "bytes": 11316
+  "decor/picnic_table.glb": {
+   "bytes": 10236
   },
-  "furniture/quilt_hanging.glb": {
-   "bytes": 9768
+  "decor/pig_mud_bath.glb": {
+   "bytes": 7864
   },
-  "furniture/rag_rug.glb": {
-   "bytes": 13696
+  "decor/pond_dock.glb": {
+   "bytes": 27652
   },
-  "furniture/range_stove.glb": {
-   "bytes": 10100
+  "decor/pond_treasures_display.glb": {
+   "bytes": 7828
   },
-  "furniture/ribbon_wall.glb": {
-   "bytes": 23188
+  "decor/post_office_souvenir.glb": {
+   "bytes": 11248
   },
-  "furniture/rocking_horse.glb": {
+  "decor/pumpkin_lanterns.glb": {
+   "bytes": 7940
+  },
+  "decor/recipe_cards_display.glb": {
+   "bytes": 5420
+  },
+  "decor/relic-golden_sprinkler.glb": {
+   "bytes": 17164
+  },
+  "decor/relic-growth_totem.glb": {
    "bytes": 13916
   },
-  "furniture/room.glb": {
-   "bytes": 30792
+  "decor/ribbon_rosette.glb": {
+   "bytes": 5120
   },
-  "furniture/side_table.glb": {
-   "bytes": 5684
+  "decor/ribbon_trophy.glb": {
+   "bytes": 6800
   },
-  "furniture/sofa.glb": {
-   "bytes": 12984
+  "decor/rope_coil.glb": {
+   "bytes": 13028
   },
-  "furniture/tea_trolley.glb": {
-   "bytes": 14240
+  "decor/rose_arch.glb": {
+   "bytes": 21864
   },
-  "furniture/valley_painting.glb": {
-   "bytes": 3984
+  "decor/saddle_rack.glb": {
+   "bytes": 4160
   },
-  "furniture/window_seat.glb": {
-   "bytes": 7044
+  "decor/scarecrow.glb": {
+   "bytes": 8968
   },
-  "furniture/writing_desk.glb": {
-   "bytes": 13272
+  "decor/schoolhouse_souvenir.glb": {
+   "bytes": 12388
   },
-  "giants/blueberry.glb": {
-   "bytes": 21416
+  "decor/season_pennant.glb": {
+   "bytes": 4276
   },
-  "giants/cabbage.glb": {
-   "bytes": 14872
+  "decor/season_trophy.glb": {
+   "bytes": 7548
   },
-  "giants/carrot.glb": {
-   "bytes": 14124
+  "decor/ship_bell.glb": {
+   "bytes": 5100
   },
-  "giants/chili-w5.glb": {
-   "bytes": 12528
+  "decor/silver_rosette.glb": {
+   "bytes": 5120
   },
-  "giants/coffee.glb": {
-   "bytes": 19484
+  "decor/skating_pond_souvenir.glb": {
+   "bytes": 14448
   },
-  "giants/corn.glb": {
-   "bytes": 13976
+  "decor/snow_lantern.glb": {
+   "bytes": 4708
   },
-  "giants/cotton.glb": {
-   "bytes": 25868
+  "decor/sprinkler.glb": {
+   "bytes": 4480
   },
-  "giants/cumin-w5.glb": {
-   "bytes": 38544
+  "decor/star_lanterns.glb": {
+   "bytes": 7636
   },
-  "giants/lavender.glb": {
-   "bytes": 20632
+  "decor/statue_cow.glb": {
+   "bytes": 38260
   },
-  "giants/oats.glb": {
-   "bytes": 37448
+  "decor/stone_well.glb": {
+   "bytes": 29020
   },
-  "giants/onion.glb": {
-   "bytes": 11540
+  "decor/sunflower_planter.glb": {
+   "bytes": 5668
   },
-  "giants/paprika-w5.glb": {
+  "decor/sunset_bench-1.glb": {
+   "bytes": 12224
+  },
+  "decor/sunset_bench-2.glb": {
+   "bytes": 17432
+  },
+  "decor/sunset_bench-3.glb": {
+   "bytes": 28908
+  },
+  "decor/sunset_bench.glb": {
+   "bytes": 9804
+  },
+  "decor/tea_room_souvenir.glb": {
+   "bytes": 12992
+  },
+  "decor/topiary.glb": {
+   "bytes": 5156
+  },
+  "decor/treehouse.glb": {
+   "bytes": 118616
+  },
+  "decor/tulip_planter.glb": {
+   "bytes": 13044
+  },
+  "decor/village_bakery_souvenir.glb": {
+   "bytes": 12756
+  },
+  "decor/village_carousel_souvenir.glb": {
+   "bytes": 13144
+  },
+  "decor/village_green_souvenir.glb": {
+   "bytes": 42484
+  },
+  "decor/watermill_souvenir.glb": {
+   "bytes": 12628
+  },
+  "decor/wheelbarrow.glb": {
+   "bytes": 9600
+  },
+  "decor/wind_chime.glb": {
+   "bytes": 4468
+  },
+  "decor/windmill_toy.glb": {
+   "bytes": 12772
+  },
+  "furniture/armchair.glb": {
+   "bytes": 10340
+  },
+  "furniture/bookcase.glb": {
+   "bytes": 33360
+  },
+  "furniture/braided_rug.glb": {
+   "bytes": 13828
+  },
+  "furniture/butter_churn.glb": {
+   "bytes": 6040
+  },
+  "furniture/candle_stand.glb": {
+   "bytes": 6416
+  },
+  "furniture/couple_photo.glb": {
+   "bytes": 5304
+  },
+  "furniture/cuckoo_clock.glb": {
+   "bytes": 4204
+  },
+  "furniture/daybed.glb": {
+   "bytes": 13252
+  },
+  "furniture/dining_table.glb": {
+   "bytes": 30480
+  },
+  "furniture/dresser.glb": {
+   "bytes": 12776
+  },
+  "furniture/duet_table.glb": {
+   "bytes": 18072
+  },
+  "furniture/farmhouse_window.glb": {
+   "bytes": 7652
+  },
+  "furniture/fern_pot.glb": {
+   "bytes": 5500
+  },
+  "furniture/fireplace.glb": {
+   "bytes": 9312
+  },
+  "furniture/floor_lamp.glb": {
+   "bytes": 6220
+  },
+  "furniture/footstool.glb": {
+   "bytes": 9932
+  },
+  "furniture/gramophone.glb": {
+   "bytes": 5208
+  },
+  "furniture/hall_runner.glb": {
+   "bytes": 6084
+  },
+  "furniture/hazel_portrait.glb": {
+   "bytes": 6408
+  },
+  "furniture/hope_chest.glb": {
+   "bytes": 4052
+  },
+  "furniture/keepsake_shelf.glb": {
+   "bytes": 14364
+  },
+  "furniture/kitchen_hutch.glb": {
+   "bytes": 18408
+  },
+  "furniture/lemon_pot.glb": {
+   "bytes": 10464
+  },
+  "furniture/memory_frame.glb": {
+   "bytes": 3720
+  },
+  "furniture/memory_wall.glb": {
+   "bytes": 9548
+  },
+  "furniture/oval_mirror.glb": {
+   "bytes": 5312
+  },
+  "furniture/pet_bed.glb": {
+   "bytes": 7016
+  },
+  "furniture/piano.glb": {
    "bytes": 13692
   },
+  "furniture/plate_rack.glb": {
+   "bytes": 9716
+  },
+  "furniture/quilt_hanging.glb": {
+   "bytes": 8772
+  },
+  "furniture/rag_rug.glb": {
+   "bytes": 11072
+  },
+  "furniture/range_stove.glb": {
+   "bytes": 8736
+  },
+  "furniture/ribbon_wall.glb": {
+   "bytes": 19148
+  },
+  "furniture/rocking_horse.glb": {
+   "bytes": 11452
+  },
+  "furniture/room.glb": {
+   "bytes": 28164
+  },
+  "furniture/side_table.glb": {
+   "bytes": 5148
+  },
+  "furniture/sofa.glb": {
+   "bytes": 10812
+  },
+  "furniture/tea_trolley.glb": {
+   "bytes": 11808
+  },
+  "furniture/valley_painting.glb": {
+   "bytes": 3836
+  },
+  "furniture/window_seat.glb": {
+   "bytes": 6344
+  },
+  "furniture/writing_desk.glb": {
+   "bytes": 11232
+  },
+  "giants/blueberry.glb": {
+   "bytes": 18240
+  },
+  "giants/cabbage.glb": {
+   "bytes": 13272
+  },
+  "giants/carrot.glb": {
+   "bytes": 12748
+  },
+  "giants/chili-w5.glb": {
+   "bytes": 11344
+  },
+  "giants/coffee.glb": {
+   "bytes": 16780
+  },
+  "giants/corn.glb": {
+   "bytes": 12452
+  },
+  "giants/cotton.glb": {
+   "bytes": 21700
+  },
+  "giants/cumin-w5.glb": {
+   "bytes": 30884
+  },
+  "giants/lavender.glb": {
+   "bytes": 17648
+  },
+  "giants/oats.glb": {
+   "bytes": 30372
+  },
+  "giants/onion.glb": {
+   "bytes": 10548
+  },
+  "giants/paprika-w5.glb": {
+   "bytes": 12304
+  },
   "giants/pepper.glb": {
-   "bytes": 14184
+   "bytes": 12652
   },
   "giants/potato.glb": {
-   "bytes": 17848
+   "bytes": 15412
   },
   "giants/pumpkin.glb": {
-   "bytes": 34984
+   "bytes": 29712
   },
   "giants/raspberry.glb": {
-   "bytes": 24544
+   "bytes": 20780
   },
   "giants/rice.glb": {
-   "bytes": 37272
+   "bytes": 30204
   },
   "giants/rose.glb": {
-   "bytes": 93196
+   "bytes": 71616
   },
   "giants/savory-w5.glb": {
-   "bytes": 25204
+   "bytes": 22644
   },
   "giants/strawberry.glb": {
-   "bytes": 13988
+   "bytes": 12512
   },
   "giants/sugarcane.glb": {
-   "bytes": 18136
+   "bytes": 16048
   },
   "giants/sunflower.glb": {
-   "bytes": 13988
+   "bytes": 12804
   },
   "giants/tomato.glb": {
-   "bytes": 12860
+   "bytes": 11576
   },
   "giants/watermelon.glb": {
-   "bytes": 13580
+   "bytes": 12144
   },
   "giants/wheat.glb": {
-   "bytes": 37560
+   "bytes": 30488
   },
   "homes/beehive.glb": {
-   "bytes": 38288
+   "bytes": 12804
   },
   "homes/bison_range-g1.glb": {
-   "bytes": 80056
+   "bytes": 68920
   },
   "homes/bison_range-g2.glb": {
-   "bytes": 85032
+   "bytes": 73284
   },
   "homes/bison_range-w5.glb": {
-   "bytes": 77200
+   "bytes": 66128
   },
   "homes/coop-g1.glb": {
-   "bytes": 79924
+   "bytes": 70204
   },
   "homes/coop-g2.glb": {
-   "bytes": 83892
+   "bytes": 73964
   },
   "homes/coop.glb": {
-   "bytes": 67244
+   "bytes": 59172
   },
   "homes/cow_barn-g1.glb": {
-   "bytes": 77924
+   "bytes": 67236
   },
   "homes/cow_barn-g2.glb": {
-   "bytes": 80120
+   "bytes": 69472
   },
   "homes/cow_barn.glb": {
-   "bytes": 70404
+   "bytes": 60920
   },
   "homes/duck_pond-g1.glb": {
-   "bytes": 90080
+   "bytes": 77032
   },
   "homes/duck_pond-g2.glb": {
-   "bytes": 94832
+   "bytes": 81632
   },
   "homes/duck_pond.glb": {
-   "bytes": 80404
+   "bytes": 68712
   },
   "homes/goat_yard-g1.glb": {
-   "bytes": 57832
+   "bytes": 50324
   },
   "homes/goat_yard-g2.glb": {
-   "bytes": 65084
+   "bytes": 56716
   },
   "homes/goat_yard.glb": {
-   "bytes": 53184
+   "bytes": 46768
   },
   "homes/hutch-g1.glb": {
-   "bytes": 76932
+   "bytes": 66520
   },
   "homes/hutch-g2.glb": {
-   "bytes": 89788
+   "bytes": 77620
   },
   "homes/hutch.glb": {
-   "bytes": 68384
+   "bytes": 59668
   },
   "homes/paddock-g1.glb": {
-   "bytes": 68020
+   "bytes": 58256
   },
   "homes/paddock-g2.glb": {
-   "bytes": 71932
+   "bytes": 61848
   },
   "homes/paddock.glb": {
-   "bytes": 60520
+   "bytes": 51860
   },
   "homes/pasture-g1.glb": {
-   "bytes": 55316
+   "bytes": 48348
   },
   "homes/pasture-g2.glb": {
-   "bytes": 62508
+   "bytes": 54640
   },
   "homes/pasture.glb": {
-   "bytes": 49852
+   "bytes": 44032
   },
   "homes/pig_pen-g1.glb": {
-   "bytes": 82444
+   "bytes": 71072
   },
   "homes/pig_pen-g2.glb": {
-   "bytes": 84584
+   "bytes": 73260
   },
   "homes/pig_pen.glb": {
-   "bytes": 76620
+   "bytes": 66392
   },
   "homes/quail_coop-g1.glb": {
-   "bytes": 71116
+   "bytes": 62156
   },
   "homes/quail_coop-g2.glb": {
-   "bytes": 81612
+   "bytes": 70736
   },
   "homes/quail_coop-w5.glb": {
-   "bytes": 58760
+   "bytes": 52024
   },
   "homes/stable-g1.glb": {
-   "bytes": 148980
+   "bytes": 126332
   },
   "homes/stable-g2.glb": {
-   "bytes": 151640
+   "bytes": 128808
   },
   "homes/stable.glb": {
-   "bytes": 142732
+   "bytes": 121320
+  },
+  "machines/feedcart.glb": {
+   "bytes": 28112
+  },
+  "machines/foreman.glb": {
+   "bytes": 36536
+  },
+  "machines/shaker.glb": {
+   "bytes": 35080
+  },
+  "machines/tractor.glb": {
+   "bytes": 40844
+  },
+  "machines/wagon.glb": {
+   "bytes": 39064
   },
   "plots/plot.glb": {
-   "bytes": 28044
+   "bytes": 24356
   },
   "props/barge.glb": {
-   "bytes": 72364
+   "bytes": 60868
   },
   "props/fair.glb": {
-   "bytes": 120516
+   "bytes": 104376
   },
   "props/gift-box.glb": {
-   "bytes": 14484
+   "bytes": 13452
   },
   "props/loot-crate.glb": {
-   "bytes": 26064
+   "bytes": 22908
   },
   "props/masterwork.glb": {
-   "bytes": 27304
+   "bytes": 22140
   },
   "props/props.glb": {
-   "bytes": 182904
+   "bytes": 157636
   },
   "restore/greenhouse.glb": {
-   "bytes": 74780
+   "bytes": 65420
   },
   "restore/mill_wheel.glb": {
-   "bytes": 123096
+   "bytes": 105532
   },
   "restore/stone_bridge.glb": {
-   "bytes": 233024
+   "bytes": 201700
   },
   "tools/tools.glb": {
-   "bytes": 49240
+   "bytes": 43340
   },
   "town/bandstand.glb": {
-   "bytes": 20096
+   "bytes": 16940
   },
   "town/boathouse.glb": {
-   "bytes": 13284
+   "bytes": 11740
   },
   "town/chapel.glb": {
-   "bytes": 22860
+   "bytes": 19688
   },
   "town/clock_square.glb": {
-   "bytes": 46716
+   "bytes": 38976
   },
   "town/construction.glb": {
-   "bytes": 903556
+   "bytes": 748944
   },
   "town/cottages.glb": {
-   "bytes": 62952
+   "bytes": 55144
   },
   "town/craft_hall.glb": {
-   "bytes": 19772
+   "bytes": 17032
   },
   "town/ferry_landing.glb": {
-   "bytes": 25168
+   "bytes": 21688
   },
   "town/festival_arch.glb": {
-   "bytes": 27912
+   "bytes": 22176
   },
   "town/festival_pavilion.glb": {
-   "bytes": 417436
+   "bytes": 319884
   },
   "town/flower_market.glb": {
-   "bytes": 57512
+   "bytes": 47260
   },
   "town/glasshouse_garden.glb": {
-   "bytes": 66428
+   "bytes": 54012
   },
   "town/harbour_inn.glb": {
-   "bytes": 34252
+   "bytes": 29240
   },
   "town/library.glb": {
-   "bytes": 19180
+   "bytes": 16264
   },
   "town/lighthouse.glb": {
-   "bytes": 40504
+   "bytes": 33984
   },
   "town/millpond_bridge.glb": {
-   "bytes": 33708
+   "bytes": 27856
   },
   "town/music_hall.glb": {
-   "bytes": 18780
+   "bytes": 15740
   },
   "town/observatory.glb": {
-   "bytes": 15144
+   "bytes": 13012
   },
   "town/orchard_walk.glb": {
-   "bytes": 135032
+   "bytes": 105760
   },
   "town/post_office.glb": {
-   "bytes": 16724
+   "bytes": 14264
   },
   "town/schoolhouse.glb": {
-   "bytes": 23812
+   "bytes": 20724
   },
   "town/skating_pond.glb": {
-   "bytes": 64500
+   "bytes": 50552
   },
   "town/tea_room.glb": {
-   "bytes": 49056
+   "bytes": 40708
   },
   "town/village_bakery.glb": {
-   "bytes": 25948
+   "bytes": 21476
   },
   "town/village_carousel.glb": {
-   "bytes": 62468
+   "bytes": 50264
   },
   "town/village_green.glb": {
-   "bytes": 80888
+   "bytes": 64144
   },
   "town/watermill.glb": {
-   "bytes": 47916
+   "bytes": 39740
   },
   "trees/apple_tree.glb": {
-   "bytes": 174296
+   "bytes": 142984
   },
   "trees/cherry_tree.glb": {
-   "bytes": 159068
+   "bytes": 129748
   },
   "trees/cinnamon_tree-w5.glb": {
-   "bytes": 125624
+   "bytes": 104364
   },
   "trees/cocoa_tree.glb": {
-   "bytes": 135360
+   "bytes": 111120
   },
   "trees/fig_tree.glb": {
-   "bytes": 130376
+   "bytes": 107260
   },
   "trees/lemon_tree.glb": {
-   "bytes": 175160
+   "bytes": 143588
   },
   "trees/maple_tree.glb": {
-   "bytes": 158108
+   "bytes": 131204
   },
   "trees/olive_tree.glb": {
-   "bytes": 171984
+   "bytes": 140484
   },
   "trees/orange_tree.glb": {
-   "bytes": 169932
+   "bytes": 139184
   },
   "trees/peach_tree.glb": {
-   "bytes": 169676
+   "bytes": 139824
   },
   "trees/pear_tree.glb": {
-   "bytes": 167312
+   "bytes": 134516
   },
   "trees/pine.glb": {
-   "bytes": 40628
+   "bytes": 35308
   },
   "trees/plum_tree.glb": {
-   "bytes": 174996
+   "bytes": 143060
   },
   "trees/pomegranate_tree.glb": {
-   "bytes": 172616
+   "bytes": 142068
   },
   "trees/rainbow_tree-relic.glb": {
-   "bytes": 179028
+   "bytes": 147164
   },
   "trees/walnut_tree.glb": {
-   "bytes": 171508
+   "bytes": 140560
+  },
+  "winter/hat_knitted.glb": {
+   "bytes": 17004
+  },
+  "winter/holiday_tree.glb": {
+   "bytes": 38768
+  },
+  "winter/ice_rink.glb": {
+   "bytes": 32360
+  },
+  "winter/lantern_post.glb": {
+   "bytes": 25132
+  },
+  "winter/light_string.glb": {
+   "bytes": 18284
+  },
+  "winter/sleigh.glb": {
+   "bytes": 32296
+  },
+  "winter/snowman_1.glb": {
+   "bytes": 10668
+  },
+  "winter/snowman_2.glb": {
+   "bytes": 12064
+  },
+  "winter/snowman_3.glb": {
+   "bytes": 33036
   }
  },
  "defs": {
@@ -1892,6 +1934,12 @@
     "decor:harbour_inn_souvenir"
    ]
   },
+  "hat_knitted": {
+   "family": "prize",
+   "keys": [
+    "hat_knitted"
+   ]
+  },
   "hay_bales": {
    "family": "decor",
    "keys": [
@@ -1914,6 +1962,12 @@
    "family": "decor",
    "keys": [
     "decor:heirloom_seeds_display"
+   ]
+  },
+  "holiday_tree": {
+   "family": "prize",
+   "keys": [
+    "holiday_tree"
    ]
   },
   "honey_jars_display": {
@@ -1945,6 +1999,12 @@
    "family": "home",
    "keys": [
     "home:hutch"
+   ]
+  },
+  "ice_rink": {
+   "family": "prize",
+   "keys": [
+    "ice_rink"
    ]
   },
   "jam_shelf": {
@@ -1987,6 +2047,12 @@
    "family": "decor",
    "keys": [
     "decor:lantern"
+   ]
+  },
+  "lantern_post": {
+   "family": "prize",
+   "keys": [
+    "lantern_post"
    ]
   },
   "lavender": {
@@ -2041,6 +2107,12 @@
     "decor:library_souvenir"
    ]
   },
+  "light_string": {
+   "family": "prize",
+   "keys": [
+    "light_string"
+   ]
+  },
   "lighthouse_souvenir": {
    "family": "decor",
    "keys": [
@@ -2081,6 +2153,30 @@
    "family": "decor",
    "keys": [
     "decor:mabel_stall"
+   ]
+  },
+  "machine_feedcart": {
+   "family": "machine",
+   "keys": [
+    "machine_feedcart"
+   ]
+  },
+  "machine_foreman": {
+   "family": "machine",
+   "keys": [
+    "machine_foreman"
+   ]
+  },
+  "machine_shaker": {
+   "family": "machine",
+   "keys": [
+    "machine_shaker"
+   ]
+  },
+  "machine_tractor": {
+   "family": "machine",
+   "keys": [
+    "machine_tractor"
    ]
   },
   "mailbox": {
@@ -2956,10 +3052,34 @@
     "decor:skating_pond_souvenir"
    ]
   },
+  "sleigh": {
+   "family": "prize",
+   "keys": [
+    "sleigh"
+   ]
+  },
   "snow_lantern": {
    "family": "decor",
    "keys": [
     "decor:snow_lantern"
+   ]
+  },
+  "snowman_1": {
+   "family": "prize",
+   "keys": [
+    "snowman_1"
+   ]
+  },
+  "snowman_2": {
+   "family": "prize",
+   "keys": [
+    "snowman_2"
+   ]
+  },
+  "snowman_3": {
+   "family": "prize",
+   "keys": [
+    "snowman_3"
    ]
   },
   "sofa": {
@@ -3205,6 +3325,12 @@
     "decor:village_green_souvenir"
    ]
   },
+  "wagon_merchant": {
+   "family": "machine",
+   "keys": [
+    "wagon_merchant"
+   ]
+  },
   "walnut_tree": {
    "family": "tree",
    "keys": [
@@ -3317,13 +3443,19 @@
   "compost": "building:compost_bin",
   "farm_house": "building:farmhouse",
   "farm_kitchen": "building:kitchen",
+  "feedcart": "machine_feedcart",
   "fence": "decor:picket_fence",
+  "foreman": "machine_foreman",
   "house": "building:farmhouse",
   "mabel_board": "building:order_board",
   "market": "building:market_stand",
+  "merchant_wagon": "wagon_merchant",
   "orderboard": "building:order_board",
   "orders_board": "building:order_board",
   "preserves_kitchen": "building:preserves",
+  "shaker": "machine_shaker",
+  "snowman": "snowman_3",
+  "tractor": "machine_tractor",
   "weaver_shed": "building:weaver",
   "weavers_shed": "building:weaver",
   "windmill": "building:mill"
@@ -4393,12 +4525,12 @@
    "min": [
     -0.319,
     0,
-    -0.342
+    -0.343
    ],
    "max": [
     0.319,
     1.95,
-    0.342
+    0.343
    ],
    "tris": 5476,
    "scale": 1.074
@@ -7504,21 +7636,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.65,
-    0.387,
-    1.39
+    1.734,
+    0.546,
+    1.336
    ],
    "min": [
-    -0.854,
+    -0.861,
     0.12,
-    -0.73
+    -0.67
    ],
    "max": [
-    0.796,
-    0.507,
-    0.66
+    0.872,
+    0.666,
+    0.666
    ],
-   "tris": 228
+   "tris": 242
   },
   "crop:blueberry:2:far": {
    "file": "crops/blueberry.glb",
@@ -7536,21 +7668,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.49,
-    0.426,
-    1.469
+    1.587,
+    0.53,
+    1.654
    ],
    "min": [
-    -0.716,
+    -0.79,
     0.12,
-    -0.712
+    -0.797
    ],
    "max": [
-    0.774,
-    0.546,
-    0.757
+    0.797,
+    0.65,
+    0.856
    ],
-   "tris": 120
+   "tris": 124
   },
   "crop:blueberry:3": {
    "file": "crops/blueberry.glb",
@@ -7568,21 +7700,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    2.053,
-    0.527,
-    2.075
+    2.15,
+    0.727,
+    1.959
    ],
    "min": [
-    -1.088,
+    -0.968,
     0.12,
-    -1.014
+    -0.987
    ],
    "max": [
-    0.964,
-    0.647,
-    1.061
+    1.182,
+    0.847,
+    0.972
    ],
-   "tris": 528
+   "tris": 619
   },
   "crop:blueberry:3:far": {
    "file": "crops/blueberry.glb",
@@ -7600,21 +7732,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.64,
-    0.512,
-    1.74
+    1.909,
+    0.781,
+    1.939
    ],
    "min": [
-    -0.813,
+    -0.871,
     0.12,
-    -0.863
+    -0.906
    ],
    "max": [
-    0.826,
-    0.632,
-    0.877
+    1.038,
+    0.901,
+    1.033
    ],
-   "tris": 120
+   "tris": 156
   },
   "crop:blueberry:giant": {
    "file": "giants/blueberry.glb",
@@ -8524,21 +8656,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.706,
-    0.755,
-    1.531
+    1.678,
+    0.775,
+    1.579
    ],
    "min": [
-    -0.857,
+    -0.906,
     0.12,
-    -0.74
+    -0.702
    ],
    "max": [
-    0.849,
-    0.875,
-    0.791
+    0.773,
+    0.895,
+    0.877
    ],
-   "tris": 250
+   "tris": 249
   },
   "crop:coffee:2:far": {
    "file": "crops/coffee.glb",
@@ -8556,21 +8688,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.634,
-    0.732,
-    1.632
+    1.64,
+    0.614,
+    1.544
    ],
    "min": [
-    -0.808,
+    -0.838,
     0.12,
-    -0.822
+    -0.773
    ],
    "max": [
-    0.825,
-    0.852,
-    0.809
+    0.801,
+    0.734,
+    0.771
    ],
-   "tris": 168
+   "tris": 124
   },
   "crop:coffee:3": {
    "file": "crops/coffee.glb",
@@ -8588,21 +8720,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.981,
-    1.074,
-    2.045
+    2.027,
+    1.137,
+    1.95
    ],
    "min": [
-    -0.952,
+    -0.986,
     0.12,
-    -0.986
+    -0.89
    ],
    "max": [
-    1.029,
-    1.194,
-    1.059
+    1.041,
+    1.257,
+    1.06
    ],
-   "tris": 588
+   "tris": 623
   },
   "crop:coffee:3:far": {
    "file": "crops/coffee.glb",
@@ -8620,21 +8752,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.863,
-    0.921,
-    1.855
+    1.924,
+    0.838,
+    1.878
    ],
    "min": [
-    -0.905,
+    -0.981,
     0.12,
-    -0.968
+    -0.902
    ],
    "max": [
+    0.943,
     0.958,
-    1.041,
-    0.887
+    0.976
    ],
-   "tris": 168
+   "tris": 156
   },
   "crop:coffee:giant": {
    "file": "giants/coffee.glb",
@@ -9034,21 +9166,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.563,
-    0.444,
-    1.626
+    1.487,
+    0.599,
+    1.275
    ],
    "min": [
-    -0.801,
+    -0.855,
     0.12,
-    -0.796
+    -0.672
    ],
    "max": [
-    0.762,
-    0.564,
-    0.83
+    0.632,
+    0.719,
+    0.603
    ],
-   "tris": 228
+   "tris": 240
   },
   "crop:cotton:2:far": {
    "file": "crops/cotton.glb",
@@ -9066,21 +9198,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.588,
-    0.427,
-    1.615
+    1.484,
+    0.581,
+    1.571
    ],
    "min": [
-    -0.807,
+    -0.723,
     0.12,
-    -0.79
+    -0.776
    ],
    "max": [
-    0.781,
-    0.547,
-    0.824
+    0.761,
+    0.701,
+    0.795
    ],
-   "tris": 120
+   "tris": 124
   },
   "crop:cotton:3": {
    "file": "crops/cotton.glb",
@@ -9098,21 +9230,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    2.019,
-    0.67,
-    2.146
+    2.155,
+    0.917,
+    2.189
    ],
    "min": [
-    -0.987,
+    -1.105,
     0.12,
-    -1.006
+    -1.06
    ],
    "max": [
-    1.032,
-    0.79,
-    1.14
+    1.05,
+    1.037,
+    1.13
    ],
-   "tris": 564
+   "tris": 628
   },
   "crop:cotton:3:far": {
    "file": "crops/cotton.glb",
@@ -9130,21 +9262,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.728,
-    0.579,
-    1.773
+    1.965,
+    0.871,
+    1.955
    ],
    "min": [
-    -0.836,
+    -0.987,
     0.12,
-    -0.897
+    -1.007
    ],
    "max": [
-    0.892,
-    0.699,
-    0.876
+    0.978,
+    0.991,
+    0.948
    ],
-   "tris": 120
+   "tris": 156
   },
   "crop:cotton:giant": {
    "file": "giants/cotton.glb",
@@ -11329,21 +11461,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.658,
-    0.705,
-    1.586
+    1.585,
+    0.664,
+    1.326
    ],
    "min": [
-    -0.809,
-    0.115,
-    -0.762
+    -0.882,
+    0.12,
+    -0.681
    ],
    "max": [
-    0.849,
-    0.82,
-    0.824
+    0.703,
+    0.784,
+    0.645
    ],
-   "tris": 222
+   "tris": 235
   },
   "crop:raspberry:2:far": {
    "file": "crops/raspberry.glb",
@@ -11361,21 +11493,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.571,
-    0.445,
-    1.686
+    1.668,
+    0.6,
+    1.567
    ],
    "min": [
-    -0.782,
+    -0.826,
     0.12,
-    -0.87
+    -0.779
    ],
    "max": [
-    0.789,
-    0.565,
-    0.816
+    0.843,
+    0.72,
+    0.788
    ],
-   "tris": 176
+   "tris": 124
   },
   "crop:raspberry:3": {
    "file": "crops/raspberry.glb",
@@ -11393,21 +11525,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    2.093,
-    0.995,
+    2.069,
+    0.958,
     2.094
    ],
    "min": [
-    -1.036,
-    0.114,
-    -1.013
+    -1.024,
+    0.12,
+    -0.963
    ],
    "max": [
-    1.057,
-    1.108,
-    1.082
+    1.045,
+    1.078,
+    1.131
    ],
-   "tris": 588
+   "tris": 619
   },
   "crop:raspberry:3:far": {
    "file": "crops/raspberry.glb",
@@ -11425,21 +11557,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.797,
-    0.539,
-    1.986
+    1.857,
+    0.735,
+    1.825
    ],
    "min": [
-    -0.993,
+    -0.935,
     0.12,
-    -0.98
+    -0.916
    ],
    "max": [
-    0.804,
-    0.659,
-    1.006
+    0.922,
+    0.855,
+    0.909
    ],
-   "tris": 176
+   "tris": 156
   },
   "crop:raspberry:giant": {
    "file": "giants/raspberry.glb",
@@ -11839,21 +11971,21 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    1.906,
-    0.547,
-    1.579
+    1.773,
+    0.561,
+    1.42
    ],
    "min": [
-    -0.975,
+    -0.89,
     0.12,
-    -0.766
+    -0.603
    ],
    "max": [
-    0.931,
-    0.667,
-    0.814
+    0.883,
+    0.681,
+    0.818
    ],
-   "tris": 228
+   "tris": 242
   },
   "crop:rose:2:far": {
    "file": "crops/rose.glb",
@@ -11871,21 +12003,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.613,
-    0.413,
-    1.602
+    1.506,
+    0.459,
+    1.616
    ],
    "min": [
-    -0.84,
+    -0.767,
     0.12,
-    -0.758
+    -0.789
    ],
    "max": [
-    0.773,
-    0.533,
-    0.844
+    0.739,
+    0.579,
+    0.827
    ],
-   "tris": 120
+   "tris": 124
   },
   "crop:rose:3": {
    "file": "crops/rose.glb",
@@ -11903,19 +12035,19 @@
    "soil": 0.12,
    "doubleSided": true,
    "size": [
-    2.129,
-    0.677,
-    2.147
+    2.263,
+    0.906,
+    2.26
    ],
    "min": [
-    -1.008,
+    -1.122,
     0.12,
-    -1.082
+    -1.054
    ],
    "max": [
-    1.121,
-    0.797,
-    1.064
+    1.141,
+    1.026,
+    1.206
    ],
    "tris": 624
   },
@@ -11935,21 +12067,21 @@
    "doubleSided": true,
    "part": true,
    "size": [
-    1.823,
-    0.541,
-    1.913
+    1.732,
+    0.598,
+    1.839
    ],
    "min": [
-    -0.955,
+    -0.866,
     0.12,
-    -0.968
+    -0.923
    ],
    "max": [
-    0.868,
-    0.661,
-    0.945
+    0.866,
+    0.718,
+    0.915
    ],
-   "tris": 118
+   "tris": 156
   },
   "crop:rose:giant": {
    "file": "giants/rose.glb",
@@ -14236,17 +14368,17 @@
     1
    ],
    "size": [
-    4.72,
+    4.412,
     2.54,
     0.875
    ],
    "min": [
-    -2.36,
+    -2.206,
     0,
     -0.437
    ],
    "max": [
-    2.36,
+    2.206,
     2.54,
     0.437
    ],
@@ -14274,17 +14406,17 @@
     ]
    },
    "size": [
-    4.72,
+    4.412,
     3.756,
     1.181
    ],
    "min": [
-    -2.36,
+    -2.206,
     0,
     -0.744
    ],
    "max": [
-    2.36,
+    2.206,
     3.756,
     0.437
    ],
@@ -14670,21 +14802,21 @@
    ],
    "sway": 0.35,
    "size": [
-    3.266,
-    3.194,
-    3.175
+    3.247,
+    3.198,
+    3.071
    ],
    "min": [
     -1.586,
     -0.01,
-    -1.709
+    -1.657
    ],
    "max": [
-    1.68,
-    3.184,
-    1.466
+    1.661,
+    3.188,
+    1.414
    ],
-   "tris": 698
+   "tris": 738
   },
   "decor:clock_square_souvenir": {
    "file": "decor/clock_square_souvenir.glb",
@@ -17507,7 +17639,7 @@
    ],
    "size": [
     1.1,
-    1.956,
+    1.951,
     1.1
    ],
    "min": [
@@ -17517,10 +17649,10 @@
    ],
    "max": [
     0.55,
-    1.956,
+    1.951,
     0.55
    ],
-   "tris": 210
+   "tris": 216
   },
   "decor:sunset_bench": {
    "file": "decor/sunset_bench.glb",
@@ -17593,17 +17725,17 @@
     1
    ],
    "size": [
-    4.92,
+    4.372,
     1.563,
     1.2
    ],
    "min": [
-    -2.46,
+    -2.186,
     0,
     -0.6
    ],
    "max": [
-    2.46,
+    2.186,
     1.563,
     0.6
    ],
@@ -17631,17 +17763,17 @@
     ]
    },
    "size": [
-    4.92,
+    4.372,
     3.355,
     1.344
    ],
    "min": [
-    -2.46,
+    -2.186,
     0,
     -0.744
    ],
    "max": [
-    2.46,
+    2.186,
     3.355,
     0.6
    ],
@@ -19201,6 +19333,137 @@
     0.664
    ],
    "tris": 842
+  },
+  "hat_knitted": {
+   "file": "winter/hat_knitted.glb",
+   "node": "hat_knitted",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "hat_knitted",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "wear": "hat_knitted",
+   "size": [
+    1.284,
+    1.938,
+    1.162
+   ],
+   "min": [
+    -0.642,
+    0,
+    -0.581
+   ],
+   "max": [
+    0.642,
+    1.938,
+    0.581
+   ],
+   "tris": 1580
+  },
+  "holiday_tree": {
+   "file": "winter/holiday_tree.glb",
+   "node": "holiday_tree",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "holiday_tree",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "glow": true,
+   "anchors": {
+    "bulbs": [
+     [
+      0.75,
+      0.52,
+      0
+     ],
+     [
+      -0.2,
+      0.67,
+      0.56
+     ],
+     [
+      -0.34,
+      0.82,
+      -0.28
+     ],
+     [
+      0.53,
+      0.98,
+      -0.32
+     ],
+     [
+      0.1,
+      1.13,
+      0.47
+     ],
+     [
+      -0.58,
+      1.28,
+      -0.08
+     ],
+     [
+      0.21,
+      1.43,
+      -0.41
+     ],
+     [
+      0.23,
+      1.59,
+      0.24
+     ],
+     [
+      -0.37,
+      1.74,
+      0.16
+     ],
+     [
+      -0.02,
+      1.89,
+      -0.3
+     ],
+     [
+      0.28,
+      2.04,
+      0.08
+     ],
+     [
+      -0.13,
+      2.19,
+      0.18
+     ]
+    ],
+    "lamps": [
+     [
+      0,
+      1.4,
+      0
+     ]
+    ]
+   },
+   "size": [
+    1.707,
+    2.959,
+    1.808
+   ],
+   "min": [
+    -0.827,
+    0,
+    -0.867
+   ],
+   "max": [
+    0.88,
+    2.959,
+    0.941
+   ],
+   "tris": 2392
   },
   "home:beehive": {
    "file": "homes/beehive.glb",
@@ -22129,6 +22392,76 @@
    ],
    "tris": 1869
   },
+  "ice_rink": {
+   "file": "winter/ice_rink.glb",
+   "node": "ice_rink",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "ice_rink",
+   "family": "prize",
+   "footprint": [
+    3,
+    3
+   ],
+   "glow": true,
+   "anchors": {
+    "bulbs": [
+     [
+      -1.39,
+      1.56,
+      -2.5
+     ],
+     [
+      0.83,
+      1.48,
+      -2.5
+     ],
+     [
+      -2.5,
+      1.56,
+      -1.39
+     ],
+     [
+      -2.5,
+      1.48,
+      0.83
+     ],
+     [
+      2.5,
+      1.56,
+      -1.39
+     ],
+     [
+      2.5,
+      1.48,
+      0.83
+     ]
+    ],
+    "ice": [
+     0,
+     0.08,
+     0
+    ],
+    "iceHalf": 2.3
+   },
+   "size": [
+    6.087,
+    2.125,
+    5.959
+   ],
+   "min": [
+    -3.039,
+    -0.02,
+    -3.023
+   ],
+   "max": [
+    3.049,
+    2.105,
+    2.936
+   ],
+   "tris": 3878
+  },
   "interior:room": {
    "file": "furniture/room.glb",
    "node": "interior-room",
@@ -22157,6 +22490,779 @@
     8.45
    ],
    "tris": 2604
+  },
+  "lantern_post": {
+   "file": "winter/lantern_post.glb",
+   "node": "lantern_post",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "lantern_post",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "glow": true,
+   "anchors": {
+    "lamps": [
+     [
+      0,
+      2.5,
+      0
+     ]
+    ],
+    "bulbs": [
+     [
+      -0.56,
+      1.72,
+      0
+     ],
+     [
+      0.56,
+      1.72,
+      0
+     ]
+    ]
+   },
+   "size": [
+    1.578,
+    3.321,
+    1.301
+   ],
+   "min": [
+    -0.789,
+    0,
+    -0.622
+   ],
+   "max": [
+    0.789,
+    3.321,
+    0.679
+   ],
+   "tris": 1760
+  },
+  "light_string": {
+   "file": "winter/light_string.glb",
+   "node": "light_string",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "light_string",
+   "family": "prize",
+   "footprint": [
+    2,
+    1
+   ],
+   "glow": true,
+   "anchors": {
+    "bulbs": [
+     [
+      -0.99,
+      1.66,
+      0.03
+     ],
+     [
+      -0.2,
+      1.51,
+      0.03
+     ],
+     [
+      0.59,
+      1.56,
+      0.03
+     ],
+     [
+      1.38,
+      1.78,
+      0.03
+     ],
+     [
+      -1.33,
+      1.31,
+      -0.03
+     ],
+     [
+      -0.45,
+      1.11,
+      -0.03
+     ],
+     [
+      0.45,
+      1.11,
+      -0.03
+     ],
+     [
+      1.34,
+      1.31,
+      -0.03
+     ]
+    ]
+   },
+   "size": [
+    4.093,
+    2.631,
+    0.578
+   ],
+   "min": [
+    -2.071,
+    0,
+    -0.287
+   ],
+   "max": [
+    2.022,
+    2.631,
+    0.291
+   ],
+   "tris": 1904
+  },
+  "machine_feedcart": {
+   "file": "machines/feedcart.glb",
+   "node": "machine_feedcart",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "machine_feedcart",
+   "family": "machine",
+   "footprint": [
+    1,
+    1
+   ],
+   "forward": "x",
+   "parts": [
+    "machine_feedcart:wheel_l",
+    "machine_feedcart:wheel_r",
+    "machine_feedcart:wheel_front"
+   ],
+   "anchors": {
+    "hopper": [
+     0.14,
+     1.15,
+     0
+    ],
+    "handle": [
+     -0.86,
+     0.98,
+     0
+    ]
+   },
+   "size": [
+    1.715,
+    1.429,
+    1.64
+   ],
+   "min": [
+    -0.895,
+    0.16,
+    -0.8
+   ],
+   "max": [
+    0.82,
+    1.589,
+    0.84
+   ],
+   "tris": 1484
+  },
+  "machine_feedcart:wheel_front": {
+   "file": "machines/feedcart.glb",
+   "node": "wheel_front",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_feedcart",
+   "name": "wheel_front",
+   "pivot": [
+    0.62,
+    0.17,
+    0
+   ],
+   "axis": "z",
+   "radius": 0.17,
+   "size": [
+    0.33,
+    0.33,
+    0.21
+   ],
+   "min": [
+    -0.165,
+    -0.165,
+    -0.105
+   ],
+   "max": [
+    0.165,
+    0.165,
+    0.105
+   ],
+   "tris": 352
+  },
+  "machine_feedcart:wheel_l": {
+   "file": "machines/feedcart.glb",
+   "node": "wheel_l",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_feedcart",
+   "name": "wheel_l",
+   "pivot": [
+    -0.05,
+    0.4,
+    0.66
+   ],
+   "axis": "z",
+   "radius": 0.4,
+   "size": [
+    0.8,
+    0.8,
+    0.16
+   ],
+   "min": [
+    -0.4,
+    -0.4,
+    -0.08
+   ],
+   "max": [
+    0.4,
+    0.4,
+    0.08
+   ],
+   "tris": 424
+  },
+  "machine_feedcart:wheel_r": {
+   "file": "machines/feedcart.glb",
+   "node": "wheel_r",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_feedcart",
+   "name": "wheel_r",
+   "pivot": [
+    -0.05,
+    0.4,
+    -0.66
+   ],
+   "axis": "z",
+   "radius": 0.4,
+   "size": [
+    0.8,
+    0.8,
+    0.16
+   ],
+   "min": [
+    -0.4,
+    -0.4,
+    -0.08
+   ],
+   "max": [
+    0.4,
+    0.4,
+    0.08
+   ],
+   "tris": 424
+  },
+  "machine_foreman": {
+   "file": "machines/foreman.glb",
+   "node": "machine_foreman",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "machine_foreman",
+   "family": "machine",
+   "footprint": [
+    2,
+    1
+   ],
+   "glow": true,
+   "parts": [
+    "machine_foreman:cog_a",
+    "machine_foreman:cog_b"
+   ],
+   "anchors": {
+    "lamps": [
+     [
+      -1.46,
+      1.55,
+      0.08
+     ]
+    ],
+    "bench": [
+     0,
+     0.97,
+     0.2
+    ]
+   },
+   "size": [
+    3.41,
+    2.202,
+    1.399
+   ],
+   "min": [
+    -1.67,
+    0,
+    -0.744
+   ],
+   "max": [
+    1.74,
+    2.202,
+    0.655
+   ],
+   "tris": 2070
+  },
+  "machine_foreman:cog_a": {
+   "file": "machines/foreman.glb",
+   "node": "cog_a",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_foreman",
+   "name": "cog_a",
+   "pivot": [
+    0.98,
+    1.52,
+    -0.5
+   ],
+   "axis": "z",
+   "size": [
+    0.538,
+    0.538,
+    0.105
+   ],
+   "min": [
+    -0.269,
+    -0.269,
+    -0.052
+   ],
+   "max": [
+    0.269,
+    0.269,
+    0.052
+   ],
+   "tris": 368
+  },
+  "machine_foreman:cog_b": {
+   "file": "machines/foreman.glb",
+   "node": "cog_b",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_foreman",
+   "name": "cog_b",
+   "pivot": [
+    0.62,
+    1.24,
+    -0.5
+   ],
+   "axis": "z",
+   "size": [
+    0.418,
+    0.417,
+    0.105
+   ],
+   "min": [
+    -0.21,
+    -0.207,
+    -0.052
+   ],
+   "max": [
+    0.208,
+    0.21,
+    0.052
+   ],
+   "tris": 320
+  },
+  "machine_shaker": {
+   "file": "machines/shaker.glb",
+   "node": "machine_shaker",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "machine_shaker",
+   "family": "machine",
+   "footprint": [
+    1,
+    1
+   ],
+   "forward": "x",
+   "parts": [
+    "machine_shaker:arm",
+    "machine_shaker:wheel_l",
+    "machine_shaker:wheel_r",
+    "machine_shaker:wheel_front"
+   ],
+   "anchors": {
+    "cloth": [
+     0,
+     0.8,
+     0
+    ],
+    "exhaust": [
+     -0.68,
+     0.95,
+     0.17
+    ]
+   },
+   "size": [
+    1.83,
+    0.876,
+    1.83
+   ],
+   "min": [
+    -0.915,
+    0.182,
+    -0.915
+   ],
+   "max": [
+    0.915,
+    1.058,
+    0.915
+   ],
+   "tris": 1534
+  },
+  "machine_shaker:arm": {
+   "file": "machines/shaker.glb",
+   "node": "arm",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_shaker",
+   "name": "arm",
+   "pivot": [
+    0,
+    0.55,
+    0
+   ],
+   "axis": "z",
+   "size": [
+    0.553,
+    1.195,
+    0.6
+   ],
+   "min": [
+    -0.325,
+    0,
+    -0.3
+   ],
+   "max": [
+    0.228,
+    1.195,
+    0.3
+   ],
+   "tris": 648
+  },
+  "machine_shaker:wheel_front": {
+   "file": "machines/shaker.glb",
+   "node": "wheel_front",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_shaker",
+   "name": "wheel_front",
+   "pivot": [
+    0.64,
+    0.18,
+    0
+   ],
+   "axis": "z",
+   "radius": 0.18,
+   "size": [
+    0.349,
+    0.349,
+    0.226
+   ],
+   "min": [
+    -0.175,
+    -0.175,
+    -0.113
+   ],
+   "max": [
+    0.175,
+    0.175,
+    0.113
+   ],
+   "tris": 352
+  },
+  "machine_shaker:wheel_l": {
+   "file": "machines/shaker.glb",
+   "node": "wheel_l",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_shaker",
+   "name": "wheel_l",
+   "pivot": [
+    -0.3,
+    0.27,
+    0.56
+   ],
+   "axis": "z",
+   "radius": 0.27,
+   "size": [
+    0.511,
+    0.524,
+    0.25
+   ],
+   "min": [
+    -0.255,
+    -0.262,
+    -0.125
+   ],
+   "max": [
+    0.255,
+    0.262,
+    0.125
+   ],
+   "tris": 400
+  },
+  "machine_shaker:wheel_r": {
+   "file": "machines/shaker.glb",
+   "node": "wheel_r",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_shaker",
+   "name": "wheel_r",
+   "pivot": [
+    -0.3,
+    0.27,
+    -0.56
+   ],
+   "axis": "z",
+   "radius": 0.27,
+   "size": [
+    0.511,
+    0.524,
+    0.25
+   ],
+   "min": [
+    -0.255,
+    -0.262,
+    -0.125
+   ],
+   "max": [
+    0.255,
+    0.262,
+    0.125
+   ],
+   "tris": 400
+  },
+  "machine_tractor": {
+   "file": "machines/tractor.glb",
+   "node": "machine_tractor",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "machine_tractor",
+   "family": "machine",
+   "footprint": [
+    2,
+    1
+   ],
+   "forward": "x",
+   "glow": true,
+   "parts": [
+    "machine_tractor:wheel_rl",
+    "machine_tractor:wheel_rr",
+    "machine_tractor:wheel_fl",
+    "machine_tractor:wheel_fr"
+   ],
+   "anchors": {
+    "seat": [
+     -0.82,
+     1.24,
+     0
+    ],
+    "exhaust": [
+     1,
+     1.92,
+     0.12
+    ],
+    "lamps": [
+     [
+      1.5,
+      1.12,
+      0.4
+     ],
+     [
+      1.5,
+      1.12,
+      -0.4
+     ]
+    ],
+    "hitch": [
+     -1.5,
+     0.72,
+     0
+    ]
+   },
+   "size": [
+    3.39,
+    1.927,
+    1.8
+   ],
+   "min": [
+    -1.87,
+    0,
+    -0.9
+   ],
+   "max": [
+    1.52,
+    1.927,
+    0.9
+   ],
+   "tris": 2132
+  },
+  "machine_tractor:wheel_fl": {
+   "file": "machines/tractor.glb",
+   "node": "wheel_fl",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_tractor",
+   "name": "wheel_fl",
+   "pivot": [
+    1.18,
+    0.42,
+    0.6
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.794,
+    0.815,
+    0.306
+   ],
+   "min": [
+    -0.397,
+    -0.407,
+    -0.153
+   ],
+   "max": [
+    0.397,
+    0.407,
+    0.153
+   ],
+   "tris": 400
+  },
+  "machine_tractor:wheel_fr": {
+   "file": "machines/tractor.glb",
+   "node": "wheel_fr",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_tractor",
+   "name": "wheel_fr",
+   "pivot": [
+    1.18,
+    0.42,
+    -0.6
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.794,
+    0.815,
+    0.306
+   ],
+   "min": [
+    -0.397,
+    -0.407,
+    -0.153
+   ],
+   "max": [
+    0.397,
+    0.407,
+    0.153
+   ],
+   "tris": 400
+  },
+  "machine_tractor:wheel_rl": {
+   "file": "machines/tractor.glb",
+   "node": "wheel_rl",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_tractor",
+   "name": "wheel_rl",
+   "pivot": [
+    -0.62,
+    0.74,
+    0.7
+   ],
+   "axis": "z",
+   "radius": 0.74,
+   "size": [
+    1.524,
+    1.524,
+    0.402
+   ],
+   "min": [
+    -0.762,
+    -0.762,
+    -0.201
+   ],
+   "max": [
+    0.762,
+    0.762,
+    0.201
+   ],
+   "tris": 720
+  },
+  "machine_tractor:wheel_rr": {
+   "file": "machines/tractor.glb",
+   "node": "wheel_rr",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "machine_tractor",
+   "name": "wheel_rr",
+   "pivot": [
+    -0.62,
+    0.74,
+    -0.7
+   ],
+   "axis": "z",
+   "radius": 0.74,
+   "size": [
+    1.524,
+    1.524,
+    0.402
+   ],
+   "min": [
+    -0.762,
+    -0.762,
+    -0.201
+   ],
+   "max": [
+    0.762,
+    0.762,
+    0.201
+   ],
+   "tris": 720
   },
   "npc:grandma": {
    "file": "avatars/grandma.glb",
@@ -24183,6 +25289,141 @@
     2.959
    ],
    "tris": 2884
+  },
+  "sleigh": {
+   "file": "winter/sleigh.glb",
+   "node": "sleigh",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "sleigh",
+   "family": "prize",
+   "footprint": [
+    2,
+    1
+   ],
+   "forward": "x",
+   "glow": true,
+   "anchors": {
+    "seat": [
+     -0.42,
+     0.78,
+     0
+    ],
+    "lamps": [
+     [
+      1.52,
+      1.06,
+      0
+     ]
+    ]
+   },
+   "size": [
+    3.211,
+    1.566,
+    1.21
+   ],
+   "min": [
+    -1.553,
+    -0.003,
+    -0.605
+   ],
+   "max": [
+    1.658,
+    1.563,
+    0.605
+   ],
+   "tris": 3066
+  },
+  "snowman_1": {
+   "file": "winter/snowman_1.glb",
+   "node": "snowman_1",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "snowman_1",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "stage": 1,
+   "size": [
+    1.683,
+    1.148,
+    1.61
+   ],
+   "min": [
+    -0.809,
+    -0.03,
+    -0.746
+   ],
+   "max": [
+    0.874,
+    1.118,
+    0.864
+   ],
+   "tris": 1190
+  },
+  "snowman_2": {
+   "file": "winter/snowman_2.glb",
+   "node": "snowman_2",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "snowman_2",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "stage": 2,
+   "size": [
+    1.732,
+    1.68,
+    1.61
+   ],
+   "min": [
+    -0.866,
+    -0.032,
+    -0.746
+   ],
+   "max": [
+    0.866,
+    1.648,
+    0.864
+   ],
+   "tris": 1352
+  },
+  "snowman_3": {
+   "file": "winter/snowman_3.glb",
+   "node": "snowman_3",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "snowman_3",
+   "family": "prize",
+   "footprint": [
+    1,
+    1
+   ],
+   "stage": 3,
+   "size": [
+    1.732,
+    2.371,
+    1.61
+   ],
+   "min": [
+    -0.866,
+    -0.03,
+    -0.746
+   ],
+   "max": [
+    0.866,
+    2.341,
+    0.864
+   ],
+   "tris": 3364
   },
   "tool:axe": {
    "file": "tools/tools.glb",
@@ -29284,6 +30525,203 @@
     1.09
    ],
    "tris": 578
+  },
+  "wagon_merchant": {
+   "file": "machines/wagon.glb",
+   "node": "wagon_merchant",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "def": "wagon_merchant",
+   "family": "machine",
+   "footprint": [
+    2,
+    1
+   ],
+   "forward": "x",
+   "glow": true,
+   "parts": [
+    "wagon_merchant:wheel_fl",
+    "wagon_merchant:wheel_fr",
+    "wagon_merchant:wheel_rl",
+    "wagon_merchant:wheel_rr"
+   ],
+   "anchors": {
+    "lamps": [
+     [
+      -1.62,
+      1.5,
+      0.8600000000000001
+     ],
+     [
+      1.62,
+      1.5,
+      0.8600000000000001
+     ]
+    ],
+    "counter": [
+     0.1,
+     1.07,
+     0.76
+    ],
+    "smoke": [
+     -1.05,
+     2.83,
+     -0.2
+    ]
+   },
+   "size": [
+    3.736,
+    2.798,
+    1.805
+   ],
+   "min": [
+    -1.86,
+    0.012,
+    -0.805
+   ],
+   "max": [
+    1.876,
+    2.81,
+    1
+   ],
+   "tris": 2940
+  },
+  "wagon_merchant:wheel_fl": {
+   "file": "machines/wagon.glb",
+   "node": "wheel_fl",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "wagon_merchant",
+   "name": "wheel_fl",
+   "pivot": [
+    1,
+    0.42,
+    0.76
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.84,
+    0.84,
+    0.144
+   ],
+   "min": [
+    -0.42,
+    -0.42,
+    -0.072
+   ],
+   "max": [
+    0.42,
+    0.42,
+    0.072
+   ],
+   "tris": 424
+  },
+  "wagon_merchant:wheel_fr": {
+   "file": "machines/wagon.glb",
+   "node": "wheel_fr",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "wagon_merchant",
+   "name": "wheel_fr",
+   "pivot": [
+    1,
+    0.42,
+    -0.76
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.84,
+    0.84,
+    0.144
+   ],
+   "min": [
+    -0.42,
+    -0.42,
+    -0.072
+   ],
+   "max": [
+    0.42,
+    0.42,
+    0.072
+   ],
+   "tris": 424
+  },
+  "wagon_merchant:wheel_rl": {
+   "file": "machines/wagon.glb",
+   "node": "wheel_rl",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "wagon_merchant",
+   "name": "wheel_rl",
+   "pivot": [
+    -1,
+    0.42,
+    0.76
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.84,
+    0.84,
+    0.144
+   ],
+   "min": [
+    -0.42,
+    -0.42,
+    -0.072
+   ],
+   "max": [
+    0.42,
+    0.42,
+    0.072
+   ],
+   "tris": 424
+  },
+  "wagon_merchant:wheel_rr": {
+   "file": "machines/wagon.glb",
+   "node": "wheel_rr",
+   "kind": "static",
+   "scale": 1,
+   "yOffset": 0,
+   "family": "machine",
+   "part": true,
+   "of": "wagon_merchant",
+   "name": "wheel_rr",
+   "pivot": [
+    -1,
+    0.42,
+    -0.76
+   ],
+   "axis": "z",
+   "radius": 0.42,
+   "size": [
+    0.84,
+    0.84,
+    0.144
+   ],
+   "min": [
+    -0.42,
+    -0.42,
+    -0.072
+   ],
+   "max": [
+    0.42,
+    0.42,
+    0.072
+   ],
+   "tris": 424
   }
  }
 }

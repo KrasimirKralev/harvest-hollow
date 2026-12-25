@@ -57,7 +57,8 @@
 //   boundsOf(key) -> THREE.Box3          model-space bounds (picking proxies, badges height)
 //   clone(key, { tint? }) -> { object, clips: Map<name, AnimationClip>, skinned } | null
 //                                        an independent Object3D (SkeletonUtils clone for skinned keys,
-//                                        a Mesh for static ones); tint: { materialName: '#hex' } recolours
+//                                        a Mesh for static ones; a machine's moving parts are its children,
+//                                        by name: 'wheel_fl', 'cog_a', 'arm'); tint: { materialName: '#hex' } recolours
 //                                        named source materials (avatars' clothes in the player colour). A
 //                                        one-mesh skinned model carries the tinted part as a vertex mask
 //                                        (`_tint`, performance-12): its material mixes toward the tint colour
@@ -91,6 +92,7 @@ import { loadManifest, getManifest, loadGLB } from './assets.js';
 import { gradeUniforms } from './renderer.js';
 
 export const LAMP_N = 4;
+export const LAMP_R = 9;                            // v2: 5.5 -> 7 -> 9 m, a lamp's light reaches the snow and the rows round it
 export const GLASS_LIN = Object.freeze([0.347, 0.651, 0.807]);       // '#9FD3E8' linear: every building's window panes
 export const LAMP_GLASS_LIN = Object.freeze([1.0, 0.745, 0.254]);   // '#FFE08A' linear: lanterns, lamp posts, wall lamps
 
@@ -100,7 +102,9 @@ export const LOOK = {
   uRimColor: { value: new THREE.Color('#FFE2B0') },
   // wave 4: the night lights (see the header): view-space lamp positions (w = strength 0..1), range (m), colour, strength
   uLampPos: { value: Array.from({ length: LAMP_N }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
-  uLampR: { value: 5.5 },
+  // [reach, clear] per lamp, metres (v2 `polish`): a lamp's light reaches LAMP_R; a lit house's much farther, but it starts
+  // `clear` metres away from the house (its own walls and its moonlit roof stay as they are). night-field.js houseLight
+  uLampR: { value: Array.from({ length: LAMP_N }, () => new THREE.Vector2(LAMP_R, 0)) },
   uLampColor: { value: new THREE.Color('#FFC27A') },
   uLampK: { value: 0 },
   uGlow: { value: 0 },                              // window and lamp glass glow (0 by day, 1 at night)
@@ -109,7 +113,7 @@ export const LOOK = {
  *  `diffuseColor` and `outgoingLight` (the Lambert fragment), and adds warm light from the nearest lamps. */
 export const LAMPS_PARS = /* glsl */`
 uniform vec4 uLampPos[ ${LAMP_N} ];
-uniform float uLampR;
+uniform vec2 uLampR[ ${LAMP_N} ];
 uniform vec3 uLampColor;
 uniform float uLampK;
 `;
@@ -121,11 +125,13 @@ if ( uLampK > 0.001 ) {
   for ( int i = 0; i < ${LAMP_N}; i ++ ) {
     vec3 hhL = uLampPos[ i ].xyz - hhP;
     float hhD = length( hhL );
-    float hhA = clamp( 1.0 - hhD / uLampR, 0.0, 1.0 );
-    hhA *= hhA * uLampPos[ i ].w;
+    float hhA = clamp( 1.0 - hhD / uLampR[ i ].x, 0.0, 1.0 );
+    hhA *= hhA * uLampPos[ i ].w * smoothstep( uLampR[ i ].y * 0.7, uLampR[ i ].y + 0.01, hhD );
     hhAcc += hhA * ( 0.35 + 0.65 * clamp( dot( hhN, hhL / max( hhD, 1e-3 ) ), 0.0, 1.0 ) );
   }
-  outgoingLight += uLampColor * diffuseColor.rgb * hhAcc * uLampK * 0.95;
+  // v2 (R9): the eye settles on the lamp's colour: the night's blue steps back where its light falls (else snow turns pink)
+  outgoingLight *= mix( vec3( 1.0 ), vec3( 0.98, 0.82, 0.52 ), clamp( hhAcc * uLampK * 1.7, 0.0, 1.0 ) );
+  outgoingLight += uLampColor * diffuseColor.rgb * hhAcc * uLampK * 1.15;
 }
 `;
 
@@ -253,13 +259,39 @@ function material(name = 'standard') {
 // transform for dequantisation), the result is the canonical Float32 attribute set in model space.
 const ATTRS = ['position', 'normal', 'color', 'sway'];
 
-function toFloat(attr, itemSize) {
+// three's denormalize() per component type: [divisor, clamped at -1] (three.core.js; test/v2-load.models.test.js pins
+// this against getX/getY/getZ over every shipped model)
+const NORMAL_DIV = new Map([[Uint8Array, 255], [Uint8ClampedArray, 255], [Uint16Array, 65535], [Uint32Array, 4294967295],
+  [Int8Array, 127], [Int16Array, 32767], [Int32Array, 2147483647]]);
+
+/**
+ * An attribute as plain floats, `itemSize` components each. One loop over the typed array: reading a farm's ~300k
+ * vertices through getX/getY/getZ was most of a phone's model preparation (v2 S5).
+ */
+export function toFloat(attr, itemSize) {
   const n = attr.count;
   const out = new Float32Array(n * itemSize);
-  for (let i = 0; i < n; i++) {
-    out[i * itemSize] = attr.getX(i);
-    if (itemSize > 1) out[i * itemSize + 1] = attr.getY(i);
-    if (itemSize > 2) out[i * itemSize + 2] = attr.getZ(i);
+  const src = attr.isInterleavedBufferAttribute ? attr.data?.array : attr.array;
+  const stride = attr.isInterleavedBufferAttribute ? attr.data?.stride : attr.itemSize;
+  const from = attr.isInterleavedBufferAttribute ? attr.offset : 0;
+  const div = attr.normalized && src && !(src instanceof Float32Array) ? NORMAL_DIV.get(src.constructor) : 1;
+  if (!src || !stride || !div || itemSize > 3 || itemSize > attr.itemSize) {      // nothing we ship: the slow, sure way
+    for (let i = 0; i < n; i++) {
+      out[i * itemSize] = attr.getX(i);
+      if (itemSize > 1) out[i * itemSize + 1] = attr.getY(i);
+      if (itemSize > 2) out[i * itemSize + 2] = attr.getZ(i);
+    }
+    return new THREE.BufferAttribute(out, itemSize);
+  }
+  const signed = div === 127 || div === 32767 || div === 2147483647;
+  if (div === 1 && stride === itemSize && from === 0) out.set(src.length === out.length ? src : src.subarray(0, out.length));
+  else {
+    for (let i = 0, a = from, o = 0; i < n; i++, a += stride) {
+      for (let c = 0; c < itemSize; c++, o++) {
+        const v = src[a + c] / div;
+        out[o] = signed && v < -1 ? -1 : v;
+      }
+    }
   }
   return new THREE.BufferAttribute(out, itemSize);
 }
@@ -291,10 +323,58 @@ export function canonicalGeometry(mesh, matrix = mesh.matrixWorld) {
     for (let i = 0; i < pos.count; i++) idx[i] = i;
     g.setIndex(new THREE.BufferAttribute(idx, 1));
   }
-  if (matrix) g.applyMatrix4(matrix);
-  g.computeBoundingBox();
-  g.computeBoundingSphere();
+  bakeMatrix(g, matrix);
   return g;
+}
+
+const normalM = new THREE.Matrix3();
+/**
+ * g.applyMatrix4(matrix), then the bounding box and sphere, in one pass over the plain float arrays toFloat() made: the
+ * same numbers bit for bit (test/v2-load.models.test.js) without a Vector3 per vertex and per pass.
+ */
+function bakeMatrix(g, matrix) {
+  const p = g.getAttribute('position').array;
+  const q = g.getAttribute('normal').array;
+  if (matrix) {
+    const e = matrix.elements;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i]; const y = p[i + 1]; const z = p[i + 2];
+      const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+      p[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+      p[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+      p[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+    }
+    const n = normalM.getNormalMatrix(matrix).elements;
+    for (let i = 0; i < q.length; i += 3) {
+      const x = q[i]; const y = q[i + 1]; const z = q[i + 2];
+      const a = n[0] * x + n[3] * y + n[6] * z;
+      const b = n[1] * x + n[4] * y + n[7] * z;
+      const c = n[2] * x + n[5] * y + n[8] * z;
+      const k = 1 / (Math.sqrt(a * a + b * b + c * c) || 1);
+      q[i] = a * k;
+      q[i + 1] = b * k;
+      q[i + 2] = c * k;
+    }
+  }
+  let x0 = Infinity; let y0 = Infinity; let z0 = Infinity; let x1 = -Infinity; let y1 = -Infinity; let z1 = -Infinity;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i]; const y = p[i + 1]; const z = p[i + 2];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+  const center = g.boundingBox.getCenter(new THREE.Vector3());
+  let far = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const dx = center.x - p[i]; const dy = center.y - p[i + 1]; const dz = center.z - p[i + 2];
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d > far) far = d;
+  }
+  g.boundingSphere = new THREE.Sphere(center, Math.sqrt(far));
 }
 
 function boxGeometry(w, h, d, hex = '#B9A98A') {
@@ -593,7 +673,8 @@ export const models = {
     let g = placeholders.get(key);
     if (!g) {
       const e = info(key);
-      const [w, d] = e && e.footprint ? e.footprint : [1, 1];
+      // a wheel has no footprint of its own: its box was a tile wide, and the wagon's four a slab under it (QA R-2)
+      const [w, d] = e?.footprint ?? (e?.size ? [e.size[0] / 2, e.size[2] / 2] : [1, 1]);
       const h = e && e.size ? Math.max(0.3, e.size[1] * 0.6) : 1;
       g = boxGeometry(w * 2 * 0.8, h, d * 2 * 0.8);
       placeholders.set(key, g);
@@ -617,6 +698,17 @@ export const models = {
     if (!p.skinned) {
       const mesh = new THREE.Mesh(p.geometry, material(info(key)?.doubleSided ? 'foliage' : 'standard'));
       mesh.name = key;
+      // moving parts (v2 machines: wheel_fl, cog_a, arm): children standing at their pivots, turned by the caller about
+      // the part's axis (info(partKey): { name, pivot, axis, radius? }); they ship in the same file as the body
+      for (const pk of info(key)?.parts ?? []) {
+        const part = prepared.get(pk);
+        const e = info(pk);
+        if (!part || !e) continue;
+        const child = new THREE.Mesh(part.geometry, mesh.material);
+        child.name = e.name;
+        child.position.fromArray(e.pivot);
+        mesh.add(child);
+      }
       return { object: mesh, clips: new Map(), skinned: false };
     }
     const object = SkeletonUtils.clone(p.template);

@@ -17,7 +17,7 @@ const relics = {
   golden_can: { name: 'Златна лейка', text: 'С едно натискане полива всички растящи посеви и дървета във фермата' },
   rainbow_tree: { name: 'Дъгово дърво', text: 'Дърво, което дава различен плод при всяко обиране' },
   growth_totem: { name: 'Тотем на растежа', text: 'Посевите, засадени в радиус 3 квадратчета, растат с 20 % по‑бързо' },
-  farmhand: { name: 'Ратай', text: 'Веднъж на ден ратаят храни всички животни и събира продуктите им' },
+  farmhand: { name: 'Ратай', text: 'Веднъж на ден ратаят събира от всички животни и ги храни със своя храна' },
   time_turner: { name: 'Пясъчен часовник', text: 'Веднъж на ден завършва всичко на опашката на всяка работилница' },
   golden_barn: { name: 'Златен хамбар', text: 'Хамбарът побира с 30 % повече (поне 150 стоки отгоре)' },
 };
@@ -225,6 +225,7 @@ export default {
   coats: {
     white: { name: 'бяла' }, brown: { name: 'кафява' }, spotted: { name: 'петниста' }, golden: { name: 'златна' },
     blossom: { name: 'розова' }, sunkissed: { name: 'слънчева' }, russet: { name: 'ръждива' }, frost: { name: 'скрежна' },
+    silver: { name: 'сребриста' }, cocoa: { name: 'какаова' }, mint: { name: 'ментова' }, midnight: { name: 'среднощносиня' },
   },
   nurseSteps: { feed: { name: 'Хранене' }, play: { name: 'Игра' }, groom: { name: 'Ресане' } },
   personalities: { sleepy: { name: 'сънливо' }, playful: { name: 'игриво' }, grumpy: { name: 'сърдито' } },

@@ -38,7 +38,8 @@ import * as CONTENT_NS from '../shared/content/index.js';
 export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SRC = path.join(ROOT, 'assets-src');
 export const OUT = path.join(ROOT, 'public', 'assets', 'models');
-export const CACHE = path.join(ROOT, 'node_modules', '.cache', 'hh-assets');
+// HH_ASSET_CACHE: a cache of your own (a lane's worktree shares node_modules with the main checkout)
+export const CACHE = process.env.HH_ASSET_CACHE ? path.resolve(process.env.HH_ASSET_CACHE) : path.join(ROOT, 'node_modules', '.cache', 'hh-assets');
 export const TILE = 2;   // metres per tile (shared/content/config.js TILE_M)
 
 const argv = process.argv.slice(2);
@@ -592,10 +593,10 @@ export function addStatic(file, key, geometry, meta = {}) {
   if (!g.getAttribute('sway')) sway(g, { rigid: true });
   for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'sway', 'coat'].includes(k)) g.deleteAttribute(k);
   const indexed = g.index ? g : weld(g);
-  f.statics.push({ key, geometry: indexed });
+  f.statics.push({ key, geometry: indexed, name: meta.nodeName });
   const b = bounds(indexed);
   manifest.keys[key] = {
-    file, node: nodeName(key), kind: 'static', scale: 1, yOffset: meta.soil ?? 0, ...meta,
+    file, node: meta.nodeName || nodeName(key), kind: 'static', scale: 1, yOffset: meta.soil ?? 0, ...meta, nodeName: undefined,
     size: [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map(r3),
     min: b.min.toArray().map(r3), max: b.max.toArray().map(r3), tris: tris(indexed),
   };
@@ -621,7 +622,7 @@ async function writeStaticFile(file, entry, skinnedDoc = null) {
   const buffer = doc.getRoot().listBuffers()[0] || doc.createBuffer();
   const scene = doc.getRoot().listScenes()[0] || doc.createScene('scene');
   const mat = doc.createMaterial('vc').setBaseColorFactor([1, 1, 1, 1]).setMetallicFactor(0).setRoughnessFactor(1);
-  for (const { key, geometry: g, nodeSuffix } of entry.statics) {
+  for (const { key, geometry: g, nodeSuffix, name } of entry.statics) {
     const prim = doc.createPrimitive()
       .setAttribute('POSITION', writeAccessor(doc, buffer, new Float32Array(g.getAttribute('position').array), 'VEC3'))
       .setAttribute('NORMAL', writeAccessor(doc, buffer, new Float32Array(g.getAttribute('normal').array), 'VEC3'))
@@ -634,15 +635,44 @@ async function writeStaticFile(file, entry, skinnedDoc = null) {
     for (let i = 0; i < ia.length; i++) if (ia[i] > hi) hi = ia[i];
     prim.setIndices(writeAccessor(doc, buffer, hi > 65535 ? new Uint32Array(ia) : new Uint16Array(ia), 'SCALAR'));
     const mesh = doc.createMesh(nodeName(key)).addPrimitive(prim);
-    const node = doc.createNode(nodeName(key) + (nodeSuffix || '')).setMesh(mesh).setExtras({ key: key + (nodeSuffix ? '#rigid' : '') });
+    const node = doc.createNode((name || nodeName(key)) + (nodeSuffix || '')).setMesh(mesh).setExtras({ key: key + (nodeSuffix ? '#rigid' : '') });
     scene.addChild(node);
   }
   await finishDoc(doc, file);
 }
 
+/**
+ * Drop what no scene, skin or clip reaches (v2, slick audit S7). prune() keeps an accessor as long as ANY property holds
+ * it, and two of our steps leave such holders behind: a disposed animation keeps its samplers (71 % of a farmer's data
+ * blocks were keys of clips the game never had), and dedup() keeps the primitives of a mesh it merged away.
+ */
+function sweepDead(doc) {
+  const root = doc.getRoot();
+  const live = new Set();
+  const keep = (acc) => { if (acc) live.add(acc); };
+  for (const mesh of root.listMeshes()) {
+    if (!root.listNodes().some((n) => n.getMesh() === mesh)) { mesh.dispose(); continue; }
+    for (const p of mesh.listPrimitives()) {
+      keep(p.getIndices());
+      for (const s of p.listSemantics()) keep(p.getAttribute(s));
+      for (const tg of p.listTargets()) for (const s of tg.listSemantics()) keep(tg.getAttribute(s));
+    }
+  }
+  for (const s of root.listSkins()) keep(s.getInverseBindMatrices());
+  for (const a of root.listAnimations()) {
+    const used = new Set(a.listChannels().map((c) => c.getSampler()));
+    for (const s of a.listSamplers()) {
+      if (used.has(s)) { keep(s.getInput()); keep(s.getOutput()); } else s.dispose();
+    }
+  }
+  for (const acc of root.listAccessors()) if (!live.has(acc)) acc.dispose();
+}
+
 async function finishDoc(doc, file) {
   const t = await tools();
-  await doc.transform(t.fns.prune(), t.fns.dedup(), t.fns.meshopt({ encoder: t.enc, level: 'medium' }));
+  // Normals in 8 bits (half a degree) instead of the default 10 in 16: the light on low-poly shapes looks the same and the
+  // library loses 15 % of its bytes, 19 % of them on the wire (models.js turns normals into floats anyway).
+  await doc.transform(t.fns.prune(), t.fns.dedup(), (d) => sweepDead(d), t.fns.meshopt({ encoder: t.enc, level: 'medium', quantizeNormal: 8 }), (d) => sweepDead(d));
   const abs = path.join(OUT, file);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   await t.io.write(abs, doc);
@@ -824,8 +854,8 @@ const CROPS = {
   cabbage: { arch: 'ground', proc: 'cabbage', h: [0.18, 0.3, 0.42], layout: 'grid9', head: '#B6E08A', leafHex: '#7FC456' },
   oats: { arch: 'tall', proc: 'grain', h: [0.32, 0.7, 1.0], layout: 'rows12', tuft: 6, tufts: [3, 3, 3], ear: '#D9C88A', tip: '#E8DBA6', stalk: '#B5B06A', leafHex: '#7DBB4E',
     recolor: { Yellow: '#D8C27A', Green: '#7DBB4E' } },
-  blueberry: { arch: 'bush', proc: 'berrybush', h: [0.3, 0.6, 0.74], layout: 'tri3', chunk: 1.15, leafHex: '#3F8A4A', berry: '#4A58C8', berryR: 0.075, berries: 16, crease: 76, cover: 1.15 },
-  cotton: { arch: 'bush', proc: 'berrybush', h: [0.3, 0.64, 0.8], layout: 'tri3', chunk: 1.15, leafHex: '#557A3A', berry: '#FFFFFF', berryR: 0.06, berries: 10, crease: 76, cover: 1.15 },
+  blueberry: { arch: 'bush', proc: 'berrybush', h: [0.3, 0.6, 0.74], layout: 'tri3', chunk: 1.15, leafHex: '#3F8A4A', berry: '#4A58C8', crease: 76, cover: 1.15 },
+  cotton: { arch: 'bush', proc: 'berrybush', h: [0.3, 0.64, 0.8], layout: 'tri3', chunk: 1.15, leafHex: '#557A3A', crease: 76, cover: 1.25 },
   lavender: { arch: 'flower', proc: 'lavender', h: [0.24, 0.5, 0.66], layout: 'grid9', chunk: 1.2, leafHex: '#8FB592' },
   onion: { arch: 'root', proc: 'onion', h: [0.24, 0.5, 0.56], layout: 'grid9', top: '#D9A54A', leafHex: '#6FB04A', crease: 78 },
   watermelon: { arch: 'ground', proc: 'gourd', vine: ['Watermelon_1', 'Watermelon_3', 'Watermelon_3'], fruitSrc: 'Watermelon_Crop',
@@ -1152,51 +1182,26 @@ function strawberryPlant(s, r) {
   return mergeAll(parts);
 }
 
-function berryBush(id, s, r) {
-  // blueberry and cotton bushes (RD-04, QA wave 2: "blue shards", "white stones"): a three-lobed bush; blueberries
-  // hang in round clusters of four (smooth-shaded, a pale bloom on one), cotton opens bolls of three white lobes over
-  // a brown bract on a dark, red-stemmed bush; <= 160 triangles a bush (4 a plot)
-  const c = CROPS[id];
-  const h = c.h[s];
-  const cotton = id === 'cotton';
-  const parts = [];
-  // one lumpy, round bush (a subdivided icosphere: a soft silhouette, not a faceted boulder)
-  const seed = Math.floor(r() * 1000);
-  parts.push(xform(blob(h * 0.5, boost(lin(c.leafHex), 0, 0.04).getStyle(), { seed, amp: 0.22, freq: 2.4, flatBottom: 0.55, sy: 0.82, sx: 1.12, detail: 1 }), { y: h * 0.4 }));
-  let g = mergeAll(parts);
-  shade(g, { bottom: 0.6, top: 1.12 });
-  if (s >= 1) {
-    const b = bounds(g);
-    const dots = [];
-    const k = s === 2 ? 4 : 2;
-    for (let i = 0; i < k; i++) {
-      // on the outside of the upper half, where the camera sees them
-      const u = (i / k) * Math.PI * 2 + r() * 0.6; const v = cotton ? 0.7 + r() * 0.25 : 0.45 + r() * 0.35;
-      const rx = (b.max.x - b.min.x) * 0.46; const rz = (b.max.z - b.min.z) * 0.46; const ry = b.max.y;
-      const at = { x: Math.cos(u) * rx * Math.sin(v * Math.PI * 0.55 + 0.5), y: ry * (0.35 + 0.62 * v), z: Math.sin(u) * rz * Math.sin(v * Math.PI * 0.55 + 0.5) };
-      if (cotton) {
-        if (s === 2) {
-          // an open boll: three round white lobes (0.14 m across) on a brown star of bracts
-          const boll = [xform(P(new THREE.CircleGeometry(0.1, 3), '#7A5A3A'), { rx: -Math.PI / 2, y: -0.01 })];
-          for (let q = 0; q < 3; q++) {
-            const qa = (q / 3) * Math.PI * 2 + 0.3;
-            boll.push(xform(P(new THREE.OctahedronGeometry(0.07, 0), q === 1 ? '#F4F0E6' : '#FFFDF8'), { x: Math.cos(qa) * 0.05, y: 0.04, z: Math.sin(qa) * 0.05, sy: 0.85 }));
-          }
-          dots.push(xform(mergeAll(boll), { ...at, y: at.y + 0.04, rx: (r() - 0.5) * 0.4 }));
-        } else dots.push(xform(P(new THREE.OctahedronGeometry(0.045, 0), '#9DBA6A'), at));
-      } else {
-        // a cluster of four round berries (dusty blue, one with a lighter bloom)
-        const nq = s === 2 ? 3 : 2;
-        for (let q = 0; q < nq; q++) {
-          const qa = (q / nq) * Math.PI * 2 + i;
-          const hex = s === 2 ? (q === 1 ? '#7682D8' : q === 3 ? '#3A47A8' : c.berry) : '#9DBA6A';
-          dots.push(xform(P(new THREE.OctahedronGeometry(c.berryR * (s === 2 ? 1 : 0.6), 0), hex), { x: at.x + Math.cos(qa) * c.berryR * 1.1, y: at.y - (q % 2) * 0.04, z: at.z + Math.sin(qa) * c.berryR * 1.1, sy: 0.9 }));
-        }
-      }
-    }
-    g = mergeAll([g, ...dots]);
+function berryBush(id, s, r, { far = false } = {}) {
+  // blueberry and cotton (leafyBush): blueberries hang in threes, cotton opens bolls of three white lobes over a brown
+  // bract; about 200 triangles a ripe bush, three a plot
+  const c = CROPS[id]; const h = c.h[s];
+  if (s === 0) {
+    const g = xform(blob(h * 0.5, boost(lin(c.leafHex), 0, 0.04).getStyle(), { seed: Math.floor(r() * 1000), amp: 0.22, freq: 2.4, flatBottom: 0.55, sy: 0.82, sx: 1.12, detail: 1 }), { y: h * 0.4 });
+    return shade(g, { bottom: 0.6, top: 1.12 });
   }
-  return g;
+  const ripe = s === 2;
+  if (id === 'cotton') {
+    const boll = (p, i) => {
+      const R = far ? 0.18 : 0.139;
+      const lobes = far ? 1 : 3;
+      return [...(far ? [] : [xform(P(new THREE.CircleGeometry(R * 1.5, 3), '#7A5A3A'), { rx: -Math.PI / 2, x: p.x, y: p.y, z: p.z })]),
+        ...Array.from({ length: lobes }, (_, q) => { const a = (q / lobes) * Math.PI * 2 + i; const k = lobes > 1 ? R * 0.72 : 0; return xform(P(new THREE.OctahedronGeometry(R, 0), q === 1 ? '#F1EDE2' : '#FFFDF8', { creaseDeg: 80 }), { x: p.x + Math.cos(a) * k, y: p.y + R * 0.55, z: p.z + Math.sin(a) * k, sy: 0.9 }); })];
+    };
+    return leafyBush(id, s, r, { far, leaves: ripe ? 5 : 3, sites: far ? (ripe ? 3 : 2) : ripe ? 5 : 4, fruit: ripe ? boll : berries(0.055, ['#A9C46E'], 1, r, 1.2), hexes: [c.leafHex, '#6B9446', '#4B6E34'] });
+  }
+  return leafyBush(id, s, r, { far, leaves: ripe ? 6 : 3, sites: far ? (ripe ? 3 : 2) : ripe ? 5 : 4,
+    fruit: ripe ? berries(far ? 0.17 : 0.128, [c.berry, '#6D7BE0', '#3D4AB4'], far ? 1 : 3, r, 0.92) : berries(0.06, ['#A9C46E', '#8FB8A8'], 1, r), hexes: [c.leafHex, '#55A35C', '#34783F'] });
 }
 /** Grain (wheat, oats): blades, then a stalk with an ear that ripens golden and nods (cheap: ~30 tris). */
 function grainPlant(id, s, r, { far = false } = {}) {
@@ -1388,9 +1393,9 @@ async function cropPlant(id, s, r, opts = {}) {
   else if (c.proc === 'lavender') g = lavenderPlant(s, r);
   else if (c.proc === 'onion') g = onionPlant(s, r);
   else if (c.proc === 'grain') g = grainPlant(id, s, r, opts);
-  else if (c.proc === 'berrybush') g = berryBush(id, s, r);
+  else if (c.proc === 'berrybush') g = berryBush(id, s, r, opts);
   else if (c.proc === 'raspberry') g = raspberryPlant(s, r, opts);
-  else if (c.proc === 'rose') g = rosePlant(s, r);
+  else if (c.proc === 'rose') g = rosePlant(s, r, opts);
   else if (c.proc === 'coffee') g = coffeePlant(s, r, opts);
   else if (c.proc === 'paprika') g = paprikaPlant(s, r, opts);
   else if (c.proc === 'chili') g = chiliPlant(s, r, opts);
@@ -1407,6 +1412,77 @@ async function cropPlant(id, s, r, opts = {}) {
   if (c.flowers && s >= 1) g = mergeAll([g, ...flowerDots(g, c.flowers, s === 2 ? 3 : 2, r)]);
   return g;
 }
+
+/** Turns an icosahedron (blob detail 0) corner down. */
+const DOWN = -Math.PI / 2 - Math.atan2(-(1 + Math.sqrt(5)) / 2, -1);
+/**
+ * The berry bushes of version 2 (blueberry, cotton, raspberry, rose, coffee): they were a green boulder with specks of
+ * fruit, which at the phone's distance read as "a green lump". A bush is now four or five round clumps of leaves (the
+ * faces nobody sees, inside another clump or underneath, are left out: they pay for the fruit), leaf tips that break the
+ * outline, and big fruit spread over the sunny side. `w`: the plant's width as cropCluster will have it, so the
+ * fruit keeps its shape. One clump and three big fruits in the far band.
+ */
+function leafyBush(id, s, r, { far = false, tall = 1, leaves = 6, sites, low = 0.35, fruit, hexes }) {
+  const c = CROPS[id]; const h = c.h[s]; const n = LAYOUTS[c.layout].length;
+  const w = plantWidth(far ? 4 : n, far ? COVER[s] : s === 2 ? c.cover : COVER[s]);
+  const clumps = [];
+  if (far) clumps.push({ x: 0, y: h * 0.38, z: 0, r: w * 0.47, sy: (h * 0.54) / (w * 0.47), hex: hexes[0] });
+  else {
+    const m = s === 2 ? 4 : 2; const turn = r() * 6.28;
+    const R0 = w * (s === 2 ? 0.27 : 0.3);
+    clumps.push({ x: 0, y: h * 0.56, z: 0, r: R0, sy: (h * 0.42 * tall) / R0, hex: hexes[1] });
+    for (let i = 0; i < m; i++) {
+      const a = turn + (i / m) * Math.PI * 2 + (r() - 0.5) * 0.3; const R = w * ((s === 2 ? 0.225 : 0.25) + r() * 0.03); const d = w * 0.5 - R;
+      clumps.push({ x: Math.cos(a) * d, y: h * (0.27 + r() * 0.08), z: Math.sin(a) * d, r: R, sy: (h * (0.33 + r() * 0.05)) / R, hex: hexes[i % 2 ? 0 : 2] });
+    }
+  }
+  const inside = (q, x, y, z, k) => ((x - q.x) / q.r) ** 2 + ((y - q.y) / (q.r * q.sy)) ** 2 + ((z - q.z) / q.r) ** 2 < k;
+  const parts = clumps.map((q) => {
+    // a corner of the icosahedron points down, so its five lowest faces are the ones the soil hides
+    const round = xform(xform(blob(q.r, q.hex, { seed: Math.floor(r() * 999), amp: 0.16, freq: 2, detail: 0 }), { rz: DOWN }), { ry: r() * 6.28, sy: q.sy, x: q.x, y: q.y, z: q.z });
+    const g = round.index ? round.toNonIndexed() : round;
+    const v = g.getAttribute('position'); const keep = [];
+    for (let f = 0; f < v.count; f += 3) {
+      const at = [0, 1, 2].map((k) => [v.getX(f + k), v.getY(f + k), v.getZ(f + k)]);
+      if (at.every(([, y]) => y < q.y - q.r * q.sy * 0.12)) continue;
+      if (clumps.some((o) => o !== q && at.every((t) => inside(o, ...t, 0.92)))) continue;
+      keep.push(f, f + 1, f + 2);
+    }
+    const out = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(g.attributes)) out.setAttribute(name, new THREE.BufferAttribute(new Float32Array(keep.flatMap((i) => Array.from({ length: a.itemSize }, (_, k) => a.array[i * a.itemSize + k]))), a.itemSize));
+    return shade(out, { bottom: 0.62, top: 1.14, y0: 0, y1: h });
+  });
+  for (let i = 0; i < (far ? 0 : leaves); i++) {
+    const q = clumps[1 + (i % (clumps.length - 1))]; const a = Math.atan2(q.z, q.x) + (i < clumps.length - 1 ? 0 : 0.9) + (r() - 0.5) * 0.5;
+    parts.push(xform(leaf(w * 0.2, w * 0.13, hexes[(i + 1) % 3], { bend: 0.5, seg: 1 }), { rx: 0.75, ry: Math.PI / 2 - a, x: q.x + Math.cos(a) * q.r * 0.72, y: q.y + q.r * q.sy * (0.25 + 0.3 * r()), z: q.z + Math.sin(a) * q.r * 0.72 }));
+  }
+  // the fruit: each on the clump's skin, as far from the others as it can be, never inside a neighbour or low in the shade
+  const put = [];
+  for (let i = 0; i < sites; i++) {
+    let best = null;
+    for (let t = 0; t < 40; t++) {
+      const q = clumps[Math.floor(r() * clumps.length)]; const a = r() * 6.28; const e = low + r() * (1.25 - low);
+      const nx = Math.cos(a) * Math.cos(e); const ny = Math.sin(e); const nz = Math.sin(a) * Math.cos(e);
+      const at = { x: q.x + nx * q.r * 0.98, y: q.y + ny * q.r * q.sy * 0.98, z: q.z + nz * q.r * 0.98 };
+      if (clumps.some((o) => o !== q && inside(o, at.x, at.y, at.z, 1))) continue;
+      const far2 = put.length ? Math.min(...put.map((o) => (o.x - at.x) ** 2 + (o.z - at.z) ** 2 + (o.y - at.y) ** 2)) : r();
+      if (!best || far2 > best.far2) best = { ...at, a, n: [nx, ny, nz], far2 };
+    }
+    if (best) { put.push(best); parts.push(...fruit(best, i)); }
+  }
+  return mergeAll(parts);
+}
+/** Round fruit in twos and threes; `R` metres, the eight faces shade as a ball. */
+const berries = (R, hexes, count, r, sy = 1) => (p, i) => Array.from({ length: count }, (_, q) => {
+  const a = p.a + Math.PI / 2 + (q / count) * Math.PI * 2 + i; const k = count > 1 ? R * 1.05 : 0;
+  return shade(xform(P(new THREE.OctahedronGeometry(R, 0), hexes[(q + i) % hexes.length], { creaseDeg: 80 }), { ry: r() * 1.5, x: p.x + p.n[0] * R * 0.45 + Math.cos(a) * k, y: p.y + p.n[1] * R * 0.45 - (q % 2) * R * 0.5, z: p.z + p.n[2] * R * 0.45 + Math.sin(a) * k, sy }), { bottom: 0.72, top: 1.2 });
+});
+/** A rose from above: a cup of petals, a lighter rim and a dark swirled heart (25 triangles). */
+const roseBloom = (R, hex, rim, heart) => (p) => {
+  const ring = (ra, ya, rb, yb, col) => xform(P(new THREE.CylinderGeometry(rb, ra, yb - ya, 5, 1, true), col, { creaseDeg: 50 }), { y: (ya + yb) / 2 });
+  const g = mergeAll([ring(R * 0.35, 0, R, R * 0.6, hex), ring(R, R * 0.6, R * 0.6, R * 0.72, rim), xform(P(new THREE.ConeGeometry(R * 0.6, R * 0.5, 5, 1, true), heart, { creaseDeg: 50 }), { y: R * 0.92 })]);
+  return [xform(g, { rx: p.n[2] * 0.45, rz: -p.n[0] * 0.45, x: p.x, y: p.y, z: p.z })];
+};
 
 /** Potato blossoms (visual-04): small pale-lilac five-petal flowers on top of the leaves, not paper shards. */
 function flowerDots(g, hex, n, r) {
@@ -4545,7 +4621,7 @@ function saddlePaint(list, { mat, hex, from = 0.6, band = 0.06 }, rot) {
   }
 }
 
-async function mergeSkinned(doc, { keepMaterials = false, recolor = {}, sat = 0.18, creaseDeg = 45, tintMat = null, patches = null, lobes = null, attach = null, shrink = null, coat = null, saddle = null, parts = null, front = null } = {}) {
+async function mergeSkinned(doc, { keepMaterials = false, recolor = {}, sat = 0.18, creaseDeg = 45, tintMat = null, patches = null, lobes = null, attach = null, shrink = null, coat = null, saddle = null, parts = null, front = null, still = null } = {}) {
   const root = doc.getRoot();
   const buffer = root.listBuffers()[0];
   const skinned = root.listNodes().filter((n) => n.getMesh() && n.getSkin());
@@ -4672,11 +4748,65 @@ function bakePose(gltf, clipName, { boneScale = null } = {}) {
   return crease(g, 45);
 }
 
+/**
+ * Lighter clips (v2, slick audit S7), three cuts that no player can see:
+ * - `still` bones (the farmers' 30 finger bones: 568 of their 888 channels) stop moving: they rest in the pose the idle
+ *   clip holds them in, and lose their channels.
+ * - a move or scale channel that never leaves the bone's rest value goes (a bone without a channel keeps its rest value).
+ *   Rotations stay, even the constant ones: the views turn arms and heads by hand after the mixer.
+ * - rotations become int16 (1/32767 of a unit quaternion: 0.003 degrees).
+ * tools/compare-clips.mjs --rev <before> measures what that does to every vertex: under 0.2 mm outside the hands. A looser
+ * resample is not worth it: ten times the tolerance saved 3 % of the bytes and moved a jumping sheep by 7 cm.
+ */
+function trimClips(doc, { still = null, idle = 'Idle' } = {}) {
+  const anims = doc.getRoot().listAnimations();
+  const get = { translation: (n) => n.getTranslation(), rotation: (n) => n.getRotation(), scale: (n) => n.getScale() };
+  const rest = anims.find((a) => a.getName() === idle) || anims[0];
+  if (still && rest) {
+    for (const ch of rest.listChannels()) {
+      const n = ch.getTargetNode();
+      if (!n || !still.test(n.getName())) continue;
+      const v = ch.getSampler().getOutput().getElement(0, []);
+      if (ch.getTargetPath() === 'translation') n.setTranslation(v);
+      else if (ch.getTargetPath() === 'rotation') n.setRotation(v);
+      else if (ch.getTargetPath() === 'scale') n.setScale(v);
+    }
+  }
+  for (const a of anims) {
+    for (const ch of a.listChannels()) {
+      const n = ch.getTargetNode(); const path_ = ch.getTargetPath(); const s = ch.getSampler(); const out = s && s.getOutput();
+      if (!n || !out || !get[path_]) continue;
+      if (still && still.test(n.getName())) { ch.dispose(); continue; }
+      if (path_ === 'rotation') continue;
+      const r = get[path_](n); const el = [];
+      let far = 0;
+      for (let i = 0; i < out.getCount(); i++) { out.getElement(i, el); for (let k = 0; k < 3; k++) far = Math.max(far, Math.abs(el[k] - r[k])); }
+      if (far < 1e-5 * Math.max(1, ...r.map(Math.abs))) ch.dispose();
+    }
+    const used = new Set(a.listChannels().map((c) => c.getSampler()));
+    for (const s of a.listSamplers()) if (!used.has(s)) s.dispose();
+  }
+}
+function quantizeRotations(doc) {
+  const done = new Set();
+  for (const a of doc.getRoot().listAnimations()) {
+    for (const ch of a.listChannels()) {
+      const out = ch.getSampler().getOutput();
+      if (ch.getTargetPath() !== 'rotation' || done.has(out)) continue;
+      done.add(out);
+      const src = out.getArray();
+      if (!(src instanceof Float32Array)) continue;
+      const q = new Int16Array(src.length);
+      for (let i = 0; i < src.length; i++) q[i] = Math.max(-32767, Math.min(32767, Math.round(src[i] * 32767)));
+      out.setArray(q).setNormalized(true);
+    }
+  }
+}
 const SKIN = [];
 /** A skinned model: rel source, target height (m), clips to keep {srcName: newName}, options. */
 function skinnedJob(key, file, rel, { height, clips, keepMaterials = false, recolor = {}, sat = 0.18, rigid = true, idle = 'Idle', meta = {}, postBake,
-  tintMat = null, patches = null, lobes = null, attach = null, shrink = null, yaw = 0, coat = null, baby = null, saddle = null, parts = null, front = null } = {}) {
-  SKIN.push({ key, file, rel, height, clips, keepMaterials, recolor, sat, rigid, idle, meta, postBake, tintMat, patches, lobes, attach, shrink, yaw, coat, baby, saddle, parts, front });
+  tintMat = null, patches = null, lobes = null, attach = null, shrink = null, yaw = 0, coat = null, baby = null, saddle = null, parts = null, front = null, still = null } = {}) {
+  SKIN.push({ key, file, rel, height, clips, keepMaterials, recolor, sat, rigid, idle, meta, postBake, tintMat, patches, lobes, attach, shrink, yaw, coat, baby, saddle, parts, front, still });
 }
 
 async function buildSkinned(sk) {
@@ -4690,7 +4820,8 @@ async function buildSkinned(sk) {
     if (!Object.hasOwn(sk.clips, base)) anim.dispose(); else anim.setName(sk.clips[base]);
   }
   await mergeSkinned(doc, { keepMaterials: sk.keepMaterials, recolor: sk.recolor, sat: sk.sat, tintMat: sk.tintMat, patches: sk.patches, lobes: sk.lobes, attach: sk.attach, shrink: sk.shrink, coat: sk.coat, saddle: sk.saddle, parts: sk.parts, front: sk.front });
-  await doc.transform(t.fns.prune(), t.fns.resample(), t.fns.dedup());
+  await doc.transform(t.fns.prune(), t.fns.resample(), (d) => trimClips(d, { still: sk.still, idle: sk.clips[sk.idle] || sk.idle }),
+    (d) => quantizeRotations(d), t.fns.dedup());
   // measure (posed at the idle clip) and normalise: feet on y = 0, centred on x/z, target height
   const g1 = await parseThree(doc);
   const posed = bakePose(g1, sk.clips[sk.idle] || sk.idle);
@@ -4820,6 +4951,8 @@ skinnedJob('animal:cat', 'animals/cat.glb', 'quaternius-animal-pack-vol2/Animal 
 
 // The two farmers (GDD §3.5 catalog; avatars keep named materials so a clothing material takes the player colour).
 // (no fighting clips: a wholesome farm; the high-five is two raised hands, i.e. Wave toward each other)
+/** The farmers' finger bones: held in the idle's relaxed hand (nobody sees a finger bend from the farm camera). */
+const AV_FINGERS = /^(Index|Middle|Ring|Pinky|Thumb)\d/;
 const AV_CLIPS = { Idle: 'Idle', Idle_Neutral: 'IdleNeutral', Walk: 'Walk', Run: 'Run', Interact: 'Interact', Wave: 'Wave', Roll: 'Roll', HitRecieve: 'Bonk' };
 // One skinned mesh with vertex colours per farmer (performance-12: 8 primitives were 9 draw calls); the clothing
 // that takes the player colour is a vertex mask (_TINT) the material mixes toward a per-clone uniform.
@@ -4829,17 +4962,17 @@ const AV_CLIPS = { Idle: 'Idle', Idle_Neutral: 'IdleNeutral', Walk: 'Walk', Run:
 const AV_PARTS = (node, mat) => (mat === 'Skin' ? 1 : mat === 'Eyebrows' || mat === 'Hair_Brown' ? 6 : /^Hair/.test(mat) ? 4
   : /Head/.test(node) && /^(Beige|Red)$/.test(mat) ? 5 : /Pants|Legs/.test(node) || mat === 'LightBlue' ? 3
     : /Body/.test(node) && (mat === 'Brown' || mat === 'White') ? 2 : 0);
-skinnedJob('avatar:farmer_a', 'avatars/farmer_a.glb', 'quaternius-ultimate-modular-men/Individual Characters/glTF/Farmer.gltf', { height: 1.95, clips: AV_CLIPS,
+skinnedJob('avatar:farmer_a', 'avatars/farmer_a.glb', 'quaternius-ultimate-modular-men/Individual Characters/glTF/Farmer.gltf', { height: 1.95, clips: AV_CLIPS, still: AV_FINGERS,
   keepMaterials: false, tintMat: 'LightBlue', rigid: false, sat: 0.15, recolor: { Skin: '#F2C29A' }, parts: AV_PARTS,
   meta: { family: 'avatar', def: 'farmer_a', tint: 'LightBlue', hand: 'WristR', head: 'Head', hair: 'none', hat: 'straw_hat' } });
-skinnedJob('avatar:farmer_b', 'avatars/farmer_b.glb', 'quaternius-ultimate-modular-women/Individual Characters/glTF/Casual.gltf', { height: 1.9, clips: AV_CLIPS,
+skinnedJob('avatar:farmer_b', 'avatars/farmer_b.glb', 'quaternius-ultimate-modular-women/Individual Characters/glTF/Casual.gltf', { height: 1.9, clips: AV_CLIPS, still: AV_FINGERS,
   keepMaterials: false, tintMat: 'White', rigid: false, sat: 0.15, recolor: { Skin: '#F5C7A6' }, parts: AV_PARTS,
   meta: { family: 'avatar', def: 'farmer_b', tint: 'White', hand: 'WristR', head: 'Head', hair: 'long', hat: 'none' } });
 
 // Grandma Hazel (wave 3, content GRANDMA_VISIT: render-world stages her stroll; avatars-view's CHIBI cut gives her the
 // farmers' proportions): silver hair in a bun, a lavender dress, a cream cardigan; Idle / Walk / Wave / Interact clips
 // and a rigid twin for the far band.
-skinnedJob('npc:grandma', 'avatars/grandma.glb', 'quaternius-ultimate-modular-women/Individual Characters/glTF/Formal.gltf', { height: 1.78, clips: AV_CLIPS,
+skinnedJob('npc:grandma', 'avatars/grandma.glb', 'quaternius-ultimate-modular-women/Individual Characters/glTF/Formal.gltf', { height: 1.78, clips: AV_CLIPS, still: AV_FINGERS,
   keepMaterials: false, sat: 0.12, recolor: { Skin: '#F2C8A8', Red: '#DCD8D0', LimeGreen: '#9C7FB8', Brown: '#5A4A3A', Gold: '#E9D6A8' },
   meta: { family: 'npc', def: 'grandma', hand: 'WristR', head: 'Head' } });
 
@@ -7519,52 +7652,26 @@ job('home:hutch:far', 'homes/hutch.glb', { family: 'home', footprint: [3, 2], pa
 });
 
 // ---- Crops (wave 4): each a few hundred triangles a plant (CROP_BUDGET caps a plot), stages 0..2 = sprout, growing, ripe
-/** Raspberry canes (wish 1): four or five arching canes with toothed leaves; white blossom and hard green drupes while
- *  growing, then hanging clusters of deep-red berries. */
+/** Raspberries (wish 1): thin canes as a sprout, a full leafy bush with white blossom, then hung with deep-red berries. */
 function raspberryPlant(s, r, { far = false } = {}) {
   const c = CROPS.raspberry; const h = c.h[s];
-  const parts = [];
-  // a leafy mound under the canes (the plot reads green and full, not as bare sticks)
-  if (s >= 1) parts.push(xform(blob(h * 0.34, c.leafHex, { seed: Math.floor(r() * 99), amp: 0.25, freq: 2.2, detail: far || s === 1 ? 0 : 1, flatBottom: 0.5, sx: 1.15 }), { y: h * 0.22 }));
-  if (far && s >= 1) {
-    // the far twin (~45 triangles a plant): the mound and three big berries (or blossoms) on top, no canes
+  if (s === 0) {
+    const parts = [];
     for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + r(); const at = { x: Math.cos(a) * h * 0.18, y: h * (0.5 + r() * 0.12), z: Math.sin(a) * h * 0.18 };
-      parts.push(xform(P(new THREE.OctahedronGeometry(0.07, 0), s === 2 ? c.berry : '#F4F0E0', { creaseDeg: 80 }), at));
+      const a = (i / 3) * Math.PI * 2 + r() * 0.5; const lean = 0.18 + r() * 0.22; const hh = h * (0.78 + r() * 0.28);
+      const e = new THREE.Euler(Math.cos(a) * lean, 0, -Math.sin(a) * lean, 'YXZ');
+      parts.push(xform(stalk(0.016, 0.009, hh, '#8A5A3A', 3), { rx: e.x, rz: e.z }));
+      const p = new THREE.Vector3(0, hh * 0.5, 0).applyEuler(e);
+      parts.push(xform(leaf(0.12, 0.1, c.leafHex, { bend: 0.4, seg: 1 }), { rx: 1.1, ry: a, x: p.x, y: p.y, z: p.z }));
     }
     return mergeAll(parts);
   }
-  // the growing stage stays inside its 250-triangle plot budget: three canes, one leaf and one blossom each
-  const n = s === 2 ? 5 : 3;
-  const tips = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + r() * 0.5;
-    const lean = 0.18 + r() * 0.22; const hh = h * (0.78 + r() * 0.28);
-    const cane = stalk(0.016, 0.009, hh, '#8A5A3A', 3);
-    xform(cane, { rx: Math.cos(a) * lean, rz: -Math.sin(a) * lean });
-    parts.push(cane);
-    const tip = new THREE.Vector3(0, hh, 0).applyEuler(new THREE.Euler(Math.cos(a) * lean, 0, -Math.sin(a) * lean, 'YXZ'));
-    tips.push(tip);
-    if (!far) for (let k = 0; k < (s === 2 ? 2 : 1); k++) {
-      const t = 0.5 + k * 0.25; const p = tip.clone().multiplyScalar(t);
-      parts.push(xform(leaf(0.15 * (s === 0 ? 0.8 : 1), 0.1, k % 2 ? '#5BAA45' : c.leafHex, { bend: 0.4, seg: 1 }), { rx: 1.1, ry: a + k * 2.2, x: p.x, y: p.y, z: p.z }));
-    }
-  }
-  if (s >= 1) for (const tip of tips) {
-    const m = s === 2 ? 3 : 2;
-    for (let q = 0; q < m; q++) {
-      const at = { x: tip.x * 0.9 + Math.cos(q * 2.1) * 0.05, y: tip.y * 0.88 - q * 0.05, z: tip.z * 0.9 + Math.sin(q * 2.1) * 0.05 };
-      if (s === 2) {
-        const b = ball(far ? 0.05 : 0.042, q === 1 ? '#D7345A' : c.berry, { ...at, sy: 1.18 }, 0);
-        shade(b, { bottom: 0.78, top: 1.2 });
-        parts.push(b);
-      } else if (q === 0) parts.push(xform(flatFlower('#FFFDF4', 0.055), at));
-    }
-  }
-  return mergeAll(parts);
+  const blossom = (p) => [xform(flatFlower('#FFFDF4', 0.075), { x: p.x + p.n[0] * 0.03, y: p.y + 0.03, z: p.z + p.n[2] * 0.03 })];
+  return leafyBush('raspberry', s, r, { far, tall: 1.05, leaves: s === 2 ? 6 : 3, sites: far ? (s === 2 ? 3 : 2) : s === 2 ? 5 : 3,
+    fruit: s === 2 ? berries(far ? 0.16 : 0.125, [c.berry, '#E0406A', '#B81C46'], far ? 1 : 3, r, 1.12) : far ? berries(0.07, ['#F4F0E0'], 1, r, 0.6) : blossom, hexes: [c.leafHex, '#66B552', '#3F8433'] });
 }
 /** Roses (wish 7): a dark, glossy rose bush; closed buds tipped with red while growing, then open red blooms. */
-function rosePlant(s, r) {
+function rosePlant(s, r, { far = false } = {}) {
   const c = CROPS.rose; const h = c.h[s];
   const parts = [];
   if (s === 0) {
@@ -7572,23 +7679,9 @@ function rosePlant(s, r) {
     parts.push(stalk(0.012, 0.009, h * 0.9, '#3F6E2E', 3));
     return mergeAll(parts);
   }
-  parts.push(xform(blob(h * 0.38, c.leafHex, { seed: Math.floor(r() * 99), amp: 0.24, freq: 2.2, detail: 0, flatBottom: 0.45, sx: 1.1 }), { y: h * 0.32 }));
-  parts.push(xform(blob(h * 0.24, '#3F8F3A', { seed: Math.floor(r() * 99), amp: 0.2, detail: 0 }), { y: h * 0.55, x: (r() - 0.5) * 0.08 }));
-  const nb = s === 2 ? 3 : 3;
-  for (let i = 0; i < nb; i++) {
-    const a = (i / nb) * Math.PI * 2 + r() * 0.6; const rad = h * (0.12 + r() * 0.16);
-    const at = { x: Math.cos(a) * rad, y: h * (0.78 + r() * 0.2), z: Math.sin(a) * rad };
-    parts.push(xform(stalk(0.008, 0.007, at.y - h * 0.4, '#3F6E2E', 3), { x: at.x * 0.8, y: h * 0.4, z: at.z * 0.8 }));
-    if (s === 1) parts.push(cone(0.035, 0.08, 5, '#3F8F3A', at), cone(0.022, 0.05, 5, c.bloom, { ...at, y: at.y + 0.045 }));
-    else {
-      // an open bloom: five cupped outer petals round a tight darker heart
-      const bloom = [];
-      for (let q = 0; q < 5; q++) { const pa = (q / 5) * Math.PI * 2; bloom.push(xform(P(new THREE.OctahedronGeometry(0.045, 0), q % 2 ? c.bloom : '#E8384F'), { x: Math.cos(pa) * 0.04, z: Math.sin(pa) * 0.04, sy: 0.55, ry: pa })); }
-      bloom.push(xform(P(new THREE.ConeGeometry(0.035, 0.06, 5), '#A8152E', { creaseDeg: 60 }), { y: 0.01 }));
-      parts.push(xform(mergeAll(bloom), { ...at, rx: (r() - 0.5) * 0.5 }));
-    }
-  }
-  return mergeAll(parts);
+  const bud = (p) => [xform(P(new THREE.ConeGeometry(0.05, 0.11, 4, 1, true), '#3F8F3A', { creaseDeg: 80 }), { x: p.x, y: p.y + 0.03, z: p.z }), xform(P(new THREE.ConeGeometry(0.04, 0.09, 4, 1, true), c.bloom, { creaseDeg: 80 }), { x: p.x, y: p.y + 0.085, z: p.z })];
+  if (far) return leafyBush('rose', s, r, { far, sites: s === 2 ? 3 : 2, fruit: berries(s === 2 ? 0.16 : 0.06, [c.bloom, '#EE4A62'], 1, r, 0.75), hexes: [c.leafHex, '#3F8F3A', '#26652F'] });
+  return leafyBush('rose', s, r, { leaves: s === 2 ? 4 : 3, sites: s === 2 ? 5 : 4, low: 0.6, fruit: s === 2 ? roseBloom(0.2, '#D01C38', '#E93A52', '#B81832') : bud, hexes: [c.leafHex, '#3F8F3A', '#26652F'] });
 }
 /** Coffee (wish 7): a straight-stemmed shrub with tiers of paired glossy dark leaves; cherries cluster along the
  *  branches, green while growing, red (a few still orange) when ripe. */
@@ -7599,29 +7692,10 @@ function coffeePlant(s, r, { far = false } = {}) {
     for (let k = 0; k < 4; k++) parts.push(xform(leaf(0.13, 0.06, k % 2 ? '#3E8A3E' : c.leafHex, { bend: 0.25, seg: 1 }), { rx: 1.2, ry: (k / 4) * Math.PI * 2, y: h * 0.45 }));
     return mergeAll(parts);
   }
-  // the shrub: a tall, slightly conical crown of glossy dark leaves (a lighter top where the sun catches it)
-  const crown = xform(blob(h * 0.36, c.leafHex, { seed: Math.floor(r() * 99), amp: 0.22, freq: 2.4, detail: far ? 0 : 1, sy: 1.35, flatBottom: 0.6 }), { y: h * 0.52 });
-  shade(crown, { bottom: 0.72, top: 1.25 });
-  parts.push(crown);
-  if (!far) for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2 + r(); parts.push(xform(leaf(0.16, 0.07, '#3E8A3E', { bend: 0.3, seg: 1 }), { rx: 1.35, ry: a, y: h * (0.35 + (k % 3) * 0.15) })); }
-  // cherries in clusters of three on the crown's outside: green while growing, red (one orange) when ripe
-  const b = bounds(crown);
-  if (far) {
-    // the far twin (~42 triangles a plant): the crown and two big cherries
-    for (let i = 0; i < 2; i++) { const u = i * Math.PI + r(); parts.push(xform(P(new THREE.OctahedronGeometry(0.06, 0), s === 2 ? c.cherry : '#8DBE4A', { creaseDeg: 80 }), { x: Math.cos(u) * (b.max.x - b.min.x) * 0.45, y: (b.min.y + b.max.y) / 2, z: Math.sin(u) * (b.max.z - b.min.z) * 0.45 })); }
-    return mergeAll([crown, parts[0], ...parts.slice(2)]);
-  }
-  const nc = s === 2 ? 5 : 3;
-  for (let i = 0; i < nc; i++) {
-    const u = (i / nc) * Math.PI * 2 + r() * 0.5; const v = 0.3 + r() * 0.45;
-    const rx = (b.max.x - b.min.x) * 0.5; const rz = (b.max.z - b.min.z) * 0.5;
-    const y = b.min.y + (b.max.y - b.min.y) * v; const k = Math.sin(Math.PI * (0.25 + v * 0.6));
-    for (let q = 0; q < 3; q++) {
-      const hex = s === 2 ? (q === 2 && i === 0 ? '#E8742E' : q === 1 ? '#D33A2E' : c.cherry) : '#8DBE4A';
-      parts.push(xform(P(new THREE.OctahedronGeometry(far ? 0.05 : 0.036, 0), hex, { creaseDeg: 80 }), { x: Math.cos(u) * rx * k * 1.02 + (q - 1) * 0.035, y: y - (q % 2) * 0.03, z: Math.sin(u) * rz * k * 1.02, sy: 1.1 }));
-    }
-  }
-  return mergeAll(parts);
+  // the shrub: glossy dark clumps, the middle one tall, cherries in threes on its outside
+  const ripe = s === 2;
+  return mergeAll([...(far ? [] : parts), leafyBush('coffee', s, r, { far, tall: 1.05, leaves: ripe ? 5 : 2, sites: far ? (ripe ? 3 : 2) : ripe ? 5 : 4,
+    fruit: ripe ? berries(far ? 0.16 : 0.112, [c.cherry, '#D8392E', '#D0322A'], far ? 1 : 3, r, 1) : berries(0.055, ['#8DBE4A', '#B4CF5A'], 1, r), hexes: [c.leafHex, '#3F8A44', '#22562B'] })]);
 }
 
 // ---- The rabbit (wish 3): a round angora with long ears, a cotton tail and a twitchy nose; rigid (animals-view hops it
@@ -8503,8 +8577,18 @@ item('felt_slippers', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------
+// 18. Version 2 (tools/assets-v2.mjs): the machines, the merchant's wagon, Winter Lights. Its register() gets this file's
+//     helpers, so the two never import each other in a circle.
+export async function loadV2() {
+  const { register } = await import('./assets-v2.mjs');
+  register({ job, item, lin, box, cyl, cone, ball, torus, blob, lathe, leaf, xform, mergeAll, P, shade, sway, crease, tube, around, mottle, rng, crate,
+    alias: (name, key) => { manifest.aliases[name] = key; } });
+}
+
+// ---------------------------------------------------------------------------------------------------
 // 99. Main
 async function main() {
+  await loadV2();
   const only = opt('only', null) ? new RegExp(opt('only')) : null;
   if (flag('list')) { for (const j of JOBS) console.log(j.key, j.file); return; }
   try { await tools(); } catch (err) {
@@ -8559,6 +8643,9 @@ async function main() {
   // visual stage lists per def (brief: manifest `stages`): crops 0..3, trees sapling..ready (+ stump)
   const ORDER = ['0', '1', '2', '3', 'sapling', 'young', 'mature', 'ready', 'stump'];
   for (const d of Object.values(manifest.defs)) {
+    // one order whatever was rebuilt (a full build listed them in job order, an --only build by name): models.keyOf()
+    // falls back to keys[0]
+    d.keys.sort();
     if (d.family !== 'crop' && d.family !== 'tree') continue;
     d.stages = d.keys.slice().sort((a, b) => ORDER.indexOf(a.split(':').pop()) - ORDER.indexOf(b.split(':').pop()));
   }
@@ -8579,13 +8666,14 @@ function writeIconList(m) {
   const have = new Set(items.map((i) => i.id));
   const list = [...items];
   const pick = { tree: (id) => (id === 'pine' ? 'tree:pine:mature' : `tree:${id}:ready`), animal: (id) => `animal:${id}`, building: (id) => `building:${id}`,
-    home: (id) => `home:${id}`, decor: (id) => `decor:${id}`, debris: (id) => `debris:${id}`, plot: () => 'plot', furniture: (id) => `furniture:${id}` };
+    home: (id) => `home:${id}`, decor: (id) => `decor:${id}`, debris: (id) => `debris:${id}`, plot: () => 'plot', furniture: (id) => `furniture:${id}`,
+    machine: (id) => id, prize: (id) => id };                       // version 2: bare keys (tools/assets-v2.mjs)
   for (const [id, d] of Object.entries(m.defs)) {
     if (have.has(id) || !pick[d.family]) continue;
     const key = pick[d.family](id);
     const e = m.keys[key];
     if (!e) continue;
-    const view = { tree: { pitch: 18 }, animal: { yaw: 40, pitch: 14 }, home: { pitch: 34 }, debris: { pitch: 28 }, furniture: { pitch: 16 } }[d.family] || {};
+    const view = e.icon || { tree: { pitch: 18 }, animal: { yaw: 40, pitch: 14 }, home: { pitch: 34 }, debris: { pitch: 28 }, furniture: { pitch: 16 } }[d.family] || {};
     list.push({ id, kind: d.family, model: { file: e.file, key: e.kind === 'skinned' ? `${key}#rigid` : key }, ...view });
   }
   // the barn's upgrade levels and the windmill sails are not separate icons

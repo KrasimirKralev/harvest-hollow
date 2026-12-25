@@ -10,7 +10,7 @@
 //
 // Rules (rules-economy, shared/rules/actions/fishing.js): cast {id? | pond?}, reel {}; fishingLive, fishingSpots,
 // nextCastAt, lineOf, trophyBoard; state players[pid].fish { cast, at, day }, farm.fishing { records, week, n }.
-import { FISHING, expansionOf, isLive } from '../../../../shared/content/index.js';
+import { FISHING, expansionOf, isLive, parcelOfPiece } from '../../../../shared/content/index.js';
 import * as fishA from '../../../../shared/rules/actions/fishing.js';
 import { dayIndex, weekIndex } from '../../../../shared/rules/calendar.js';
 import { sortedKeys } from '../../../../shared/rules/order.js';
@@ -33,6 +33,9 @@ const fishName = (id, english) => ctext('FISHING', `fish.${id}`, 'name', english
 
 /** A spot from its key in the rules' records (an expansion id for a pond, else a dock object id). */
 export const spotOfKey = (key) => (typeof key !== 'string' ? null : expansionOf(key) ? { pond: key } : { id: key });
+
+/** The land the pond with its dock is sold with: that is what the Market calls it (QA r3 T3-13). */
+const POND_LAND = parcelOfPiece(FISHING?.spots?.expansion);
 
 const isLiveNow = (state) => (typeof fishA.fishingLive === 'function' ? fishA.fishingLive(state)
   : Boolean(FISHING) && isLive(FISHING) && levelOf(state) >= FISHING.unlock);
@@ -110,7 +113,7 @@ function rodCard(ctx, kit, v) {
     spot ? h('div.fi-go', ...v.spots.slice(0, 2).map((x) => h('button.btn.btn--sky', { type: 'button', dataset: { fish: x.pond ?? x.id },
       'aria-disabled': me.ready ? null : 'true', title: me.ready ? null : t('home.fish.rests'),
       on: { click: () => { if (me.ready) goFishing(ctx, x); } } }, careGlyph('fish', 24), t('home.fish.fishAt', { spot: x.name }))))
-      : h('p.hm-note', t('home.fish.noSpot', { n: v.dockFrom })),
+      : h('p.hm-note', t('home.fish.noSpot', { n: v.dockFrom, land: cname(POND_LAND?.id, { family: 'parcels' }), l: POND_LAND?.unlock })),
     h('small.fi-how', t('home.fish.how')));
 }
 

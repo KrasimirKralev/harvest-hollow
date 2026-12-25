@@ -364,6 +364,63 @@ test('touch build: a tap on the ghost itself places it; the default Hammer picks
   assert.deepEqual(plain(store.state), plain(h.state));
 });
 
+test('touch: "Move" buys nothing: no ghost, no price and no place until a piece is picked up, before the move and after it (QA v2 r1 L1-04)', async () => {
+  const { h, store, c, t, calls } = await setup();
+  for (const s of [store.state, h.state]) { s.farm.xp = xpForLevel(5); s.farm.wallet.coins = 50_000; }
+  t.tap(5, 60);
+  const builds = [];
+  c.on('build', (e) => builds.push(e));
+  const from = calls.ghost.length;
+  c.setTool('hammer', { move: true });
+  assert.equal(builds.at(-1).idle, true);
+  assert.equal(builds.at(-1).x, undefined, 'the ✓ bar has nowhere to stand (touch-build.js)');
+  assert.equal(calls.ghost.slice(from).filter((g) => g[0] === 'show').length, 0);
+  // taps on empty grass, the ✓ and the ↻ do nothing
+  let free = null;
+  for (let z = 14; z < 50 && !free; z++) for (let x = 14; x < 50 && !free; x++) if (canPlace(store.state, 'plot', x, z, 0) === null) free = { x, z };
+  const coins = store.state.farm.wallet.coins;
+  for (let i = 0; i < 3; i++) { t.tap(free.x, free.z); await sleep(TOUCH.doubleMs + 20); }
+  assert.equal(c.confirm(), null);
+  c.rotate();
+  assert.equal(store.state.farm.wallet.coins, coins, 'nothing bought');
+  assert.equal(calls.ghost.slice(from).filter((g) => g[0] === 'show').length, 0);
+  // a plot is picked up, put down one tile on, and the Hammer is empty again
+  const plot = plotsSorted(store.state)[0];
+  const o = () => store.state.farm.objects[plot];
+  t.tap(o().x, o().z);
+  assert.equal(c.tool.build.moveId, plot);
+  assert.ok(Number.isFinite(builds.at(-1).x));
+  await sleep(TOUCH.doubleMs + 20);
+  t.tap(free.x, free.z);
+  assert.ok(c.confirm()?.ok);
+  assert.deepEqual([o().x, o().z], [free.x, free.z]);
+  assert.equal(builds.at(-1).idle, true, 'the green button under the finger is gone, not "Place · 370"');
+  assert.equal(c.confirm(), null);
+  assert.equal(store.state.farm.wallet.coins, coins);
+  // a plot from the Market is asked for: its ghost and its price are there
+  assert.equal(c.place('plot'), true);
+  assert.ok(!builds.at(-1).idle && Number.isFinite(builds.at(-1).x) && builds.at(-1).cost > 0);
+  c.cancel();
+  h.flush();
+  assert.deepEqual(plain(store.state), plain(h.state));
+});
+
+test('mouse: the tray\'s "Move" buys no plot either; the bare Hammer still lays plots, as in version 1', async () => {
+  const { h, store, c } = await setup();
+  for (const s of [store.state, h.state]) { s.farm.xp = xpForLevel(5); s.farm.wallet.coins = 50_000; }
+  let free = null;
+  for (let z = 14; z < 50 && !free; z++) for (let x = 14; x < 50 && !free; x++) if (canPlace(store.state, 'plot', x, z, 0) === null) free = { kind: 'tile', x, z, px: x + 0.5, pz: z + 0.5 };
+  const coins = store.state.farm.wallet.coins;
+  assert.equal(c.input, 'mouse');
+  c.setTool('hammer', { move: true });
+  assert.equal(c.actOn(free), null);
+  assert.equal(store.state.farm.wallet.coins, coins);
+  c.setTool('hand');
+  c.setTool('hammer');
+  assert.ok(c.actOn(free)?.ok);
+  assert.ok(store.state.farm.wallet.coins < coins);
+});
+
 test('touch build: after a plot goes down the ghost moves on to the next free spot, so ✓ ✓ ✓ lays a row', async () => {
   const { h, store, c, t } = await setup();
   for (const s of [store.state, h.state]) { s.farm.xp = xpForLevel(5); s.farm.wallet.coins = 50_000; }

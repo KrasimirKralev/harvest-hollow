@@ -1,4 +1,4 @@
-# Contributing to Harvest Hollow
+# Contributing to Harness Hollow
 
 Thanks for wanting to help. Bug reports, ideas and pull requests are all welcome.
 
@@ -24,7 +24,8 @@ npm run dev      # http://localhost:3300, a separate ./data-dev save, dev routes
 ```
 
 `npm run dev` sets `HH_DEV=1`, which turns on the developer routes (the time warp the tests use). Never set it on a
-server other people play on. `PORT=3310 npm run dev` picks another port.
+server other people play on. `PORT=3310 npm run dev` picks another port (PowerShell on Windows:
+`$env:PORT=3310; npm run dev`).
 
 ## Before you open a pull request
 

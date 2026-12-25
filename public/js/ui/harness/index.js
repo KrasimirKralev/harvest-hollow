@@ -509,8 +509,8 @@ export function createHarnessUi(S, opts = {}) {
     changed();
   }
 
-  async function refresh() {
-    const r = await api.state();
+  async function refresh({ first = null } = {}) {
+    const r = first ?? await api.state();
     if (!r.ok) {
       if (!st.loaded) { st.enabled = false; renderDock(); }
       return r;
@@ -542,7 +542,9 @@ export function createHarnessUi(S, opts = {}) {
     const lastContent = bus?.lastHarness?.('content');
     if (Array.isArray(lastContent?.text?.letters)) knownLetters = lastContent.text.letters;
     st.phase = 'live';
-    await refresh();
+    // boot.js has just asked: its answer is the first one, unless the bus has spoken of a job since
+    await refresh({ first: opts.first?.() ?? null });
+    opts.first = null;
   }
 
   function managePoll() {

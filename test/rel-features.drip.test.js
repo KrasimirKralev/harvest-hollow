@@ -19,6 +19,7 @@ const GAP = DRIP_FEED.minGapMs / MIN;
 function toured(s) {
   for (const p of Object.values(s.players)) {
     for (const f of CONTENT.features.values()) if (f.card && !NEW.includes(f.id)) p.seen.cards[f.id] = 1;
+    p.seen.cards.new_2_0 = 1;                                // version 2's news has its own test (v2-first.news)
     p.play.card = p.play.n;
   }
   return s;

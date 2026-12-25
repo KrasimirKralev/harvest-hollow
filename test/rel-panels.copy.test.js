@@ -194,7 +194,7 @@ test('ux-first#14 + M28: the first-hour words a new player meets', () => {
   assert.equal(I.t('market.orders.quickSub'), 'Quick order: small, counts a little toward goals');
   assert.doesNotMatch(I.t('market.land.counting'), /first opened/);
   assert.equal(I.t('market.land.counting'), 'Counts from when you first saw this card.');
-  assert.equal(I.t('farm.bld.upkeep'), 'for your animals (not sold)');
+  assert.equal(I.t('farm.bld.upkeep'), 'for your animals');
   assert.equal(I.t('market.barn.uses', { n: 5 }), ' · used in 5 recipes');
   assert.equal(I.t('market.barn.uses', { n: 1 }), ' · used in 1 recipe');
   assert.equal(I.t('moments.recap.animals', { n: 1 }), '1 animal with goods');

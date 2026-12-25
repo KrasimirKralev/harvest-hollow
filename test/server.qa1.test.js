@@ -445,7 +445,7 @@ test('SV-05: index.html maps every module to a content-hashed URL, preloads the 
     assert.ok(html.indexOf('type="importmap"') < html.indexOf('rel="modulepreload"'), 'the map comes first');
     assert.match(html, /<script type="module" src="\/js\/main\.js\?v=[0-9a-f]{12}"><\/script>/);
     assert.match(html, /<link rel="stylesheet" href="\/css\/style\.css\?v=[0-9a-f]{12}">/);
-    assert.ok(/<link rel="preload" href="\/assets\/fonts\/[a-z0-9-]+\.woff2"/.test(html), 'preloads stay what the CSS asks for');
+    assert.ok(/<link rel="preload" href="\/assets\/fonts\/[a-z0-9-]+\.woff2\?v=[0-9a-f]{12}"/.test(html), 'preloads stay what the CSS asks for (v2: both carry the version, test/v2-load.versions.test.js)');
     const again = await get(s.port, '/', { 'if-none-match': r.headers.etag });
     assert.equal(again.status, 304);
     const gz = await get(s.port, '/', { 'accept-encoding': 'gzip' });

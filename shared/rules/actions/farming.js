@@ -1,6 +1,7 @@
 // Crop actions (GDD §3.1 rules, §3.7 tools, §9 #1-#4, #10, #31, #41, #49): plant, water (+ partner tend), compost,
-// fertilize (wave 4), harvest, uproot and Grandma's seed basket. Every stroke action takes `id` (one click) or `ids` (a drag, in stroke
-// order) and applies to every target that passes (economy.planBatch). Placing, moving and removing plots is generic
+// fertilize (wave 4), enrichSoil (version 2), harvest, uproot and Grandma's seed basket. Every stroke action takes `id`
+// (one click) or `ids` (a drag, in stroke order) and applies to every target that passes (economy.planBatch). `sweep`
+// (version 2) is a harvest and a planting in one pull over the field. Placing, moving and removing plots is generic
 // (actions/decor.js). Owned by rules-economy.
 //
 // Crop record: { def, plantedAt, readyAt, by, cycle, cut, paid?, packet?, golden?, season?, water?, tend? }
@@ -8,19 +9,22 @@
 //           every further cut honours the 50 % floor through extraCutMs (GDD §4.8)
 //   paid    seed coins (refunded by an Uproot inside the undo window); packet/golden: what was used instead / too
 //   water   who watered ('sys' = a Sprinkler at planting); tend: the partner who added the partner tend
-import { cropOf, defOf, itemOf, live, liveAt, isLive, GROWTH, COOP, SAFETY, BOOSTS, MARKET } from '../../content/index.js';
+import { cropOf, defOf, itemOf, live, liveAt, isLive, derivedVersion, GROWTH, COOP, SAFETY, BOOSTS } from '../../content/index.js';
 import { ERR, SOFT } from '../../net/protocol.js';
 import { V, confirmed } from '../schema.js';
-import { objectOf, idsAround } from '../grid.js';
+import { objectOf } from '../grid.js';
+import { GRID_VERSION, hide } from '../grid-cache.js';
 import { isReady, rainingAt, weatherAt, hourIndex, HOUR_MS } from '../time.js';
 import { sortedKeys } from '../order.js';
 import { dayIndex } from '../calendar.js';
 import {
-  spend, refund, intake, consume, available, stockOf, overflowOf, barnCap, mulBp, levelOf, starsOf,
-  masteryEffects, startCutBp, cutMs, extraCutMs, inSeason, planBatch, targetsOf, oneTarget, MAX_BATCH, proofDeed,
-  collectionPerk, useReceipts, playerPerk, isBigSpend,
+  spend, refund, intake, consume, available, mulBp, levelOf, starsOf,
+  masteryEffects, startCutBp, cutMs, extraCutMs, inSeason, planBatch, whyNone, targetsOf, oneTarget, MAX_BATCH, proofDeed,
+  collectionPerk, useReceipts, playerPerk, isBigSpend, PRICE_SEEN, ERR_PRICE,
 } from '../economy.js';
-import { relicLuckBp } from '../relics.js';
+import { strokeRoom, autoSell } from '../auto-sale.js';
+import { firstStepMs } from '../first-steps.js';
+import { ribbonOf, ribbonUnits } from '../prized.js';
 import { rainbowBp, ladybugBp } from '../powerups.js';
 import { formGiants, giantAnchorOf, syncGiant } from './giant.js';
 import { pollinated } from './animals.js';
@@ -41,26 +45,56 @@ const rectOf = (o, def) => {
   const [w, d] = o.rot % 2 ? [def.size[1], def.size[0]] : def.size;
   return { x: o.x, z: o.z, w, d };
 };
-/** The widest effect radius of any live decor: the scan never looks further. */
+/** The widest effect radius of any live decor: no effect ever reaches further. */
 const MAX_EFFECT_R = Math.max(0, ...live('decor').flatMap((d) => Object.values(d.effect ?? {})
   .map((e) => (e && Number.isSafeInteger(e.radius) ? e.radius : 0))));
 
+const EFFECTS = Symbol('hh.effects');
+/**
+ * The farm's decor with a radius effect, by effect key: { bonus: [id], water: [id], ... } (v2, S1). Kept per GRID_VERSION
+ * (a write that moves, adds or removes an object, or changes its def) and per mod overlay: a drag across 40 plots reads
+ * it 200 times, and scanning the 81 tiles round every plot was the costliest thing in the stroke.
+ */
+function effectDecor(state, key) {
+  const v = state[GRID_VERSION] ?? 0;
+  const objs = state.farm.objects;
+  const cv = derivedVersion();
+  let c = state[EFFECTS];
+  if (!c || c.v !== v || c.objs !== objs || c.cv !== cv) {
+    c = { v, objs, cv, by: new Map() };
+    for (const id of Object.keys(objs)) {
+      const o = objs[id];
+      const def = defOf(o.def);
+      if (!def || !def.effect || def.layer === 'none' || !Number.isFinite(o.x)) continue;
+      for (const k of Object.keys(def.effect)) {
+        const e = def.effect[k];
+        if (!e || !Number.isSafeInteger(e.radius)) continue;
+        if (c.by.has(k)) c.by.get(k).push(id); else c.by.set(k, [id]);
+      }
+    }
+    hide(state, EFFECTS, c);
+  }
+  return c.by.get(key) ?? NONE;
+}
+const NONE = Object.freeze([]);
+
 /**
  * The strongest `effect[key]` of a decor within its own radius of object `o` (null when none). `pick(effect)`
- * returns { radius, value } or null for decor that does not apply. Never stacks: the best single value wins.
+ * returns { radius, value } or null for decor that does not apply. Never stacks: the best single value wins (ties: the
+ * lowest id, whatever the order they are read in).
  */
 export function effectNear(state, o, key, pick, used = null) {
-  const def = defOf(o.def);
-  const me = rectOf(o, def);
+  const near = effectDecor(state, key);
+  if (!near.length) return null;
+  const me = rectOf(o, defOf(o.def));
   let best = null;
   let bestId = null;
-  for (const id of idsAround(state, me.x, me.z, me.w, me.d, MAX_EFFECT_R)) {
+  for (const id of near) {
     const other = state.farm.objects[id];
     const od = defOf(other.def);
     const eff = od && od.effect && od.effect[key];
-    if (!eff) continue;
-    const p = pick(eff);
-    if (!p || rectDist(me, rectOf(other, od)) > p.radius) continue;
+    const p = eff ? pick(eff) : null;
+    if (!p || rectDist(me, rectOf(other, od)) > Math.min(p.radius, MAX_EFFECT_R)) continue;
     if (best === null || p.value > best || (p.value === best && id < bestId)) { best = p.value; bestId = id; }
   }
   if (used && bestId !== null && best) used.add(bestId);      // the decor whose effect applies (RC-08 receipts)
@@ -155,15 +189,39 @@ export function plantPreview(state, cropId, at, pid, now) {
     least = most;
   }
   // the smallest cut ripens last
-  return { readyAt: now + cutMs(crop.growMs, least), soonest: now + cutMs(crop.growMs, most), price: seedPrice(state, crop, pid) };
+  const first = firstStepMs(state, cropId);
+  return { readyAt: now + (first ?? cutMs(crop.growMs, least)), soonest: now + (first ?? cutMs(crop.growMs, most)),
+    price: seedPrice(state, crop, pid) };
 }
 
-function planPlant(state, a, ctx) {
-  const crop = cropOf(a.crop);
-  if (crop.retired || levelOf(state) < crop.unlock) return { code: ERR.LOCKED, ok: [], how: {} };
-  const seed = seedPrice(state, crop, ctx.pid);
+/** May this farm plant `crop` now (its level, not retired)? The Hand's sweep and the Tractor ask the same. */
+export const plantable = (state, crop) => isLive(crop) && !crop.retired && levelOf(state) >= crop.unlock;
+
+/**
+ * What one stroke can still plant, seed by seed: `take(cropId)` pays for one plot out of the plan (a crate's packets of
+ * that crop first, then coins) and says how ('packet' | 'coins'), or null when neither is left.
+ */
+function seedPurse(state, pid) {
   let coins = state.farm.wallet.coins;
-  let packets = state.farm.seeds[a.crop] ?? 0;
+  const left = new Map();
+  const price = new Map();
+  return (cropId) => {
+    if (!price.has(cropId)) {
+      price.set(cropId, seedPrice(state, cropOf(cropId), pid));
+      left.set(cropId, state.farm.seeds[cropId] ?? 0);
+    }
+    if (left.get(cropId) > 0) { left.set(cropId, left.get(cropId) - 1); return 'packet'; }
+    if (coins < price.get(cropId)) return null;
+    coins -= price.get(cropId);
+    return 'coins';
+  };
+}
+
+/** What `plant {id | ids, crop, golden?}` would do now: { ok: [plot id], how: { id: 'packet' | 'coins' }, code }. Pure. */
+export function planPlant(state, a, ctx) {
+  const crop = cropOf(a.crop);
+  if (!plantable(state, crop)) return { code: ERR.LOCKED, ok: [], how: {} };
+  const take = seedPurse(state, ctx.pid);
   let golden = state.farm.golden;
   const how = {};
   const r = planBatch(targetsOf(a), (id) => {
@@ -171,17 +229,59 @@ function planPlant(state, a, ctx) {
     if (!isPlot(plot)) return ERR.NOT_FOUND;
     if (plot.crop) return ERR.OCCUPIED;
     if (a.golden && golden <= 0) return ERR.NO_ITEMS;
-    if (packets > 0) {
-      packets--;
-      how[id] = 'packet';
-    } else if (coins >= seed) {
-      coins -= seed;
-      how[id] = 'coins';
-    } else return ERR.NO_COINS;
+    how[id] = take(a.crop);
+    if (!how[id]) return ERR.NO_COINS;
     if (a.golden) golden--;
     return null;
   }, SOFT);
   return { ...r, how };
+}
+
+/**
+ * Plant `picks` ([{ id, crop, how }], planned: every plot is empty and paid for) in order: the one writer of a crop
+ * record (`plant` and `sweep`). `a`: the action's args (golden, confirm).
+ */
+function plantAll(tx, ctx, picks, a) {
+  const starts = new Map();
+  const packets = new Map();
+  let coins = 0;
+  const used = new Set();                                // Cold Frames and Sprinklers whose effect this stroke uses
+  for (const { id, crop: cropId, how } of picks) {
+    const crop = cropOf(cropId);
+    if (!starts.has(cropId)) {
+      starts.set(cropId, { seed: seedPrice(tx.state, crop, ctx.pid), at: plantStart(tx.state, cropId, ctx.now),
+        first: firstStepMs(tx.state, cropId, ctx.rules) });
+    }
+    const { seed, at, first } = starts.get(cropId);
+    const plot = tx.get(['farm', 'objects', id]);
+    // in season by the calendar, or by a Greenhouse / Cold Frame: -10 % time, fixed at planting; watered; a Totem
+    const { cut, season, forced, sprinkled } = plotCut(tx.state, crop, plot, at, used);
+    const rec = { def: cropId, plantedAt: ctx.now, readyAt: ctx.now + (first ?? cutMs(crop.growMs, cut)), by: ctx.pid,
+      cycle: plot.cycle, cut };
+    if (how === 'packet') { rec.packet = true; packets.set(cropId, (packets.get(cropId) ?? 0) + 1); }
+    else { rec.paid = seed; coins += seed; }
+    if (a.golden) rec.golden = true;
+    if (season) rec.season = true;
+    if (forced) rec.forced = true;
+    if (sprinkled) rec.water = 'sys';
+    tx.set(['farm', 'objects', id, 'crop'], rec);
+    tx.del(['farm', 'objects', id, 'rcpt']);             // a used plot is no longer "pristine" (tech §15.3)
+    const ev = { e: 'planted', id, crop: cropId, by: ctx.pid };
+    if (a.golden) ev.golden = true;
+    if (season) ev.season = true;
+    if (rec.packet) ev.packet = true;
+    tx.emit(ev);
+  }
+  useReceipts(tx, used);
+  // QA r2 F2-03: a planting stroke the farmer confirmed as a BIG_SPEND (the tracker's Plant for later card asks first)
+  // tells the partner like any big purchase (GDD §6.3; feedback.js bigSpendLine): an event only, no state
+  if (coins > 0 && confirmed(a, ERR.BIG_SPEND) && isBigSpend(tx.state, ctx.pid, ctx.now, coins)) {
+    tx.emit({ e: 'bigSpend', by: ctx.pid, coins, acorns: 0, what: picks[0].crop, n: picks.length });
+  }
+  if (coins > 0) spend(tx, ctx, coins, 'seed');
+  for (const [cropId, n] of packets) tx.inc(['farm', 'seeds', cropId], -n, { dropZero: true });
+  if (a.golden) tx.inc(['farm', 'golden'], -picks.length);
+  formGiants(tx, ctx, picks.map((p) => p.id));
 }
 
 export const plant = {
@@ -192,41 +292,7 @@ export const plant = {
   },
   apply(tx, a, ctx) {
     const { ok, how } = planPlant(tx.state, a, ctx);
-    const crop = cropOf(a.crop);
-    const seed = seedPrice(tx.state, crop, ctx.pid);
-    const start = plantStart(tx.state, a.crop, ctx.now);
-    let coins = 0;
-    let packets = 0;
-    const used = new Set();                              // Cold Frames and Sprinklers whose effect this stroke uses
-    for (const id of ok) {
-      const plot = tx.get(['farm', 'objects', id]);
-      // in season by the calendar, or by a Greenhouse / Cold Frame: -10 % time, fixed at planting; watered; a Totem
-      const { cut, season, forced, sprinkled } = plotCut(tx.state, crop, plot, start, used);
-      const rec = { def: a.crop, plantedAt: ctx.now, readyAt: ctx.now + cutMs(crop.growMs, cut), by: ctx.pid,
-        cycle: plot.cycle, cut };
-      if (how[id] === 'packet') { rec.packet = true; packets++; } else { rec.paid = seed; coins += seed; }
-      if (a.golden) rec.golden = true;
-      if (season) rec.season = true;
-      if (forced) rec.forced = true;
-      if (sprinkled) rec.water = 'sys';
-      tx.set(['farm', 'objects', id, 'crop'], rec);
-      tx.del(['farm', 'objects', id, 'rcpt']);           // a used plot is no longer "pristine" (tech §15.3)
-      const ev = { e: 'planted', id, crop: a.crop, by: ctx.pid };
-      if (a.golden) ev.golden = true;
-      if (season) ev.season = true;
-      if (rec.packet) ev.packet = true;
-      tx.emit(ev);
-    }
-    useReceipts(tx, used);
-    // QA r2 F2-03: a planting stroke the farmer confirmed as a BIG_SPEND (the tracker's Plant for later card asks first)
-    // tells the partner like any big purchase (GDD §6.3; feedback.js bigSpendLine): an event only, no state
-    if (coins > 0 && confirmed(a, ERR.BIG_SPEND) && isBigSpend(tx.state, ctx.pid, ctx.now, coins)) {
-      tx.emit({ e: 'bigSpend', by: ctx.pid, coins, acorns: 0, what: a.crop, n: ok.length });
-    }
-    if (coins > 0) spend(tx, ctx, coins, 'seed');
-    if (packets > 0) tx.inc(['farm', 'seeds', a.crop], -packets, { dropZero: true });
-    if (a.golden) tx.inc(['farm', 'golden'], -ok.length);
-    formGiants(tx, ctx, ok);
+    plantAll(tx, ctx, ok.map((id) => ({ id, crop: a.crop, how: how[id] })), a);
   },
 };
 
@@ -401,14 +467,116 @@ export const fertilize = {
   },
 };
 
+/** Milliseconds Fertilizer would save on crop plot `o` now (>= 0). */
+const fertSaves = (o, now) => Math.max(0, Math.min(extraCutMs(cropOf(o.crop.def).growMs, o.crop.cut ?? 0,
+  FERTILIZER.timeBp), o.crop.readyAt - now));
+
+/**
+ * What "Spread on everything" would do now (version 2): { ids, want, have, code }. ids = the growing crops it reaches
+ * with the Fertilizer there is, those it saves the most time first (then by id); want = every crop that could take it.
+ * code: why it cannot run (LOCKED, NO_ITEMS, NOT_NEEDED: nothing growing can take it), else null. Pure.
+ */
+export function spreadView(state, ctx, ids = null) {
+  if (!fertilizerLive(state)) return { ids: [], want: 0, have: 0, code: ERR.LOCKED };
+  const have = available(state, FERTILIZER.item);
+  const all = (ids ?? sortedKeys(state.farm.objects)).filter((id) => fertilizeCode(objectOf(state, id), ctx) === null);
+  if (!ids) {
+    const save = new Map(all.map((id) => [id, fertSaves(state.farm.objects[id], ctx.now)]));
+    all.sort((x, y) => save.get(y) - save.get(x) || (x < y ? -1 : 1));
+  }
+  return { ids: all.slice(0, have), want: all.length, have,
+    code: !all.length ? ERR.NOT_NEEDED : have <= 0 ? ERR.NO_ITEMS : null };
+}
+
+/** Version 2: Fertilizer on every growing crop that can take it (or on `ids`): the scoop's own stroke, in one tap. */
+export const spreadFertilizer = {
+  schema: { ids: V.opt(V.list(V.objId, MAX_BATCH)) },
+  check(state, a, ctx) {
+    return spreadView(state, ctx, a.ids).code;
+  },
+  apply(tx, a, ctx) {
+    const { ids } = spreadView(tx.state, ctx, a.ids);
+    fertilize.apply(tx, { ids }, ctx);
+    tx.emit({ e: 'fertilizedAll', n: ids.length, by: ctx.pid });
+  },
+};
+
+// ---- golden soil (version 2, M5) ----------------------------------------------------------------------------------
+
+/**
+ * The next soil tier of plot `o`: { tier: 1..3, coins, unlock, ribbonBp }, or null when it is golden already. Pure (the
+ * brush's price tag and the plot card ask it too).
+ */
+export function soilNext(o) {
+  const tier = (o?.soil ?? 0) + 1;
+  const row = GROWTH.soil.tiers[tier - 1];
+  return row ? { tier, ...row } : null;
+}
+
+/**
+ * What painting golden soil over plots `ids` does now: every plot one tier, in stroke order, as far as the coins go.
+ * { ok: [ids], coins, whole, code } (whole: what all of them would cost, with the coins for it; code: why nothing would
+ * happen). NOT_FOUND no plot, ALREADY_DONE golden, LOCKED the farm's level, NO_COINS. Pure: the client prices a stroke
+ * with it.
+ */
+export function soilPlan(state, ids) {
+  const level = levelOf(state);
+  let coins = 0;
+  let whole = 0;
+  const r = planBatch(ids, (id) => {
+    const o = objectOf(state, id);
+    if (!isPlot(o)) return ERR.NOT_FOUND;
+    const next = soilNext(o);
+    if (!next) return ERR.ALREADY_DONE;
+    if (level < next.unlock) return ERR.LOCKED;
+    whole += next.coins;
+    if (state.farm.wallet.coins < coins + next.coins) return ERR.NO_COINS;
+    coins += next.coins;
+    return null;
+  }, SOFT);
+  return { ...r, coins, whole };
+}
+
+/**
+ * `enrichSoil { id | ids }`: golden soil, one tier a plot a stroke, whatever stands on it (GROWTH.soil). It stays with
+ * the plot when it moves; its coins join what the plot cost, so selling the plot gives back the same share of both.
+ * `max`: what the stroke cost on the painter's screen. A plot the partner painted meanwhile would take its next, dearer
+ * layer (QA v2 r1 T-3): then the whole stroke waits for the question (PRICE), or for the coins.
+ */
+export const enrichSoil = {
+  schema: { ...STROKE, max: V.opt(PRICE_SEEN) },
+  check(state, a, ctx) {
+    if (!oneTarget(a)) return ERR.BAD_ARGS;
+    const { code, coins, whole } = soilPlan(state, targetsOf(a));
+    if (code) return code;
+    if (a.max !== undefined && whole > a.max && !confirmed(a, ERR_PRICE)) return whole > coins ? ERR.NO_COINS : ERR_PRICE;
+    return isBigSpend(state, ctx.pid, ctx.now, coins) && !confirmed(a, ERR.BIG_SPEND) ? ERR.BIG_SPEND : null;
+  },
+  apply(tx, a, ctx) {
+    const { ok, coins } = soilPlan(tx.state, targetsOf(a));
+    const big = isBigSpend(tx.state, ctx.pid, ctx.now, coins);
+    for (const id of ok) {
+      const o = tx.get(['farm', 'objects', id]);
+      const next = soilNext(o);
+      const paid = { coins: (o.paid?.coins ?? 0) + next.coins, acorns: o.paid?.acorns ?? 0 };
+      tx.set(['farm', 'objects', id, 'soil'], next.tier);
+      tx.set(['farm', 'objects', id, 'paid'], paid);
+      tx.del(['farm', 'objects', id, 'rcpt']);
+      tx.emit({ e: 'enriched', id, soil: next.tier, coins: next.coins, by: ctx.pid });
+    }
+    spend(tx, ctx, coins, 'soil');
+    if (big) tx.emit({ e: 'bigSpend', by: ctx.pid, coins, acorns: 0, what: 'soil', n: ok.length });
+  },
+};
+
 // ---- harvest ----------------------------------------------------------------------------------------------------
 
 const rolled = (ctx, bp, ...keys) => bp > 0 && Math.floor(ctx.rng(...keys) * 10_000) < bp;
 
 /**
  * What harvesting plot `id` yields now (pure: the same in check, apply and on every client).
- * Units: yield + 1 with Compost + 1 for a blue ribbon (Golden Seed, or the Compost's chance: 10 % + 2 points per
- * mastery star, +5 at Gold, at most 24 %) + 1 on the ★3 chance (15 %) + 1 on a Scarecrow's chance (5 %) + 1 on a
+ * Units: yield + 1 with Compost + a blue ribbon's (prized.js: one more unit for the Compost's chance, the Lucky Clover
+ * or a Golden Seed; the base yield once more when the golden soil earned it, `soil`) + 1 on the ★3 chance (15 %) + 1 on a Scarecrow's chance (5 %) + 1 on a
  * crate's Lucky Ladybugs' chance while they stay (25 %, 1.0; `lady`). Rolls are keyed by (farmSeed, plot id, plot
  * cycle): client and server agree and a reload cannot re-roll (GDD §9 #46, R16).
  */
@@ -421,21 +589,11 @@ export function harvestOf(state, id, ctx, used = null) {
   const G = GROWTH.compost;
   let qty = crop.yield;
   let bonus = 0;
-  let ribbon = false;
   if (plot.compost) bonus += G.bonusUnits;
   if (c.fert !== undefined) bonus += FERTILIZER.bonusUnits;      // wave 4: Fertilizer (stacks with Compost)
-  // the Lucky Clover (wave 4b relic): its points on top of the Compost chance (and above its cap), and a chance of its
-  // own on a crop without Compost
-  const luck = relicLuckBp(state);
-  if (c.golden) ribbon = true;
-  else if (plot.compost) {
-    // Gold's +5 points is the crops mastery effect ribbonBp (MASTERY.effects.crops[3]); counted once
-    // + the harvester's Grower perk (+3 points, M2), all within the 24 % cap
-    const chance = Math.min(G.maxBp, G.ribbonBp + G.perStarBp * Math.min(stars, 3) + fx.ribbonBp
-      + playerPerk(state, ctx.pid, 'grower', 'ribbonBp')) + luck;
-    ribbon = rolled(ctx, chance, 'ribbon', id, plot.cycle);
-  } else if (luck > 0) ribbon = rolled(ctx, luck, 'ribbon', id, plot.cycle);
-  if (ribbon) bonus += G.ribbonUnits;
+  // the blue ribbon: the roll the field already shows (prized.js), plus the harvester's own Grower perk
+  const prize = ribbonOf(state, id, { pid: ctx.pid });
+  bonus += ribbonUnits(prize, crop.yield);
   if (rolled(ctx, fx.bonusUnitBp, 'star3', id, plot.cycle)) bonus += 1;
   if (rolled(ctx, playerPerk(state, ctx.pid, 'grower', 'bonusUnitBp'), 'perk', id, plot.cycle)) bonus += 1;
   if (rolled(ctx, bonusBpNear(state, plot, 'crops', used), 'scarecrow', id, plot.cycle)) bonus += 1;
@@ -450,22 +608,55 @@ export function harvestOf(state, id, ctx, used = null) {
   const fresh = ctx.now <= c.readyAt + crop.freshMs;
   // XP in hundredths (RC-13): the stroke adds them to farm.xpFrac and pays whole XP; Fresh adds 10 % on every crop
   const xp100 = crop.xp100 + (fresh ? mulBp(crop.xp100, GROWTH.fresh.xpBonusBp) : 0);
-  return { crop: c.def, qty, bonus, ribbon, fresh, xp100, planter: c.by, star: stars, ...(lady ? { lady: true } : {}) };
+  return { crop: c.def, qty, bonus, ribbon: prize !== null, fresh, xp100, planter: c.by, star: stars,
+    ...(prize === 'soil' ? { soil: true } : {}), ...(lady ? { lady: true } : {}) };
 }
 
-function planHarvest(state, a, ctx) {
-  const room = mulBp(barnCap(state), MARKET.barn.overflowMulBp);
-  let held = stockOf(state) + overflowOf(state);
-  return planBatch(targetsOf(a), (id) => {
+/** A stroke's plan, plot by plot in order: the returned step says why plot `id` cannot be harvested now, or null. */
+function harvestStep(state, ctx) {
+  const room = strokeRoom(state);
+  return (id) => {
     const plot = objectOf(state, id);
     if (!isPlot(plot)) return ERR.NOT_FOUND;
     if (!plot.crop) return ERR.EMPTY;
     if (!isReady(plot.crop, ctx.now, ctx.grace)) return ERR.NOT_READY;
     if (plot.crop.giant !== undefined) return ERR.LOCKED;   // a Giant is felled with the Axe (actions/giant.js)
-    if (held >= room) return ERR.STORAGE_FULL;           // at 2 x capacity the crop waits, ripe (GDD §3.6, §9 #4)
-    held += harvestOf(state, id, ctx).qty;
+    if (room.full(plot.crop.def)) return ERR.STORAGE_FULL;   // at 2 x capacity the crop waits, ripe (GDD §3.6, §9 #4)
+    room.add(plot.crop.def, harvestOf(state, id, ctx).qty);
     return null;
-  }, SOFT);
+  };
+}
+
+/** What `harvest {id | ids}` would do now: { ok: [plot id], code }. Pure. */
+export const planHarvest = (state, a, ctx) => planBatch(targetsOf(a), harvestStep(state, ctx), SOFT);
+
+/** Harvest the plots `ok` (planned) in order: the one writer of a harvest (`harvest` and `sweep`). */
+function harvestAll(tx, ctx, ok) {
+  const from = tx.events.length;
+  // read every outcome BEFORE writing: the scarecrow/stars of the stroke's state apply to the whole stroke
+  const used = new Set();                                // Scarecrows and hives whose chance this stroke used
+  const outs = ok.map((id) => [id, harvestOf(tx.state, id, ctx, used)]);
+  useReceipts(tx, used);
+  let frac = tx.state.farm.xpFrac ?? 0;
+  for (const [id, h] of outs) {
+    frac += h.xp100;
+    const xp = Math.floor(frac / 100);                    // whole XP paid with this plot; the rest carries over
+    frac -= xp * 100;
+    const plot = tx.get(['farm', 'objects', id]);
+    intake(tx, h.crop, h.qty);
+    proofDeed(tx, 'harvest', h.crop, h.qty);
+    if (h.ribbon) restoreDeed(tx, ctx, 'prized_crop', 1);    // the Stone Bridge's Fair Prizes (GDD §5.9)
+    tx.set(['farm', 'objects', id, 'crop'], null);
+    tx.set(['farm', 'objects', id, 'cycle'], plot.cycle + 1);
+    tx.del(['farm', 'objects', id, 'compost']);
+    // what grew here (v2): "the same again" knows it when the plot stands empty
+    if (plot.last !== h.crop) tx.set(['farm', 'objects', id, 'last'], h.crop);
+    tx.emit({ e: 'harvested', id, crop: h.crop, qty: h.qty, by: ctx.pid, planter: h.planter, xp, xp100: h.xp100,
+      fresh: h.fresh, ribbon: h.ribbon, bonus: h.bonus, star: h.star, ...(h.soil ? { soil: true } : {}),
+      ...(h.lady ? { lady: true } : {}) });
+  }
+  if (frac !== (tx.state.farm.xpFrac ?? 0)) tx.set(['farm', 'xpFrac'], frac);
+  autoSell(tx, ctx, from);                                // "keep N, sell the rest": the goods of this stroke only
 }
 
 export const harvest = {
@@ -475,27 +666,91 @@ export const harvest = {
     return planHarvest(state, a, ctx).code;
   },
   apply(tx, a, ctx) {
-    const { ok } = planHarvest(tx.state, a, ctx);
-    // read every outcome BEFORE writing: the scarecrow/stars of the stroke's state apply to the whole stroke
-    const used = new Set();                              // Scarecrows and hives whose chance this stroke used
-    const outs = ok.map((id) => [id, harvestOf(tx.state, id, ctx, used)]);
-    useReceipts(tx, used);
-    let frac = tx.state.farm.xpFrac ?? 0;
-    for (const [id, h] of outs) {
-      frac += h.xp100;
-      const xp = Math.floor(frac / 100);                  // whole XP paid with this plot; the rest carries over
-      frac -= xp * 100;
-      const plot = tx.get(['farm', 'objects', id]);
-      intake(tx, h.crop, h.qty);
-      proofDeed(tx, 'harvest', h.crop, h.qty);
-      if (h.ribbon) restoreDeed(tx, ctx, 'prized_crop', 1);    // the Stone Bridge's Fair Prizes (GDD §5.9)
-      tx.set(['farm', 'objects', id, 'crop'], null);
-      tx.set(['farm', 'objects', id, 'cycle'], plot.cycle + 1);
-      tx.del(['farm', 'objects', id, 'compost']);
-      tx.emit({ e: 'harvested', id, crop: h.crop, qty: h.qty, by: ctx.pid, planter: h.planter, xp, xp100: h.xp100,
-        fresh: h.fresh, ribbon: h.ribbon, bonus: h.bonus, star: h.star, ...(h.lady ? { lady: true } : {}) });
+    harvestAll(tx, ctx, planHarvest(tx.state, a, ctx).ok);
+  },
+};
+
+// ---- sweep (v2) ---------------------------------------------------------------------------------------------------
+
+/** "Plant what grew here" (the `crop` argument of `sweep`). */
+export const SAME = 'same';
+
+/**
+ * What `sweep {ids, crop}` would do now, plot by plot in order: a ripe plot is harvested, then planted; an empty one is
+ * planted; anything else is passed over. `crop` 'same': the crop just harvested there, on an empty plot the last one
+ * that grew there (`plot.last`). A harvest never waits for the planting: out of coins, or a crop this farm may not plant
+ * now (retired, a later level), and the plot is only harvested.
+ * @returns {{ ripe: string[], picks: Array<{ id: string, crop: string, how: string }>, short: boolean,
+ *   full: number, code: string | null }}  short: a plot was left empty for want of coins; full: ripe plots the Barn had no
+ *   room for; code: why nothing at all would happen (economy.whyNone), else null
+ */
+export function planSweep(state, a, ctx) {
+  const reap = harvestStep(state, ctx);
+  const take = seedPurse(state, ctx.pid);
+  const out = { ripe: [], picks: [], short: false, full: 0, code: null };
+  let first = null;
+  for (const id of a.ids) {
+    const why = reap(id);
+    const plot = objectOf(state, id);
+    if (why === null) out.ripe.push(id);
+    else if (why !== ERR.EMPTY) {
+      if (why === ERR.STORAGE_FULL) out.full++;
+      first = whyNone(first, why);
+      continue;
     }
-    if (frac !== (tx.state.farm.xpFrac ?? 0)) tx.set(['farm', 'xpFrac'], frac);
+    const cropId = a.crop !== SAME ? a.crop : why === null ? plot.crop.def : plot.last;
+    const crop = cropId === undefined ? undefined : cropOf(cropId);
+    if (!crop) { if (why) first ??= ERR.EMPTY; continue; }
+    if (!plantable(state, crop)) { if (why) first ??= ERR.LOCKED; continue; }
+    const how = take(cropId);
+    if (how) out.picks.push({ id, crop: cropId, how });
+    else { out.short = true; if (why) first = whyNone(first, ERR.NO_COINS); }
+  }
+  if (!out.ripe.length && !out.picks.length) out.code = first ?? ERR.EMPTY;
+  return out;
+}
+
+/** The planting half of a sweep, once its harvest is in: { picks, short } over the plots that stand empty in `state`. */
+function sweepSeeds(state, a, ctx) {
+  const take = seedPurse(state, ctx.pid);
+  const picks = [];
+  let short = false;
+  for (const id of a.ids) {
+    const plot = objectOf(state, id);
+    if (!isPlot(plot) || plot.crop) continue;
+    const cropId = a.crop !== SAME ? a.crop : plot.last;
+    const crop = cropId === undefined ? undefined : cropOf(cropId);
+    if (!crop || !plantable(state, crop)) continue;
+    const how = take(cropId);
+    if (how) picks.push({ id, crop: cropId, how });
+    else short = true;
+  }
+  return { picks, short };
+}
+
+/**
+ * `sweep { ids, crop: cropId | 'same' }` (v2): one pull over the field. Every plot gets exactly what `harvest` and then
+ * `plant` would give it on the same state (the same writers, the same events), in one action and one journal line; a
+ * closing `swept` says what came of it. The credit (XP, level-ups, stars) is settled after both, as for any action: a
+ * level-up reached by a sweep finishes everything growing (owner rule 2026-10-04), the plots it just planted included.
+ * The planting is planned again after the harvest: what a "keep N" rule just sold may pay for the seeds, as by hand.
+ * The Tractor works in the same strokes (`sweepPlots`; machines.js), so its level-up finishes what it planted as well.
+ */
+export function sweepPlots(tx, a, ctx) {
+  const { ripe, full } = planSweep(tx.state, a, ctx);
+  if (ripe.length) harvestAll(tx, ctx, ripe);
+  const { picks, short } = sweepSeeds(tx.state, a, ctx);
+  if (picks.length) plantAll(tx, ctx, picks, a);
+  return { harvested: ripe.length, planted: picks.length, ...(short ? { short: true } : {}), ...(full ? { full } : {}) };
+}
+
+export const sweep = {
+  schema: { ids: V.list(V.objId, MAX_BATCH), crop: V.any(V.oneOf(SAME), V.content('crops')) },
+  check(state, a, ctx) {
+    return planSweep(state, a, ctx).code;
+  },
+  apply(tx, a, ctx) {
+    tx.emit({ e: 'swept', by: ctx.pid, ...sweepPlots(tx, a, ctx) });
   },
 };
 

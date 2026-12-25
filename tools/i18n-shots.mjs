@@ -33,11 +33,12 @@
 // whole run (so a renamed class cannot make the gate blind). Text under 13 px is reported as a warning.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { WebSocket } from 'ws';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -97,10 +98,11 @@ const counted = new Set();
 const NO_ELLIPSIS = '.tc-t, .goal[data-slot="now"] .gt, .players .title, .hh-panel-title-text';
 
 function serve(mode, dataDir) {
-  const dir = dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'hh-i18n-'));
+  const dir = dataDir || scratchDir('hh-i18n-');
   const env = { ...process.env, PORT: String(port), HH_DATA_DIR: dir, HH_DEV: '1', HH_TZ: TZ, HH_HARNESS_MOCK: '1' };
   if (mode === 'multi') env.HH_MODE = 'multi';
   const proc = spawn(process.execPath, ['server/index.js'], { cwd: SERVE_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  endWithMe(proc);
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
@@ -120,7 +122,7 @@ const LONG_NAME = 'Константин-Борис';
  * past their edges), so every partner surface of the walk carries the longest name.
  */
 function copySave(src, tag) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `hh-i18n-${tag}-`));
+  const dir = scratchDir(`hh-i18n-${tag}-`);
   fs.cpSync(path.resolve(ROOT, src), dir, { recursive: true });
   try {
     const file = path.join(dir, 'farm.json');
@@ -295,6 +297,22 @@ async function scan(page, tag) {
       if (s.scrollLeft + s.clientWidth < s.scrollWidth - 2 && getComputedStyle(s, '::after').visibility !== 'visible') res.fail.push({ kind: 'tabs past the edge, no cue', text: 'right', cls });
       if (s.scrollLeft > 2 && getComputedStyle(s, '::before').visibility !== 'visible') res.fail.push({ kind: 'tabs past the edge, no cue', text: 'left', cls });
     }
+    // v2 glitch 5 (the Fair result's two Bulgarian buttons ran off both edges of a phone): no button may reach outside
+    // its panel, cut or not. A row that scrolls sideways may (its cue is checked above)
+    for (const p of document.querySelectorAll('.hh-panel:not([hidden])')) {
+      if (inMotion(p)) continue;
+      const pr = p.getBoundingClientRect();
+      for (const b of p.querySelectorAll('button, a.btn, [role="button"]')) {
+        if (b.closest('svg, [hidden], .sr-only') || !vis(b)) continue;
+        const br = b.getBoundingClientRect();
+        if (br.width === 0 || br.height === 0) continue;
+        const over = Math.round(Math.max(br.right - pr.right, pr.left - br.left));
+        if (over < 2) continue;
+        let row = null;
+        for (let n = b.parentElement; n && n !== p; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowX) && !n.classList.contains('hh-panel-scroll')) { row = n; break; }
+        if (!row) res.fail.push({ kind: 'button outside its panel', text: b.textContent.trim().replace(/\s+/g, ' ').slice(0, 40), cls: String(b.className).slice(0, 40), over });
+      }
+    }
     // dock labels that overlap their neighbours (the old check, kept)
     const lbls = [...document.querySelectorAll('.dock-minis .dock-mini .lbl')].filter((l) => l.offsetParent).map((l) => l.getBoundingClientRect());
     for (let i = 1; i < lbls.length; i++) if (lbls[i].left < lbls[i - 1].right - 1 && Math.abs(lbls[i].top - lbls[i - 1].top) < 4) res.fail.push({ kind: 'overlap', text: 'dock-mini labels overlap', over: Math.round(lbls[i - 1].right - lbls[i].left) });
@@ -386,7 +404,8 @@ async function walkPanels(page, dev, { data = false } = {}) {
     animals: () => { const o = firstOf(/coop|cow_barn|pasture|hutch|pen|sty/); return o && { id: o.id }; },
     tree: () => { const o = firstOf(/_tree$/); return o && { id: o.id }; },
   };
-  const skip = new Set(['confirm', 'naming', 'newkey', 'helper-letter', 'helper-ready', 'leagueResult', 'duelResult', 'fairCeremony', 'recap']);
+  // v2: the three result cards are walked too (glitch 5 was on one of them, and this list hid it from the gate)
+  const skip = new Set(['confirm', 'naming', 'newkey', 'helper-letter', 'helper-ready', 'recap']);
   let duetCard = null;
   let shopCard = null;
   for (const name of list) {
@@ -586,7 +605,7 @@ async function msTo21(page) {
 }
 
 const browser = await puppeteer.launch({
-  executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new', protocolTimeout: 240000,
+  executablePath: chromePath(), headless: 'new', protocolTimeout: 240000,
   args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1400,900'],
 });
 let srv = null;

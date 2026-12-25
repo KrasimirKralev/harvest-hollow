@@ -87,6 +87,7 @@ export default {
   'game.moved.moved': '{name} moved your {thing}.',
   'game.moved.movedPinned': '{name} moved your pinned {thing}.',
   'game.moved.back': 'Move it back',
+  'game.moved.held': '{name} put away what you were holding: {thing}.',
   'game.raceMany': { one: '{name} got to {n} of these first ♥', other: '{name} got to {n} of these first ♥' },
   'game.golden.start': 'Golden Hour! Everything you start now grows 10% faster.',
 

@@ -21,7 +21,7 @@ export const FEATURES = [
     text: 'Stand next to each other and both press high-five: a Spark gives you both +10 % XP for 10 minutes.' }),
   f('tutorial', 'Fields and Barnyard tracks', 1, 'M1a'),
   f('orders', 'Orders Board', 2, 'M1a', { title: 'Mabel\'s Order Board',
-    text: 'Orders pay more than the market, in coins and XP, and never expire. A filled slot refills in 15 minutes.' }),
+    text: 'Orders pay more than the market, in coins and XP together, and never expire. A filled slot refills in 15 minutes.' }),
   f('help_flags', 'Help flags and pins', 2, 'M1a', { title: 'I\'m on it',
     text: 'Pin an order you are working on, or flag it "Need help": when your partner fills it you both get '
       + 'a Heart.' }),
@@ -249,7 +249,15 @@ export const FEATURES = [
     show: { panel: 'market', args: { tab: 'tools', focus: 'wide_sickle' } },
     text: 'The Wide Sickle in the Market harvests 4 plots in one touch. Your field, in a quarter of the strokes.' },
   { drip: 'brush', shop: false }),
+  // Version 2 (lane first): what is new, for a farmer who joined before it (V2_SINCE); `show: 'v2'` opens four pictures
+  // (ui/v2-news.js). Said once per farmer, before any other card.
+  f('new_2_0', 'New in version 2', 1, 'M1a', { title: 'New in version 2', key: 'feat.card.new_2_0', show: 'v2',
+    text: 'One swipe harvests and plants. The Machine Shed, Winter Lights and golden soil are waiting too.' },
+  { drip: 'v2', shop: false }),
 ];
+
+/** Who joined before this moment (server time: the release, 25 December 2026, 06:00 UTC) knew the farm before version 2. */
+export const V2_SINCE = 1_798_178_400_000;
 
 /** The brush tip waits for a harvest stroke this long (plots) with the 1 x 1 sickle (features#F3). */
 export const BRUSH_TIP_PLOTS = 20;

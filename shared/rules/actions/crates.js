@@ -8,8 +8,9 @@
 //   until  when nobody opened it: the crate's loot goes to the Barn by itself (so it never blocks a build spot long)
 // farm.crates = { k, n }: the last pass handled (catch-up after downtime handles only the latest) and crates so far.
 //
-//   _crate {}      (system, time-driven: dueSystemActions) collect expired crates into the Barn, then handle the
-//                  newest pass: with chance CRATES.dropBp, while fewer than CRATES.maxOpen crates wait, drop one
+//   _crate {away?} (system, time-driven: dueSystemActions) collect expired crates into the Barn, then handle the
+//                  newest pass: with chance CRATES.dropBp, while fewer than CRATES.maxOpen crates wait, drop one.
+//                  `away`: nobody is around (below), so only the expired crates
 //   openCrate {id} either player (predicted): the lid pops, the loot is paid (crateLoot), the crate is gone
 //
 // Loot (crateLoot, pure): coins (E-hours of the farm's level, rolled in CRATES.coinsBp), XP (a share of the level's
@@ -18,6 +19,13 @@
 // finished album) drop out of the draw. Events: crateDropped (render: the parachute), crateOpened (the loot card, the
 // fly-to-HUD, the feed line; `auto` when the crate went to the Barn by itself).
 // 1.0: a crate a farmer opens may also hold a rare power-up, on its own roll (../powerups.js).
+//
+// Version 2 (scope decision 1): the balloon drops a crate only while a farmer is on the farm or was there within the last
+// CRATES.keepMs (4 hours). An empty farm had earned ~80,000 coins a day from crates nobody saw; now an absence is worth
+// its first evening. Everything else is as it was: two crates wait at most, one nobody opens goes to the Barn with its
+// loot, so no build spot stays blocked. The decision is made where the action is scheduled (someoneAround, from the
+// server's `{ online }`, server/engine.js dueEnv) and travels in the action's journaled args: `_crate {}` replays exactly
+// as it ran, whoever is online then, and so does every line written before this rule.
 import { CRATES, BOOSTS, levelFromXp, levelRow, eHours, itemOf, defOf, isLive, decorOf } from '../../content/index.js';
 import { ERR } from '../../net/protocol.js';
 import { V } from '../schema.js';
@@ -54,18 +62,46 @@ export function cratesOn(state) {
 const unlocked = (state) => cratesLive() && levelFromXp(state.farm.xp) >= CRATES.unlock;
 const lastPass = (state) => (Number.isSafeInteger(state.farm.crates?.k) ? state.farm.crates.k : null);
 
-/** True when `_crate` has work: an expired crate, or a new balloon pass since the last one handled. */
-export function crateDue(state, now) {
-  if (!state.farm.crates) return false;
-  for (const id of cratesOn(state)) if (state.farm.objects[id].until <= now) return true;
-  if (!unlocked(state)) return false;
-  return passOf(now) > lastPass(state);
+/**
+ * Until when the farm counts as visited (epoch ms): Infinity while a farmer is connected, else CRATES.keepMs after the
+ * last one left. `lastSeenAt` alone is not enough: it is stamped when the last socket closes, so a farmer who plays for
+ * five hours would look away. `env` = the server's facts ({ online: [pid] }); without them only lastSeenAt counts, so a
+ * caller that forgets them can never pay an empty farm.
+ */
+export function aroundUntil(state, env) {
+  if (Array.isArray(env?.online) && env.online.some((pid) => Object.hasOwn(state.players, pid))) return Infinity;
+  let t = -Infinity;
+  for (const pid of Object.keys(state.players)) {
+    const at = state.players[pid].lastSeenAt;
+    if (Number.isSafeInteger(at)) t = Math.max(t, at + CRATES.keepMs);
+  }
+  return t;
 }
 
+/** True while the balloon drops crates on this farm: a farmer is here, or was within the last CRATES.keepMs. */
+export const someoneAround = (state, now, env) => aroundUntil(state, env) >= now;
+
+const expiredOn = (state, now) => cratesOn(state).some((id) => state.farm.objects[id].until <= now);
+const passDue = (state, now) => unlocked(state) && passOf(now) > lastPass(state);
+
+/**
+ * The `_crate` args that are due at `now`, or null: `{}` a new balloon pass (and any expired crate), `{ away: true }`
+ * an expired crate on a farm nobody is around on (the passes wait: the first one after a farmer is back is handled).
+ */
+export function crateWork(state, now, env) {
+  if (!state.farm.crates) return null;
+  if (passDue(state, now) && someoneAround(state, now, env)) return {};
+  return expiredOn(state, now) ? (someoneAround(state, now, env) ? {} : { away: true }) : null;
+}
+
+/** True when `_crate` has work: an expired crate, or a new balloon pass while somebody is around. */
+export const crateDue = (state, now, env) => crateWork(state, now, env) !== null;
+
 /** The next moment `_crate` will have work (the next pass's drop, a crate's expiry), Infinity when none. */
-export function crateNextAt(state, now) {
+export function crateNextAt(state, now, env) {
   if (!state.farm.crates) return Infinity;
   let t = unlocked(state) ? dropMomentOf(Math.max(passOf(now), lastPass(state)) + 1) : Infinity;
+  if (t > aroundUntil(state, env)) t = Infinity;
   for (const id of cratesOn(state)) t = Math.min(t, state.farm.objects[id].until);
   return t;
 }
@@ -180,14 +216,19 @@ function payCrate(tx, ctx, id, auto) {
   tx.emit(ev);
 }
 
-/** `_crate {}` (system): expired crates to the Barn, then the newest balloon pass may drop one. Catch-up safe. */
+/**
+ * `_crate {away?}` (system): expired crates to the Barn, then the newest balloon pass may drop one. Catch-up safe.
+ * check() reads only the state, the time and the args (never who is online), so a journal replays as it ran.
+ */
 export const _crate = {
-  schema: {},
+  schema: { away: V.opt(V.bool) },
   check(state, a, ctx) {
-    return crateDue(state, ctx.now) ? null : ERR.ALREADY_DONE;
+    if (!state.farm.crates) return ERR.ALREADY_DONE;
+    return expiredOn(state, ctx.now) || (!a.away && passDue(state, ctx.now)) ? null : ERR.ALREADY_DONE;
   },
   apply(tx, a, ctx) {
     for (const id of cratesOn(tx.state)) if (tx.state.farm.objects[id].until <= ctx.now) payCrate(tx, ctx, id, true);
+    if (a.away) return;
     const k = passOf(ctx.now);
     const c = tx.state.farm.crates;
     if (!unlocked(tx.state) || !(k > c.k)) return;

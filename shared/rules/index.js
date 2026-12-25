@@ -52,7 +52,8 @@ import { parseArgs } from './schema.js';
 import { processEvents } from './progress.js';
 import { roll } from './rng.js';
 
-export { RULES_VERSION } from './version.js';
+import { RULES_VERSION } from './version.js';
+export { RULES_VERSION };
 export { CELEBRATIONS, FX_EVENTS } from './progress.js';
 import * as farming from './actions/farming.js';
 import * as trees from './actions/trees.js';
@@ -82,6 +83,12 @@ import * as relics from './actions/relics.js';
 // wave 5 (the owners' wish list): babies in the pen (+ `_pen`), the one-time land migration (`_land`)
 import * as pen from './actions/pen.js';
 import * as land from './actions/land.js';
+// version 2 (rules lane): the Machine Shed
+import * as machines from './actions/machines.js';
+// version 2: the festival of the season (+ `_event`)
+import * as festival from './actions/event.js';
+// version 2: the merchant's wagon
+import * as wagon from './actions/wagon.js';
 import { SYSTEM_ACTIONS } from './system.js';
 
 // rules-goals owns the block between `// >>> goals actions` and `// <<< goals actions`: import its action
@@ -125,7 +132,8 @@ function registry(...families) {
 
 /** Null-prototype frozen registry: ACTIONS['constructor'] is undefined. */
 export const ACTIONS = registry(farming, trees, animals, crafting, market, storage, decor, boosts, expansions,
-  beauty, restoration, town, pets, breeding, fishing, interior, upgrades, weeds, avatar, crates, relics, pen, land,
+  beauty, restoration, town, pets, breeding, fishing, interior, upgrades, weeds, avatar, crates, relics, pen, land, machines,
+  festival, wagon,
   ...GOALS_FAMILIES, SYSTEM_ACTIONS);
 
 /** Server-side readiness grace; the client passes 0. */
@@ -137,15 +145,16 @@ export const isSystemType = (type) => typeof type === 'string' && type.startsWit
 /**
  * Build an action context. The single place that defines ctx, so prediction, authority and replay match.
  * @param {object} state
- * @param {{ now: number, pid: string, cid: string, seq: number, ext?: object, grace?: number }} o
+ * @param {{ now: number, pid: string, cid: string, seq: number, ext?: object, grace?: number, rules?: number }} o
+ *   rules: the RULES_VERSION the action is decided under: this build's, except in the replay of an older build's journal
  */
-export function makeCtx(state, { now, pid, cid, seq, ext = {}, grace = 0 }) {
+export function makeCtx(state, { now, pid, cid, seq, ext = {}, grace = 0, rules = RULES_VERSION }) {
   const seed = state.meta.farmSeed;
   // Ids this action creates start with `${cid}.${seq36}.`; system actions use cid 'sys', whose ids are not
   // client-chosen, so only player actions are guarded.
   const mine = pid === 'sys' ? null : `${cid}.${seq.toString(36)}.`;
   return Object.freeze({
-    now, pid, cid, seq, ext: Object.freeze({ ...ext }), grace,
+    now, pid, cid, seq, ext: Object.freeze({ ...ext }), grace, rules,
     newId: (i) => makeId(cid, seq, i),
     rng: (...keys) => {
       if (mine) {

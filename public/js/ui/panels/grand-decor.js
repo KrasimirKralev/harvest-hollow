@@ -118,7 +118,7 @@ function pieceCard(ctx, kit, p, v) {
   if (locked) foot.append(h('span.pn-later', p.live ? t('market.why.unlockAt', { n: p.unlock }) : t('home.grand.later')));
   else {
     foot.append(p.tray ? h('span.pn-cost.pn-free', t('market.kit.free')) : price(p.price, { big: p.big }),
-      kit.button({ label: p.tray ? t('market.card.place') : t('home.grand.buyPlace'), glyph: 'hammer', cls: 'btn--sun', data: { place: p.id },
+      kit.button({ label: p.tray ? t('market.card.place') : t('home.grand.buyPlace'), glyph: 'hammer', data: { place: p.id },
         gate: () => {
           const f = grandView(ctx.store.state, { now: ctx.now(), pid: ctx.store.pid }).pieces.find((x) => x.id === p.id);
           return f && f.code ? { code: f.code, hint: f.hint } : null;

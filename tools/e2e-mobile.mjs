@@ -37,6 +37,8 @@ import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { createFarm, validateState } from '../shared/rules/state.js';
 import { runAction, makeCtx } from '../shared/rules/index.js';
 import { cropOf, xpForLevel } from '../shared/content/index.js';
+import { chromePath } from './chrome-path.mjs';
+import { scratchDir, endWithMe } from './scratch-dir.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -61,7 +63,7 @@ const screens = path.resolve(args.screens || path.join(ROOT, 'docs', 'qa', 'mobi
 fs.mkdirSync(screens, { recursive: true });
 const SLOW = Math.max(1, Number(args.slow || process.env.HH_E2E_SLOW || 1));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hh-e2e-mobile-'));
+const dataDir = scratchDir('hh-e2e-mobile-');
 const lanIp = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal)?.address;
 const TZ = 'Europe/Sofia';
 const WHEAT = cropOf('wheat');
@@ -118,6 +120,7 @@ async function startServer() {
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT, env: { ...process.env, PORT: String(port), HH_DATA_DIR: dataDir, HH_DEV: '1', HH_TZ: TZ }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  endWithMe(server);
   server.stdout.on('data', (d) => { serverLog += d; });
   server.stderr.on('data', (d) => { serverLog += d; });
   for (let i = 0; i < 100 && !serverLog.includes('running at') && server.exitCode === null; i++) await sleep(100);
@@ -138,7 +141,8 @@ async function syncClock(page, target) {
   }, target);
 }
 async function warp(A, B, ms) {
-  const target = await A.evaluate((x) => window.__hh.dev.warp(x), ms);
+  // the first wheat takes ten seconds (v2): on a slow machine it is ripe before the jump, and the server takes no jump <= 0
+  const target = await A.evaluate((x) => window.__hh.dev.warp(x), Math.max(1, Math.ceil(ms)));
   await syncClock(B, target - 100);
 }
 /** Rendered frames the camera must stay put over before look() reads "still" as "the pan bounds stopped it". */
@@ -359,7 +363,7 @@ try {
   await writeFixture(dataDir);
   await startServer();
   browser = await puppeteer.launch({
-    executablePath: process.env.CHROME || '/opt/google/chrome/chrome', headless: 'new',
+    executablePath: chromePath(), headless: 'new',
     args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--mute-audio',
       '--autoplay-policy=no-user-gesture-required'],
   });
@@ -381,7 +385,7 @@ try {
 
   // 1. both join -------------------------------------------------------------------------------------------------------
   const D = await open('D', 'localhost', 'p1', 'Rowan', (p) => p.setViewport({ width: 1366, height: 768 }));
-  const P = await open('P', lanIp || 'localhost', 'p2', 'Desi', (p) => p.emulate(DEVICES[DEVICE]));
+  const P = await open('P', lanIp || 'localhost', 'p2', 'Mia', (p) => p.emulate(DEVICES[DEVICE]));
   const F = await fingers(P);
   await Promise.all([D, P].map((p) => waitFor(p, () => window.__hh.view.stats().fps > 0, null, 30_000).catch(() => {})));
   await sleep(1200);
@@ -628,7 +632,15 @@ try {
     await trace(P);
     await F.doubleTap(g6);
     await sleep(1200);
-    const cf = await cam();
+    let cf = await cam();
+    // a page that draws less than a frame a second has not begun to move by then: wait for the move, then for its end
+    for (let i = 0, still = 0; i < 24 && still < 2; i++) {
+      await sleep(300);
+      const c = await cam();
+      const moved = Math.hypot(c.tx - before.tx, c.tz - before.tz) / 2 > 0.05;
+      still = moved && Math.hypot(c.tx - cf.tx, c.tz - cf.tz) < 0.02 ? still + 1 : 0;
+      cf = c;
+    }
     // where view.focus on that ground point takes the camera (the pan bounds may hold it short of the point)
     await look(P, g6.px, g6.pz);
     const want = await cam();

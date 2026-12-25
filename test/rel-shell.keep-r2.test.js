@@ -59,7 +59,7 @@ test('S2-13: the keep card waits while a side panel is open (Harvey with a wish 
   };
   K.createKeepUi({ store, ui }, { now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer });
   open.add('harvey');                                        // the farmer is typing a wish
-  for (const fn of listeners.fx) fn({ ev: { e: 'tutorialStep', done: true, pid: 'p1', step: 'plant_wheat' } });
+  for (const fn of listeners.fx) fn({ ev: { e: 'sold', by: 'p1', item: 'wheat', qty: 10, coins: 20 } });
   c.advance(20_000);
   assert.deepEqual(opened, [], 'not over Harvey\'s side panel (HEAD: the card replaced it)');
   open.delete('harvey');

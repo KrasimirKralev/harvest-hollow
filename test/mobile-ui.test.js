@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { installDom } from './ui-qa2-dom.js';
 import { makeFarm } from './helpers.js';
 import { LAYOUT_Q, layoutOf, menuBadge, menuNames, bookGroupOf } from '../public/js/ui/layout.js';
-import { sheetDismiss } from '../public/js/ui/index.js';
+import { flung, pullOff } from '../public/js/ui/sheet.js';
 import { PHONE_Q, phoneCoins } from '../public/js/ui/hud.js';
 import { ensureStylesheet } from '../public/js/ui/dom.js';
 
@@ -112,14 +112,18 @@ test('the desktop never draws the phone controls; the page is ready for notches 
   assert.match(read('css/style.css'), /--sab: env\(safe-area-inset-bottom, 0px\)/);
 });
 
-test('sheetDismiss: a third of the way or a flick closes a sheet, a wobble never does', () => {
-  assert.equal(sheetDismiss(10, 50, 600), false, 'a wobble');
-  assert.equal(sheetDismiss(24, 10, 600), false, 'never under 24 px, however quick');
-  assert.equal(sheetDismiss(120, 600, 600), false, 'a slow pull under a third');
-  assert.equal(sheetDismiss(181, 900, 600), true, 'past the 160 px cap');
-  assert.equal(sheetDismiss(100, 600, 300), true, 'a third of a short sheet');
-  assert.equal(sheetDismiss(60, 80, 700), true, 'a flick');
-  assert.equal(sheetDismiss(NaN, 10, 600), false);
+test('a sheet let go closes by where the finger was taking it (v2 S3): 0.16 s ahead, past a third or 200 px', () => {
+  assert.equal(flung(10, 0, 600), false, 'a wobble');
+  assert.equal(flung(150, 0, 600), false, 'a slow pull under a third');
+  assert.equal(flung(210, 0, 800), true, 'a thumb\'s pull on a tall sheet');
+  assert.equal(flung(105, 0, 300), true, 'a short sheet needs less');
+  assert.equal(flung(60, 1000, 800), true, 'a flick');
+  assert.equal(flung(60, 300, 800), false, 'a small nudge');
+  assert.equal(flung(300, -900, 600), false, 'far down but on its way up again');
+  assert.equal(flung(0, 5000, 600), false, 'never upwards');
+  assert.equal(flung(NaN, 10, 600), false);
+  assert.equal(pullOff(80), 80, 'down: one to one');
+  assert.equal(pullOff(-100), -35, 'up: stiff');
 });
 
 test('phoneCoins: exact up to 99,999, then short', () => {
@@ -232,9 +236,10 @@ test('the Farm book (1.0 S1, S3) borrows the HUD\'s places by group (and on a ph
   const inst = specs.menu.mount(body, { close: () => { closed++; } });
   const group = (name) => body.querySelector(`[data-dock="${name}"]`)?.closest('section')?.dataset.book;
   assert.equal(group('journal'), 'week');
-  assert.equal(group('pets'), 'animals');
-  assert.equal(group('town'), 'village');
+  assert.equal(group('pets'), 'farm', 'version 2: the animals and the village share one page, "Around the farm"');
+  assert.equal(group('town'), 'farm');
   assert.equal(group('perks'), 'you');
+  assert.equal(body.querySelector('[data-tile="settings"]').closest('section').dataset.book, 'you', 'Settings stands with what is yours');
   assert.ok(body.contains(social), 'a phone with a partner takes the together buttons in');
   assert.ok(hud.contains(dock), 'the dock stays: it is the phone bar');
   assert.ok(body.querySelector('[data-tile="settings"]'), 'a phone\'s Farm book has the Settings tile');
