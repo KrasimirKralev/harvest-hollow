@@ -63,6 +63,7 @@ const BIG_BLOOM = 24;
 export function cardShowMe(show, S, legacyId = null) {
   const ui = S.ui;
   if (show === 'v2') return ui?.panels?.has?.('v2') ? () => ui.panels.open('v2') : null;
+  if (show === 'guide') return ui?.panels?.has?.('guide') ? () => ui.panels.open('guide') : null;
   if (show === 'gift') return ui?.panels?.has?.('gift') ? () => ui.panels.open('gift') : null;
   if (show === 'farmbook') return ui?.farmBook?.open ? () => ui.farmBook.open() : ui?.panels?.has?.('menu') ? () => ui.panels.open('menu') : null;
   if (show === 'harvey') return S.harness?.open ? () => S.harness.open() : null;
@@ -395,7 +396,7 @@ export function createLevelup(S) {
     if (!st || cardShown || performance.now() < quietUntil || ui.panels.top() || S.tutorial?.active() || coachVisible()) return;
     let id = null;
     // ui-shell P-09 / features: `now` (the uproot tip only with a fresh crop), `helper` (this farm offers Harvey)
-    try { id = nextSystemCard(st, store.pid, { helper: Boolean(S.harness), now: store.now() }); } catch { return; }
+    try { id = nextSystemCard(st, store.pid, { helper: Boolean(S.harness), now: store.now(), coachOver: Boolean(S.tutorial?.over?.()) }); } catch { return; }
     const f = id && CONTENT.features.get(id);
     if (!f || !f.card) return;
     cardShown = id;
@@ -502,17 +503,23 @@ export function createLevelup(S) {
       h('div.acts.recap-foot', h('button.btn', { type: 'button', on: { click: () => ctx.close() } }, t('moments.gotIt')))));
     },
   });
-  // "New in version 2" (ui/v2-news.js): seen once it was open
-  ui.panels.register?.('v2', {
-    get title() { return t('feat.card.new_2_0.title'); },
+  // two pages of ui/v2-news.js: "New in version 2", seen once it was open; and the farm guide (2.1), for everybody: who
+  // found it gets no card about it
+  const page = (name, title, spec, onClose) => ui.panels.register?.(name, {
+    get title() { return t(title); },
     size: 'card',
     modal: true,
-    onClose: v2closed,
+    onClose,
     mount(body, ctx) {
-      lazyImport('v2-news', () => import('./v2-news.js'), true).then((m) => { if (body.isConnected) m.v2Panel(S).mount(body, ctx); })
-        .catch((err) => { if (!importFailed(err)) console.error('version 2 news', err); });
+      lazyImport('v2-news', () => import('./v2-news.js'), true).then((m) => { if (body.isConnected) m[spec](S).mount(body, ctx); })
+        .catch((err) => { if (!importFailed(err)) console.error(name, err); });
       return {};
     },
+  });
+  page('v2', 'feat.card.new_2_0.title', 'v2Panel', v2closed);
+  page('guide', 'feat.card.farm_guide.title', 'guidePanel', () => {
+    const seen = store.state?.players?.[store.pid]?.seen;
+    if (seen && !seen.cards.farm_guide) S.controller.do('markSeen', { kind: 'card', id: 'farm_guide' });
   });
   function welcomeNews(quiet) {
     if (quiet) quietUntil = performance.now() + 8000;

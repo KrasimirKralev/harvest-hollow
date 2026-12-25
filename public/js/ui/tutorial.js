@@ -22,13 +22,14 @@ import { TUTORIAL, ORDERS, levelFromXp, xpForLevel, CONTENT, defOf } from '../..
 import { ACTIONS } from '../../../shared/rules/index.js';
 import { currentStep, currentFarmStep, stepWords } from '../../../shared/rules/actions/tutorial.js';
 import { sortedKeys } from '../../../shared/rules/order.js';
-import { canIntake } from '../../../shared/rules/economy.js';
+import { available, canIntake } from '../../../shared/rules/economy.js';
+import { fillable } from '../../../shared/rules/orders-board.js';
 import { footprint } from '../../../shared/rules/grid.js';
 import { h, icon, kv, touchPlayer, touchText } from './dom.js';
 import { goalText } from './goal-text.js';
 import { LAYOUT_Q } from './layout.js';
 import { beat } from './beat.js';
-import { t as tr, lang, ctext } from '../i18n/index.js';
+import { t as tr, N, lang, ctext } from '../i18n/index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // track -> catalog key ('moments.track.*')
@@ -135,6 +136,45 @@ export function coachStep(state, pid, opts = {}) {
   return null;
 }
 
+/**
+ * Has Grandma anything to teach this farmer when they ask for her again? What `tutRestart` would show: a track nobody
+ * finished, or a together step. 2.1: the button did nothing for a farmer who was through with her. Pure.
+ */
+export const canTeach = (state, pid, opts = {}) => Boolean(state?.players?.[pid]
+  && coachStep({ ...state, players: { ...state.players, [pid]: { ...state.players[pid], tut: { track: null, i: 0, n: 0, skip: false } } } }, pid, opts));
+
+/**
+ * The deed that brings the next level soonest, while her step waits for it (2.1: "Plant and harvest more" for 86 XP was
+ * eleven fields of Wheat, with ready eggs, a ready order and Corn at eleven times the XP all unsaid). null: the field, as
+ * before. `tool`: the controller's (its `seeding` crop). Pure.
+ *   eggs    animals with something ready: tap their home      feed    hungry ones, and their feed in the Barn
+ *   order   one that can be delivered now
+ *   seed    a better crop for the whole field, affordable, quick, and not growing yet; `held`: it is in the hand
+ */
+export function growDeed(state, now, tool = null) {
+  const objs = state.farm.objects;
+  // (the first evening's animals are Grandma's hens; `readyAt` null: hungry)
+  const hen = (ok) => objs[sortedKeys(objs).find((id) => objs[id].def === 'chicken' && objs[objs[id].home] && ok(objs[id]))]?.home;
+  const tend = (kind, id) => ({ kind, key: `first.coach.${kind}`, params: {}, target: { id, tile: tileCentreOf(state, id) } });
+  const eggs = hen((o) => Number.isSafeInteger(o.readyAt) && o.readyAt <= now);
+  if (eggs) return tend('eggs', eggs);
+  const hungry = state.farm.inventory.chicken_feed > 0 && hen((o) => o.readyAt === null);
+  if (hungry) return tend('feed', hungry);
+  if (Object.values(state.farm.orders?.slots ?? {}).some((s) => s.order && s.availableAt <= now && !s.pin && !s.flag && fillable(state, s.order))) {
+    return { kind: 'order', key: 'first.coach.order', params: {}, target: { ui: '[data-dock="orders"]' } };
+  }
+  const plots = Object.values(objs).filter((o) => o.def === 'plot' && Number.isFinite(o.x));
+  const level = levelFromXp(state.farm.xp);
+  const worth = (c) => c.xp100 ?? c.xp * 100;
+  const growing = Math.max(0, ...plots.map((o) => (o.crop ? worth(CONTENT.crops.get(o.crop.def) ?? { xp: 0 }) : 0)));
+  const best = [...CONTENT.crops.values()].filter((c) => c.unlock <= level && c.growMs <= 15 * 60_000 && c.seed * plots.length <= state.farm.wallet.coins && worth(c) > growing)
+    .sort((a, b) => worth(b) - worth(a))[0];
+  if (!best || worth(best) < 100) return null;
+  const held = tool?.seeding === true && tool.crop === best.id;
+  const field = targetOf(state, { id: 'grow' }, now);
+  return { kind: 'seed', crop: best.id, held, key: held ? 'first.coach.seedSow' : 'first.coach.seed', params: { crop: best.id }, target: held ? field : null };
+}
+
 // the coach card on screen now (a module flag: one HUD per page), for features' tracker and life-feel's drip display
 let coachShown = false;
 /** Is Grandma's coach card on screen now? */
@@ -174,8 +214,10 @@ const SHORT = new Set(['sell_wheat', 'first_order', 'feed_hens', 'golden_hour'])
  * stands already) or is not in the tray yet. A stranger had to tap the slot named "Wheat", then Build, then a card. Pure.
  */
 export const BUILD_STEPS = Object.freeze({ place_coop: 'coop', place_feed_mill: 'feed_mill', apple_tree: 'apple_tree', flour_together: 'mill' });
+/** Steps done at a building whose own step can be skipped: without it they ask for it (2.1: "Feed the hens" with no Coop). */
+export const NEEDS = Object.freeze({ make_feed: 'feed_mill', feed_hens: 'coop' });
 export function buildStepOf(state, c) {
-  const def = c && !c.waiting && Object.hasOwn(BUILD_STEPS, c.step.id) ? BUILD_STEPS[c.step.id] : null;
+  const def = c && !c.waiting ? { ...BUILD_STEPS, ...NEEDS }[c.step.id] ?? null : null;
   if (!def || levelFromXp(state.farm.xp) < (defOf(def)?.unlock ?? 1)) return null;
   // free, or waiting in the build tray (Grandma's Apple Tree comes with her letter): her button never spends a coin
   if (defOf(def).cost !== 0 && !((state.farm.storage?.[def] ?? 0) > 0)) return null;
@@ -267,6 +309,9 @@ export function debrisTarget(state, see = null) {
     return d && (o.def === 'weed' || d.tool === 'hand' || !d.tool);
   });
   if (!ids.length) return null;
+  // the piece she pointed at stays the one while it is in sight (2.1: the arrow hopped to another as the view settled)
+  const kept = see?.last && ids.includes(see.last) ? see.toScreen(state.farm.objects[see.last].x + 0.5, state.farm.objects[see.last].z + 0.5, 0.3) : null;
+  if (kept && kept.visible !== false && kept.x > 24 && kept.y > 70 && kept.x < see.w - 24 && kept.y < see.h - 70 && !(see.hud || []).some((r) => kept.x >= r.left && kept.x <= r.right && kept.y >= r.top && kept.y <= r.bottom)) return see.last;
   const weedFirst = (list) => [...list.filter((id) => state.farm.objects[id].def === 'weed'), ...list.filter((id) => state.farm.objects[id].def !== 'weed')];
   if (!see || typeof see.toScreen !== 'function') return weedFirst(ids)[0];
   const inside = (p, r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
@@ -327,16 +372,17 @@ export function targetOf(state, step, now, see = null) {
     case 'place_coop': return { ui: buildUi('coop') };
     case 'place_feed_mill': return { ui: buildUi('feed_mill') };
     case 'apple_tree': return { ui: buildUi('apple_tree') };
-    case 'make_feed': return at(findObj(state, (o) => o.def === 'feed_mill'));
-    case 'feed_hens': return at(findObj(state, (o) => o.def === 'coop'));
+    case 'make_feed': return at(findObj(state, (o) => o.def === 'feed_mill')) || { ui: buildUi('feed_mill') };
+    case 'feed_hens': return at(findObj(state, (o) => o.def === 'coop')) || { ui: buildUi('coop') };
     // no Windmill yet: its free card in the build tray, the way the Coop is taught (QA r2 S-01, fbp#1, jde#3)
     case 'flour_together': return at(findObj(state, (o) => o.def === 'mill')) || { ui: buildUi('mill') };
     case 'say_hello': return { ui: '#social .social-btn, #together-btn' };
     // the waiting filler (S-03): a ripe plot to harvest, else an empty one to plant, else the one that ripens first
-    case 'grow': return at(midPlot(state, (o) => o.crop && o.crop.readyAt <= now && !o.crop.giant)) || at(midPlot(state, (o) => !o.crop))
-      || at(sortedKeys(state.farm.objects).filter((id) => state.farm.objects[id].def === 'plot' && state.farm.objects[id].crop
-        && Number.isFinite(state.farm.objects[id].x))
-        .sort((a, b) => state.farm.objects[a].crop.readyAt - state.farm.objects[b].crop.readyAt)[0] ?? null);
+    case 'grow': {
+      const soonest = Math.min(...Object.values(state.farm.objects).map((o) => (o.def === 'plot' && o.crop && Number.isFinite(o.x) ? o.crop.readyAt : Infinity)));
+      return at(midPlot(state, (o) => o.crop && o.crop.readyAt <= now && !o.crop.giant)) || at(midPlot(state, (o) => !o.crop))
+        || at(midPlot(state, (o) => o.crop && o.crop.readyAt <= soonest + 5000));     // (one stroke's plots ripen within seconds: its middle)
+    }
     case 'golden_hour': return at(findObj(state, (o) => o.def === 'sunset_bench'));
     default: return null;
   }
@@ -365,6 +411,19 @@ export function fullBarn(state, c, now) {
   const lv = waitingFiller(state, c, now);
   if (!lv && c.step.id !== 'harvest_wheat' && !makeEta(state, stepOf(c.step.id), now)?.ready) return null;
   return { key: 'first.coach.barnFull', params: {}, have: lv ? lv.have : c.have, need: lv ? lv.need : c.need, target: { ui: '[data-dock="market"]' }, full: true };
+}
+
+/**
+ * A step that makes something of Wheat, its building there, nothing cooking and too little Wheat in the Barn: harvest first,
+ * with the arrow on the field (2.1: the second farmer stood before a grey "Make" while the first sowed). Pure.
+ */
+export function noWheat(state, c, now) {
+  const task = c && !c.waiting ? stepOf(c.step.id)?.task : null;
+  if (task?.verb !== 'make' || buildStepOf(state, c) || makeEta(state, stepOf(c.step.id), now)) return null;
+  const feed = CONTENT.feeds.get(task.ref)?.classes[0];
+  const have = feed ? sortedKeys(state.farm.inventory).reduce((n, i) => n + (CONTENT.items.get(i)?.classes?.includes(feed.cls) ? available(state, i) : 0), 0) : available(state, 'wheat');
+  if (have >= (feed?.qty ?? CONTENT.recipes.get(task.ref)?.inputs.wheat ?? 0)) return null;
+  return { key: 'first.coach.noWheat', params: {}, have: c.have, need: c.need, target: targetOf(state, { id: 'grow' }, now), full: true };
 }
 
 /**
@@ -755,22 +814,26 @@ export function createTutorial(S) {
     const card = coachRect();
     // a target behind Grandma's card counts as out of sight: the edge arrow above the card points down to it
     const behind = card && s.x >= card.left && s.x <= card.right && s.y >= card.top && s.y <= card.bottom;
+    const qcard = document.querySelector('#banners > .unlock-banner');
+    const cr = qcard?.getClientRects?.().length ? qcard.getBoundingClientRect() : null;
     let tileWay = null;
     // (v2: the arrow is 48 px wide, so 30 px from a side is room enough: at 70 a plot in plain sight counted as off screen)
     if (s.visible && !behind && s.x > 30 && s.x < W - 30 && s.y > m && s.y < H - m) {
-      // from above; from below when that lies on her card (QA r2 S-08)
-      tileWay = card ? arrowWay([[s.x, s.y, 0], [s.x, s.y, 180]], [card], { w: W, h: H }) : [s.x, s.y, 0];
+      // from above; from below, or from a side, when that lies on her card (QA r2 S-08) or on a news chip (2.1: one "Read"
+      // chip took the arrow away for seven seconds, at the first stone too)
+      const ways = [[s.x, s.y, 0], [s.x, s.y, 180], [s.x, s.y, 90], [s.x, s.y, -90]];
+      tileWay = card || cr ? arrowWay(ways, [card, cr], { w: W, h: H }) : ways[0];
       if (card && overlaps(arrowBox(...tileWay), card, 2)) tileWay = null;
     }
     if (tileWay) {
-      if (bring && bringDue(bring, performance.now(), true) === 'drop') bring = null;
+      // a field at the edge of the screen is no field to sweep (2.1): the view still goes to its middle
+      if (bring && onField(t) && (s.x < W * 0.2 || s.x > W * 0.8 || s.y < H * 0.2 || s.y > (card?.top ?? H) - 40)) bringIn();
+      else if (bring && bringDue(bring, performance.now(), true) === 'drop') bring = null;
       el.classList.remove('edge');
       el.style.transform = `translate3d(${Math.round(tileWay[0])}px, ${Math.round(tileWay[1])}px, 0)${tileWay[2] ? ` rotate(${tileWay[2]}deg)` : ''}`;
       // a quest card (#banners, under #pointers) over the plot: the arrow steps aside while the card is up, so it never
       // sits on the card's words (life-feel's QA r1 observation; the integrator's 360 BG coach-wait frame). The class is
       // set once per placement, after the card is measured: removed first, the measuring restarted its fade every frame
-      const qcard = document.querySelector('#banners > .unlock-banner');
-      const cr = qcard?.getClientRects?.().length ? qcard.getBoundingClientRect() : null;
       el.classList.toggle('under-card', Boolean(cr && overlaps(arrowBox(...tileWay), cr, 0)));
     } else {
       // off-screen (or behind her card): an arrow at the edge, turned toward the target, above her card (S-08), and
@@ -782,8 +845,6 @@ export function createTutorial(S) {
       el.classList.add('edge');
       el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) rotate(${ang}deg)`;
       const box = arrowBox(x, y, ang);
-      const qcard = document.querySelector('#banners > .unlock-banner');
-      const cr = qcard?.getClientRects?.().length ? qcard.getBoundingClientRect() : null;
       el.classList.toggle('under-card', !clear || Boolean((card && overlaps(box, card, 0)) || (cr && overlaps(box, cr, 0))));
       bringIn();
     }
@@ -795,6 +856,7 @@ export function createTutorial(S) {
    * sight and when the view was moved since. Not with a mouse: the view went to the new Feed Mill while a farmer looked at
    * the Coop, and the click meant for the hens opened the mill.
    */
+  const onField = (t) => store.state?.farm.objects[t.id]?.def === 'plot';
   let bring = null;            // { step, at, from, touch, seen? }: a step just began, with the view looking at `from`
   const viewAt = () => { const c = view.camera?.get?.(); return Number.isFinite(c?.tx) ? { x: c.tx, z: c.tz } : null; };
   let fingers = 0;
@@ -912,6 +974,8 @@ export function createTutorial(S) {
   window.addEventListener('resize', coachUp);
   function closeCoach() {
     if (coach) { coach.remove(); coach = null; coachKey = ''; }
+    menuOpen = false;                                        // closed from her menu: the next arrow is not under it
+    layer?.classList.remove('under-menu');
     coachRo?.disconnect();
     bodyVar('--coach-h', null);
     bodyVar('--coach-up', null);
@@ -944,12 +1008,13 @@ export function createTutorial(S) {
   }
   let seeAt = 0;
   let seeCache = null;
+  let lastWeed = null;
   /** The view facts for debrisTarget, measured at most twice a second. */
   function see() {
     const t = performance.now();
     if (!seeCache || t - seeAt > 500) {
       seeAt = t;
-      seeCache = { toScreen: (x, z, y) => view.toScreen(x, z, y), w: innerWidth, h: innerHeight, hud: hudRects() };
+      seeCache = { toScreen: (x, z, y) => view.toScreen(x, z, y), w: innerWidth, h: innerHeight, hud: hudRects(), last: lastWeed };
     }
     return seeCache;
   }
@@ -1015,18 +1080,25 @@ export function createTutorial(S) {
     const chip = namingDue(state) && harvestedOnce(state) && nameChipFits(c, Boolean(touchMq?.matches));
     // while the player is already placing the step's piece, the arrow would only distract from the ghost
     const build = S.controller?.tool?.build;
-    const placing = Boolean(build && !build.moveId && Object.hasOwn(BUILD_STEPS, c.step.id) && build.def === BUILD_STEPS[c.step.id]);
-    const piece = touchMq?.matches && !build ? buildStepOf(state, c) : null;
+    const placing = Boolean(build && !build.moveId && build.def === (BUILD_STEPS[c.step.id] ?? NEEDS[c.step.id]));
+    const need0 = buildStepOf(state, c);
+    const piece = touchMq?.matches && !build ? need0 : null;
+    const asks = piece ?? (Object.hasOwn(NEEDS, c.step.id) && !build ? need0 : null);        // her words name the missing building with a mouse too
     // a step that waits for a level: the deed that gets there, with its XP to go and the arrow (S-03)
-    const fill = fullBarn(state, c, store.now()) ?? waitingFiller(state, c, store.now());
+    let fill = fullBarn(state, c, store.now()) ?? noWheat(state, c, store.now()) ?? waitingFiller(state, c, store.now());
+    const deed = fill && !fill.full && c.waiting ? growDeed(state, store.now(), S.controller?.tool) : null;
+    if (deed) fill = { ...fill, key: deed.key, params: deed.kind === 'seed' ? { crop: N(deed.crop, 'crops') } : {}, target: deed.target };
     const have = fill ? fill.have : c.have;
     const need = fill ? fill.need : c.need;
     const words = stepWords(state, c.step);   // F3-10: placing the Windmill changes her words, not her count
-    const first = piece ? `first.coach.${piece}` : placing && touchMq?.matches ? 'first.coach.placing' : lineKeyOf(c, S.controller?.tool);
-    const key = `${c.track}:${c.step.id}:${c.have}:${c.waiting || ''}:${fill ? fill.params.n ?? fill.key : ''}:${chip}:${lang()}:${words ? words.key : ''}:${first || ''}`;
+    // the Windmill stands: how many are left, not "3 times" again at two of three (2.1)
+    const flour = c.step.id === 'flour_together' && !c.waiting && findObj(state, (o) => o.def === 'mill');
+    const first = asks ? `first.coach.${asks}` : placing && touchMq?.matches ? 'first.coach.placing' : flour ? 'first.coach.flourLeft' : lineKeyOf(c, S.controller?.tool);
+    const key = `${c.track}:${c.step.id}:${c.have}:${c.waiting || ''}:${fill ? `${fill.key}${fill.params.n ?? fill.params.crop ?? ''}` : ''}:${chip}:${lang()}:${words ? words.key : ''}:${first || ''}`;
     if (key !== coachKey) {
       coachKey = key;
       menuOpen = false;
+      layer?.classList.remove('under-menu');
       const pct = Math.round((Math.min(have, need) / Math.max(1, need)) * 100);
       const acts = [];
       if (c.step.id === 'say_hello' && ACTIONS.tutDone) {
@@ -1036,6 +1108,9 @@ export function createTutorial(S) {
         acts.push(h('button.btn.btn--small.coach-build', { type: 'button', on: { click: () => { if (S.controller.place(piece)) render(); } } },
           tr(piece === 'apple_tree' ? 'first.coach.plantIt' : 'first.coach.buildIt')));
       }
+      if (deed?.kind === 'seed' && !deed.held) {
+        acts.push(h('button.btn.btn--small.coach-build', { type: 'button', on: { click: () => { S.controller.setTool('hand', { crop: deed.crop, plant: true }); render(); } } }, tr('first.coach.seedTake')));
+      }
       if (chip) acts.push(h('button.chip.coach-name', { type: 'button', on: { click: nameFarm } }, tr('dock.coach.name')));
       // the rarer choices live behind one "⋯" button with 36 px rows: four 21 px links 2 px apart made one stray
       // click end the guide for good (QA wave 1 UI-04)
@@ -1044,7 +1119,7 @@ export function createTutorial(S) {
       const menu = more.length ? h('div.coach-menu.paper', { role: 'menu', 'aria-label': tr('moments.coach.menu'), hidden: true }, ...more) : null;
       const moreBtn = menu ? h('button.coach-more', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': tr('moments.coach.more'),
         'data-tip': tr('moments.coach.moreTip'), on: { click: () => setMenu(!menuOpen) } }, h('span', { 'aria-hidden': 'true' }, '⋯')) : null;
-      const said = touchText(first ? tr(first, { n: c.step.id === 'first_order' ? ORDERS.first.items.wheat : c.need }) : stepText(c.step, state), touchPlayer(S.controller));   // a phone taps, has no G key
+      const said = touchText(first ? tr(first, { n: c.step.id === 'first_order' ? ORDERS.first.items.wheat : flour ? c.need - c.have : c.need }) : stepText(c.step, state), touchPlayer(S.controller));   // a phone taps, has no G key
       const text = fill ? tr(fill.key, fill.params) : said;
       // one line and a progress bar (S5): Grandma's face, her words, the count; her name is the face's label
       // features' tracker check (M1b) reads what the coach says: the message key and its params
@@ -1072,7 +1147,7 @@ export function createTutorial(S) {
       }
       if (coach) coach.replaceWith(next); else slot.prepend(next);
       // …and at each piece of the clearing: the next weed may stand behind the trees
-      if (coach?.dataset.step !== next.dataset.step || coach?.dataset.waiting !== next.dataset.waiting
+      if (coach?.dataset.step !== next.dataset.step || coach?.dataset.waiting !== next.dataset.waiting || (deed && coach?.dataset.msg !== next.dataset.msg)
         || (next.dataset.step === 'clear_weeds' && coach?.dataset.params !== next.dataset.params)) bring = { step: next.dataset.step, at: performance.now(), from: viewAt(), touch: S.controller?.input === 'touch' };
       coach = next;
       // the card's height for what must stand above it on a phone (the Undo chip covered her naming chip: QA r1 S-14)
@@ -1089,7 +1164,11 @@ export function createTutorial(S) {
     }
     askName(state, fill);
     // her own button builds it: no arrow beside it on the tool in hand
-    const target = fill ? fill.target : placing || piece ? null : targetOf(state, c.step, store.now(), see());
+    // the seed picker is open over the field: the arrow goes to the Wheat in it (2.1)
+    const wheat = c.step.id === 'plant_wheat' && document.querySelector('.seed-pop:not([hidden]) [data-crop="wheat"]') ? { ui: '.seed-pop:not([hidden]) [data-crop="wheat"]' } : null;
+    const target = fill ? fill.target : placing || piece ? null : wheat ?? targetOf(state, c.step, store.now(), see());
+    lastWeed = c.step.id === 'clear_weeds' ? target?.id ?? null : null;
+    if (seeCache) seeCache.last = lastWeed;
     setPointer(target);
     setPulse(c.step.id === 'clear_weeds' && target?.tile ? target.tile : null);
     // the step's tool pulses in the tray until it is in hand ("Drag the Sickle across the ripe Wheat"); the Hand plants
@@ -1109,6 +1188,7 @@ export function createTutorial(S) {
     menuOpen = Boolean(open);
     menu.hidden = !menuOpen;
     btn.setAttribute('aria-expanded', String(menuOpen));
+    layer?.classList.toggle('under-menu', menuOpen);     // (the arrow lay on the menu's first line)
     if (menuOpen) menu.querySelector('button')?.focus({ preventScroll: true });
   }
   document.addEventListener('pointerdown', (e) => { if (menuOpen && coach && !coach.querySelector('.coach-more-wrap')?.contains(e.target)) setMenu(false); }, true);
@@ -1118,20 +1198,29 @@ export function createTutorial(S) {
     const out = [];
     const me = state.players[store.pid];
     if (namingDue(state) && harvestedOnce(state) && !nameChipFits(c, Boolean(touchMq?.matches))) out.push([tr('dock.coach.name'), nameFarm]);
-    if (c.list === 'track' && c.track !== 'choose' && ACTIONS.tutSkip) {
-      out.push([tr('moments.coach.skip'), () => S.controller.do('tutSkip', {})]);
+    // (before the first deed there is no track to skip a step of or to swap: both answered "Already done", 2.1)
+    if (c.list === 'track' && c.track !== 'choose' && !c.unassigned && ACTIONS.tutSkip) {
+      out.push([tr('moments.coach.skip'), () => {
+        const b = S.controller.tool?.build;
+        if (b && !b.moveId) S.controller.setTool('hand');       // its piece in the hand goes with the step
+        S.controller.do('tutSkip', {});
+      }]);
       // GDD §7.4: the two tracks are "auto-assigned by who acts first and swappable"
       if (ACTIONS.tutSwap && (c.track === 'fields' || c.track === 'barnyard')) {
         out.push([c.track === 'fields' ? tr('moments.coach.swapAnimals') : tr('moments.coach.swapFields'), () => S.controller.do('tutSwap', {})]);
       }
     }
-    out.push([tr('moments.coach.hide'), () => { kv.set(hiddenKey(), true); closeCoach(); }]);
+    out.push([tr('moments.coach.hide'), () => { kv.set(hiddenKey(), true); closeCoach(); ui.toast(tr('first.coach.hidden'), { kind: 'info', ms: 6000 }); }]);
     if (me && me.tut && !me.tut.skip && ACTIONS.tutSkip && c.list !== 'start') {
       out.push([tr('moments.coach.end'), async () => {
         const ok = await ui.confirm({ title: tr('moments.coach.endTitle'), lead: tr('moments.coach.endLead'),
           body: tr('moments.coach.endBody'), glyph: 'letter',
           ok: tr('moments.coach.endOk'), okKind: 'sun', cancel: tr('moments.coach.endKeep') });
-        if (ok) S.controller.do('tutSkip', { all: 'yes' });
+        if (!ok) return;
+        S.controller.do('tutSkip', { all: 'yes' });
+        // the end is the end: with one track finished the together steps went on (2.1)
+        kv.set(hiddenKey(), true);
+        closeCoach();
       }, 'danger']);
     }
     return out;
@@ -1224,11 +1313,14 @@ export function createTutorial(S) {
     const step = { id: coach.dataset.step, task: stepOf(coach.dataset.step)?.task };
     const now = store.now();
     const own = !coach.dataset.waiting && !/barnFull/.test(coach.dataset.msg);
-    const ms = own ? ripeEta(store.state, step, now) : null;
+    // on the way to a level too, once every plot is planted (2.1: "Plant and harvest more" with nothing to do for minutes)
+    const way = /coach\.(grow|seedSow)$/.test(coach.dataset.msg) && !Object.values(store.state.farm.objects).some((o) => o.def === 'plot' && !o.crop);
+    const ms = own ? ripeEta(store.state, step, now) : way ? ripeEta(store.state, { task: { verb: 'harvest' } }, now) : null;
     const made = ms === null && own ? makeEta(store.state, step, now) : null;
     const text = ms !== null ? tr('dock.coach.ripeIn', { d: clock(ms) })
       : made ? (made.ready ? tr('dock.coach.makeReady') : tr('dock.coach.makeIn', { d: clock(made.ms) })) : null;
-    if (touchMq?.matches) { waitWords(ms !== null ? tr('first.coach.ripeIn', { d: clock(ms) }) : made ? tr(made.ready ? 'first.coach.makeReady' : 'first.coach.makeIn', { d: clock(made.ms ?? 0) }) : null); return; }
+    if (touchMq?.matches) { waitWords(ms !== null ? tr(way ? 'first.coach.fieldIn' : 'first.coach.ripeIn', { d: clock(ms) })
+      : made ? tr(made.ready ? 'first.coach.makeReady' : made.ms > 60_000 ? 'first.coach.makeLong' : 'first.coach.makeIn', { d: clock(made.ms ?? 0) }) : null); return; }
     let eta = coach.querySelector('.prog .eta');
     if (!eta) {
       if (text === null) return;
@@ -1257,13 +1349,19 @@ export function createTutorial(S) {
     },
     /** "Show the guide again" (Settings > Farm): un-hide the coach and, with the rules' tutRestart, start over. */
     restart() {
+      const st = store.state;
+      if (!st) return;
+      const hidden = kv.get(hiddenKey(), false);
       kv.set(hiddenKey(), false);
       coachKey = '';
-      const me = store.state && store.state.players[store.pid];
-      if (ACTIONS.tutRestart) S.controller.do('tutRestart', {});
-      else if (me && me.tut && me.tut.skip) ui.toast(tr('moments.coach.off'), { kind: 'info', ms: 5000 });
+      // only hidden: she goes on where she was; nothing left to teach: the farm guide has it all
+      if (!(hidden && coachStep(st, store.pid)) && canTeach(st, store.pid)) S.controller.do('tutRestart', {});
       render();
+      if (!coachStep(st, store.pid) && !canTeach(st, store.pid)) ui.panels.open('guide');
     },
+    canTeach: () => canTeach(store.state, store.pid),
+    /** Grandma has nothing more to teach here (a farmer alone: from level 4), or was sent away: the farm guide may say hello. */
+    over: () => Boolean(store.state) && (kv.get(hiddenKey(), false) || !coachStep(store.state, store.pid)),
     /** True while the coach is on screen (other teaching cards wait). */
     active: () => Boolean(coach),
   };

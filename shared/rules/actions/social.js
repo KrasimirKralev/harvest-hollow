@@ -194,6 +194,10 @@ function cardReady(state, pid, f, opts) {
   switch (f.drip) {
     case 'news': return newsFarm(state);
     case 'v2': return knewV1(state, pid);
+    case 'guide': return !knewV1(state, pid) && (opts.coachOver === true || coachRetired(state, pid));
+    case 'machine': return !knewV1(state, pid) && !Object.keys(state.farm.machines ?? {}).length;
+    case 'soil': return !knewV1(state, pid) && !Object.values(state.farm.objects).some((o) => o.soil > 0);
+    case 'wagon': return !knewV1(state, pid) && Boolean(state.farm.wagon) && !Object.keys(state.farm.wagon.got).length;
     case 'gift': return !newsFarm(state) && playerIds(state).length >= 2;
     case 'harvey': return opts.helper === true && coachRetired(state, pid);
     // QA r2 F2-06 (fe#6): the brush tip comes to a pre-1.0 farm too: the brushes are new to those farmers as well
@@ -219,13 +223,17 @@ function cardReady(state, pid, f, opts) {
  * Release 1.0 (M29): the one-time introductions of the new things are cards of this same drip (content FEATURES with
  * `drip`); `opts.helper` (additive): this farm's server offers Harvey (the client knows), so "Meet Harvey" may come;
  * `opts.now` (additive): the server time, so the uproot tip waits for a crop still inside its refund window.
- * @param {object} state @param {string} pid @param {{ helper?: boolean, now?: number }} [opts]
+ * `opts.coachOver` (additive): Grandma has no step left for this farmer, so the farm guide may come before level 6.
+ * @param {object} state @param {string} pid @param {{ helper?: boolean, now?: number, coachOver?: boolean }} [opts]
  */
 export function nextSystemCard(state, pid, opts = {}) {
   const p = state.players[pid];
   if (!p || !p.seen || !p.play) return null;
   // version 2: what changed under a returning farmer's hands comes before everything else, whenever the last card was
   if (v2NewsDue(state, pid)) return 'new_2_0';
+  // 2.1: Grandma has just left: the farm guide takes over at once, no card's turn
+  const guide = CONTENT.features.get('farm_guide');
+  if (!p.seen.cards.farm_guide && isLive(guide) && cardReady(state, pid, guide, opts)) return 'farm_guide';
   const L = levelFromXp(state.farm.xp);
   const gapMin = Math.floor(DRIP_FEED.minGapMs / 60_000);
   const anySeen = Object.keys(p.seen.cards).length > 0;
@@ -236,6 +244,8 @@ export function nextSystemCard(state, pid, opts = {}) {
   if (newsFarm(state) && trackOpen(state)) {
     for (const id of ['new_1_0', 'seasonal_track']) if (due(CONTENT.features.get(id))) return id;
   }
+  // 2.1: these do not wait behind the older cards (the uproot tip is a matter of minutes)
+  for (const id of ['uproot', 'first_machine', 'first_soil', 'first_wagon']) if (due(CONTENT.features.get(id))) return id;
   for (const f of [...CONTENT.features.values()].sort((x, y) => x.unlock - y.unlock)) {
     if (due(f)) return f.id;
   }

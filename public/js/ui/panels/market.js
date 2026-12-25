@@ -333,7 +333,8 @@ function sellTab(body, ctx, kit) {
   // the way to the first sale is redrawn as crops ripen, only while the stand is bare
   const minute = () => (goods().length ? null : [Math.floor(ctx.now() / 30_000), growing(st(), ctx.now()), barePlots(st()).length]);
   const boardM = kit.memo(board, () => [levelOf(st()), demandOf(st(), ctx.now())], renderBoard);
-  const tileM = kit.memo(tile, () => [levelOf(st()) >= 10, st().farm.machines ?? null], () => tile.replaceChildren(...[shedTile(ctx)].filter(Boolean)));
+  const tileM = kit.memo(tile, () => [levelOf(st()) >= 10, levelOf(st()) >= 6, st().farm.machines ?? null],
+    () => tile.replaceChildren(...[levelOf(st()) >= 6 ? shedTile(ctx) : null].filter(Boolean)));     // (2.1: nothing of level 10 over the first Wheat)
   const gridM = kit.memo(grid, () => [selected, goods().map((x) => [x.id, x.n, x.unit, x.demand, x.keep]), minute()], renderGrid);
   const slipM = kit.memo(slip, () => {
     const x = goods().find((y) => y.id === selected);

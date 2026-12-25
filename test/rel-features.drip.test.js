@@ -122,7 +122,7 @@ test('ui-shell #27 (P-09): the uproot card waits for a crop of yours planted und
   const { SAFETY } = await import('../shared/content/index.js');
   const s = farmAt(1);
   const p = s.players.p1;
-  p.seen = { ...(p.seen ?? {}), cards: { market: 1, barn: 1, debris: 1 } };
+  p.seen = { ...(p.seen ?? {}), cards: { market: 1, barn: 1, debris: 1, farm_guide: 1 } };   // (2.1: the guide comes first, once)
   p.play = { ...p.play, n: 100, card: 0 };
   assert.notEqual(nextSystemCard(s, 'p1', { now: T0 }), 'uproot');
   const plot = Object.keys(s.farm.objects).find((k) => s.farm.objects[k].def === 'plot');

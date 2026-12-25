@@ -635,6 +635,7 @@ body.motion-reduced .unlock-banner[data-kind="loot"] .thing .ic { animation: non
 #pointers { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
 /* a farm arrow passes under a short message instead of across its words (v2); an arrow on a HUD button stays on top */
 #pointers.under-toasts { z-index: 9; }
+#pointers.under-menu { opacity: 0; }
 .pointer { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 .pointer .arrow { position: absolute; left: -24px; top: -76px; width: 48px; height: 64px; animation: point-bob 500ms var(--ease-inout) infinite alternate;
   filter: drop-shadow(0 4px 0 rgba(62, 38, 18, .35)); }
@@ -670,7 +671,8 @@ body.celebrating #tip { visibility: hidden; }
 .coach .coach-paper, .coach .acts, .coach-more-wrap { position: static; }
 .coach-more { width: 36px; height: 36px; border: 0; border-radius: 50%; display: grid; place-items: center; padding: 0 0 6px;
   font: 800 1.5rem/1 var(--font-display); color: var(--v2-ink-2); background: none; }
-.coach-more:hover, .coach-more[aria-expanded="true"] { background: var(--v2-honey); }
+.coach-more[aria-expanded="true"] { background: var(--v2-honey); }
+@media (hover: hover) { .coach-more:hover { background: var(--v2-honey); } }
 .coach-menu { position: absolute; right: 10px; bottom: calc(100% + 8px); z-index: 5; display: flex; flex-direction: column; gap: 2px; min-width: 240px; padding: 6px;
   border-radius: 20px; background: var(--v2-paper); box-shadow: var(--v2-edge), var(--v2-shadow); }
 .coach-item { min-height: 44px; padding: 6px 12px; border: 0; border-radius: 14px; text-align: left; background: transparent;
@@ -1014,8 +1016,69 @@ kbd { display: inline-grid; place-items: center; min-width: 30px; height: 28px; 
   #boot.modal-layer { background-position: 70% 50%, 70% 50%; }
   #boot > .smoke .plume { --bx: 70; }
 }
-#boot .boot-card { align-self: start; margin-top: 4vh; }
-.boot-logo { display: block; width: min(560px, 70vw); height: auto; filter: drop-shadow(0 6px 10px rgba(62, 38, 18, .35)); }
+/* 2.1: the logo in the sky, the progress and one tip in a card at the foot: neither the farmhouse nor a face is behind them */
+#boot .boot-card { align-self: stretch; justify-self: stretch; gap: 10px; min-width: 0; min-height: 0;
+  padding: calc(max(3vh, 12px) + var(--sat, 0px)) 16px calc(max(3vh, 14px) + var(--sab, 0px)); }
+#boot .boot-title { position: relative; line-height: 0; }
+#boot .boot-line { order: 1; margin-top: auto; }
+#boot .boot-tip { order: 2; }
+.boot-logo { display: block; width: min(560px, 78vw, 54vh); height: auto; filter: drop-shadow(0 6px 10px rgba(62, 38, 18, .35)); }
+#boot .boot-line { width: min(440px, 100%); padding: 13px 20px 31px; border-radius: 20px 20px 0 0; }
+#boot .boot-line.no-pct, #boot .boot-line.bad { padding-bottom: 13px; }
+#boot .boot-line.bad { border-radius: 20px; flex-wrap: wrap; }
+#boot .boot-line.bad + .boot-tip { display: none; }
+#boot #boot-text { flex: 1; min-width: 0; }
+.boot-tip { width: min(440px, 100%); min-height: 58px; display: grid; align-content: center; margin: -10px 0 0; padding: 9px 20px 11px; border-radius: 0 0 20px 20px; text-align: center; text-wrap: balance;
+  font: 600 .9375rem/1.3 var(--font-ui); color: var(--v2-ink); background: var(--v2-honey); box-shadow: var(--v2-edge), var(--drop); }
+/* a phone on its side: the card at the left, both faces are right of the middle */
+@media (max-height: 480px) { #boot .boot-card { gap: 8px; } .boot-tip { min-height: 0; margin-top: -8px; padding-block: 6px 7px; } #boot .boot-line { padding-top: 9px; }
+  #boot :is(.boot-line, .boot-tip) { align-self: flex-start; width: min(340px, 44vw); margin-left: var(--sal, 0px); } }
+
+/* ---- the farm in winter (2.1; index.html sets html.winter from December to February): its paintings, snow on the logo,
+   snow in the air, light in the windows. The summer paintings above stay for the other nine months */
+html.winter { --lqip-wboot: url(data:image/webp;base64,UklGRtgAAABXRUJQVlA4IMwAAADwBQCdASogABIAPvVkqU4qpaOiMAgBUB6JYgCxHuIwIRmAsVsE8WZQeYzyAz5wWwvsp8cVXBBtkAD+xUJrSomZhKLGM0INkmBIq2nhGpdNw0JbESE0BWYKBwerzkoqH+Ob+0IsasxHGMu860tN7uHFGtFiD+hq0b8urv/Js/+4aiTmW0FfbMVD/xvYQ43I/y0rW26Ty/IcnNzyF9W7xTuGmxN/tje6FfeefOu62atX7XnI7uVo3rPCVaWVVHUIratFn/wI0h/n8CIIAAA=); --lqip-wtall: url(data:image/webp;base64,UklGRr4AAABXRUJQVlA4ILIAAADQBACdASoSACAAPvVwsFMqpiQiqAgBUB6JZACsAFbEBKBTyVaEg0OtOYGPgU+FIAD+0wOxTVdNGeSHKlLwfyftu2EnBr7hgrTuMXXtgBSepSDKT/Kw2PQ4no9wZ7awcOO6W0gcbYLg25UBmxVT2dP/6kaVCJ6Aaeqj7DjsiD68Siv7/f8EXZdL1/ONFpcljwneIQWqpUdGlE/qKQ4x2ehHJtgB/VIMeg0JYUh7KfvzYYAA); --lqip-wslot: url(data:image/webp;base64,UklGRsAAAABXRUJQVlA4ILQAAACwBQCdASogABIAPvVmq04qpaQiMAgBUB6JQBUim1ezAWK2OCbqFM4hl+yyIeV9Af9wnrYcs4AA/sVC1bDcZMaDPQjaUL1Mxj1UvAneF17E+Hv6zGjYVFEhpHXcLbLLYxQf3AtrvUDt7aUshiCvNyZ6Sb/Sz83CAVNUgxOapyqedNtKcyde5I9LlhA99hqnXo5muALCNzc+q8KynIMM2tmD7wNlhGwLrF8SszeSQbLJk/HIuAA=); }
+html.winter #boot.modal-layer { background: url('../assets/art/winter-couple_960.webp') center / cover no-repeat, var(--lqip-wboot, none) center / cover no-repeat, #D9C3D6; }
+html.winter #slot-picker.modal-layer { background: url('../assets/art/winter_960.webp') center / cover no-repeat, var(--lqip-wslot, none) center / cover no-repeat, #D9C3D6; }
+@media (min-width: 960px), (min-resolution: 1.5dppx) {
+  html.winter #boot.modal-layer { background-image: url('../assets/art/winter-couple.webp'), var(--lqip-wboot, none); }
+  html.winter #slot-picker.modal-layer { background-image: url('../assets/art/winter.webp'), var(--lqip-wslot, none); }
+}
+@media (orientation: portrait) { html.winter #boot.modal-layer { background-position: 70% 50%, 70% 50%; } }
+/* a tall screen has its own painting (1080 x 1920): the barn, the farmhouse and both farmers in one phone's width */
+@media (max-aspect-ratio: 3/4) {
+  html.winter #boot.modal-layer { background: url('../assets/art/winter-tall.webp') 50% 78% / cover no-repeat, var(--lqip-wtall, none) 50% 78% / cover no-repeat, #D9C3D6; }
+  html.winter #boot > .smoke :is(.plume, .glow) { --u: max(100cqw / 1080, 100cqh / 1920);
+    left: calc(50cqw + (var(--x) - 540) * var(--u)); top: calc(78cqh + (var(--y) - 1497.6) * var(--u)); }
+  html.winter #boot > .smoke .plume--farm { --x: 932; --y: 884; --s: 40; }
+  html.winter #boot > .smoke .plume--village { display: none; }
+  html.winter #boot .glow--porch { --x: 893; --y: 1126; --s: 330; }
+  html.winter #boot .glow--loft { --x: 315; --y: 1006; --s: 170; }
+}
+html.winter .boot-title::after, html.winter .slot-title::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: url('../assets/art/logo-snow.webp') center / 100% 100% no-repeat; }
+html.winter .slot-title::after { background-image: url('../assets/art/logo-wide-snow.webp'); }
+html.winter .boot-line .spin { border: 0; border-radius: 0; width: 20px; height: 20px; animation-duration: 3.2s; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232B78B5' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 3.6l3 2.6 3-2.6M9 20.4l3-2.6 3 2.6M3.4 11l3.7-1.3L6.3 6M20.6 13l-3.7 1.3.8 3.7M3.4 13l3.7 1.3L6.3 18M20.6 11l-3.7-1.3.8-3.7'/%3E%3C/svg%3E") center / contain no-repeat; }
+.smoke .glow { --u: max(100cqw / 1920, 100cqh / 1080); position: absolute; display: none; width: calc(var(--s) * var(--u)); height: calc(var(--s) * var(--u)); translate: -50% -50%; border-radius: 50%;
+  left: calc(var(--bx, 50) * 1cqw + (var(--x) - var(--bx, 50) * 19.2) * var(--u)); top: calc(50cqh + (var(--y) - 540) * var(--u));
+  background: radial-gradient(circle, rgba(255, 205, 110, .62), rgba(255, 190, 90, .26) 38%, rgba(255, 190, 90, 0) 68%); animation: window-glow 2.6s var(--ease-inout) infinite alternate; }
+html.winter .smoke .glow { display: block; }
+.glow--porch { --x: 826; --y: 506; --s: 300; }
+.glow--loft { --x: 552; --y: 412; --s: 160; animation-duration: 3.7s; animation-delay: -1.4s; }
+@media (orientation: portrait) { #boot > .smoke .glow { --bx: 70; } }
+@keyframes window-glow { from { opacity: .3; } to { opacity: .95; } }
+/* three sheets of flakes, one tile taller than the screen, each falling by its own tile and starting again: transforms only */
+.snow { display: none; }
+html.winter .modal-layer > .snow { display: block; position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.snow i { position: absolute; left: 0; right: 0; bottom: 0; top: calc(-1 * var(--t)); background-size: var(--t) var(--t); animation: snow-fall var(--fall) linear infinite; will-change: transform; }
+.snow i:nth-child(1) { --t: 150px; --fall: 11s; opacity: .75; background-image: radial-gradient(circle at 12% 18%, #fff 0 1.1px, transparent 1.8px), radial-gradient(circle at 57% 9%, #fff 0 1.4px, transparent 2.1px),
+  radial-gradient(circle at 83% 44%, #fff 0 1.1px, transparent 1.8px), radial-gradient(circle at 34% 63%, #fff 0 1.5px, transparent 2.2px), radial-gradient(circle at 71% 86%, #fff 0 1.2px, transparent 1.9px); }
+.snow i:nth-child(2) { --t: 260px; --fall: 12s; opacity: .85; background-image: radial-gradient(circle at 23% 31%, #fff 0 2px, transparent 3px), radial-gradient(circle at 68% 14%, #fff 0 2.5px, transparent 3.5px),
+  radial-gradient(circle at 88% 71%, #fff 0 2px, transparent 3px), radial-gradient(circle at 41% 84%, #fff 0 2.3px, transparent 3.3px); }
+.snow i:nth-child(3) { --t: 420px; --fall: 11s; opacity: .8; background-image: radial-gradient(circle at 16% 72%, #fff 0 3px, transparent 6px), radial-gradient(circle at 61% 38%, #fff 0 3.5px, transparent 7px),
+  radial-gradient(circle at 87% 9%, #fff 0 2.8px, transparent 6px); }
+@keyframes snow-fall { to { transform: translate3d(0, var(--t), 0); } }
+@media (prefers-reduced-motion: reduce) { html.winter body:not(.motion-set) .modal-layer > .snow { display: none; } body:not(.motion-set) .smoke .glow { animation: none; opacity: .7; } }
+html.winter body.motion-reduced .modal-layer > .snow { display: none; }
+body.motion-reduced .smoke .glow { animation: none; opacity: .7; }
 
 /* QA wave 1 UI-27: small controls get a 24 px (or larger) hit area through padding */
 .feed .thanks { min-height: 26px; }
@@ -1536,8 +1599,8 @@ body.tray-open .coach--line .line { -webkit-line-clamp: 3; }
 .boot-pct { font-variant-numeric: tabular-nums; }
 /* the farm does not answer: no percentage beside that line (QA r1 S-38) */
 .boot-line.no-pct .boot-pct, .boot-line.no-pct .boot-prog { display: none; }
-.boot-prog { position: absolute; left: 22px; right: 22px; bottom: 4px; height: 4px; border-radius: 2px; background: rgba(62, 38, 18, .15); overflow: hidden; }
-.boot-prog > i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--go-500); transition: width 300ms var(--ease-out); }
+.boot-prog { position: absolute; left: 20px; right: 20px; bottom: 13px; height: 10px; border-radius: 5px; background: rgba(62, 38, 18, .14); overflow: hidden; }
+.boot-prog > i { display: block; width: 0; height: 100%; border-radius: 5px; background: linear-gradient(180deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, 0) 55%), var(--go-500); transition: width 300ms var(--ease-out); }
 .boot-line { position: relative; }
 /* v2 (load lane): the paper of the first card (the recap, a panel) comes with the painting: it arrived after the lift, on
    a card already open. One pixel under the line, never seen */

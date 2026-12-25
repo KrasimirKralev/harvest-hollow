@@ -254,6 +254,22 @@ export const FEATURES = [
   f('new_2_0', 'New in version 2', 1, 'M1a', { title: 'New in version 2', key: 'feat.card.new_2_0', show: 'v2',
     text: 'One swipe harvests and plants. The Machine Shed, Winter Lights and golden soil are waiting too.' },
   { drip: 'v2', shop: false }),
+  // 2.1, for who joined with version 2: the farm guide as Grandma leaves (`show: 'guide'`: ui/v2-news.js), then a card for
+  // each big thing at its level, unless it was found already
+  f('farm_guide', 'The farm guide', 1, 'M1a', { title: 'Farm guide', key: 'feat.card.farm_guide', show: 'guide',
+    text: 'How it all works, on one page with pictures. It is always in the Farm book.' }, { drip: 'guide', shop: false }),
+  f('first_machine', 'The first machine', 10, 'M1a', { title: 'Your first machine', key: 'feat.card.first_machine',
+    show: { panel: 'shed', args: { machine: 'tractor' } },
+    text: 'The Tractor harvests ripe plots and plants them again, all with one tap. It waits in the Machine Shed.' },
+  { drip: 'machine', shop: false }),
+  f('first_soil', 'The first golden soil', 15, 'M1b', { title: 'Golden soil', key: 'feat.card.first_soil',
+    show: { panel: 'shed', args: { machine: 'soil' } },
+    text: 'Lay it on a plot and more of its harvests come double, for good. Start with one plot.' },
+  { drip: 'soil', shop: false }),
+  f('first_wagon', 'The merchant', 17, 'M2', { title: 'The merchant is here', key: 'feat.card.first_wagon',
+    show: { panel: 'wagon' },
+    text: 'His wagon stops at the gate with one good find a day. Each deal stays three days.' },
+  { drip: 'wagon', shop: false }),
 ];
 
 /** Who joined before this moment (server time: the release, 25 December 2026, 06:00 UTC) knew the farm before version 2. */

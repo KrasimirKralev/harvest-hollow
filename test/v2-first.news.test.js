@@ -18,7 +18,7 @@ const { LEVELS } = await import('../shared/content/levels.js');
 const { V2_SINCE } = await import('../shared/content/features.js');
 const { nextSystemCard, knewV1, v2NewsDue } = await import('../shared/rules/actions/social.js');
 const { createLevelup, newsAt } = await import('../public/js/ui/levelup.js');
-const { v2Tiles, v2Panel } = await import('../public/js/ui/v2-news.js');
+const { v2Tiles, v2Panel, guideTiles, guidePanel } = await import('../public/js/ui/v2-news.js');
 
 test('the rules: before any other card, once, and only for who joined before version 2', () => {
   const s = farmAt(12);
@@ -101,7 +101,11 @@ test('the chip opens the pictures at once; nobody touching it leaves it for the 
 });
 
 test('the four pictures: a Show me only where the place is there; the swipe shows a plot in the middle of the field', () => {
-  const e = env();
+  const low = document.createElement('div');
+  v2Panel(env(12).S).mount(low, { close() {} });
+  assert.equal(low.querySelector('.v2n-tile[data-v2="soil"] .btn'), null, 'below its level: no button to a locked page');
+  assert.match(low.querySelector('.v2n-tile[data-v2="soil"] .v2n-later').textContent, /From level 15/);
+  const e = env(16);
   e.s.farm.event = { ...(e.s.farm.event ?? {}), id: null };
   assert.deepEqual(v2Tiles(e.S).map((x) => x.id), ['swipe', 'shed', 'soil'], 'no Winter Lights outside its window');
   const body = document.createElement('div');
@@ -118,6 +122,57 @@ test('the four pictures: a Show me only where the place is there; the swipe show
   assert.deepEqual(e.log.opened.at(-1), ['shed', { machine: 'soil' }]);
   e.S.ui.panels.has = () => false;
   assert.equal(v2Tiles(e.S).find((x) => x.id === 'shed').show, null);
+});
+
+test('2.1: a farmer of version 2 gets the guide when Grandma leaves, then one card a big thing at its level, unless they found it', () => {
+  const s = farmAt(4);
+  for (const p of ['p1', 'p2']) s.players[p].joinedAt = V2_SINCE;
+  const next = (level) => { s.farm.xp = LEVELS[level - 1].xp; s.players.p1.play.n += 1000; return nextSystemCard(s, 'p1', { now: T0 }); };
+  const seen = (id) => actOk(s, 'markSeen', { kind: 'card', id }, { pid: 'p1', now: T0 });
+  s.players.p1.play.n = 0;
+  assert.notEqual(nextSystemCard(s, 'p1', { now: T0 }), 'farm_guide', 'while she teaches: one voice');
+  assert.equal(next(6), 'farm_guide');
+  seen('farm_guide');
+  assert.ok(!['farm_guide', 'first_machine', 'first_soil', 'first_wagon'].includes(next(9)));
+  assert.equal(next(10), 'first_machine', 'ahead of the older cards still waiting');
+  const bought = structuredClone(s);
+  bought.farm.machines.tractor = { tier: 1, by: 'p2', at: T0 };
+  assert.notEqual(nextSystemCard(bought, 'p1', { now: T0 }), 'first_machine', 'the farm has one: nothing to say');
+  seen('first_machine');
+  assert.equal(next(15), 'first_soil');
+  seen('first_soil');
+  assert.equal(next(17), 'first_wagon');
+  seen('first_wagon');
+  assert.ok(!['first_machine', 'first_soil', 'first_wagon'].includes(next(20)), 'each once');
+  const old = farmAt(17);
+  old.players.p1.seen.cards.new_2_0 = 1;
+  old.players.p1.play.n = 1000;
+  assert.ok(!['farm_guide', 'first_machine', 'first_soil', 'first_wagon'].includes(nextSystemCard(old, 'p1', { now: T0 })), 'who knew the farm before has had the four pictures');
+});
+
+test('2.1: the farm guide is one page for everybody: what is open first, the rest with its level; opening it is seeing it', () => {
+  const e = env(6);
+  createLevelup(e.S);
+  assert.ok(e.specs.guide, 'registered');
+  e.s.farm.event = { ...(e.s.farm.event ?? {}), id: null };
+  const body = document.createElement('div');
+  let closed = 0;
+  e.S.tutorial.restart = () => {};
+  guidePanel(e.S).mount(body, { close: () => { closed++; } });
+  const ids = body.querySelectorAll('.guide-row').map((x) => x.dataset.guide);
+  assert.deepEqual(ids, ['swipe', 'orders', 'animals', 'make', 'bring', 'shed', 'soil', 'wagon']);
+  const later = body.querySelectorAll('.guide-row.is-later');
+  assert.deepEqual(later.map((x) => [x.dataset.guide, x.querySelector('.guide-lvl').textContent.trim()]),
+    [['shed', 'From level 10'], ['soil', 'From level 15'], ['wagon', 'From level 17']]);
+  assert.ok(later.every((x) => x.tagName !== 'BUTTON'), 'a locked place is no button');
+  body.querySelector('[data-guide="swipe"]').click();
+  assert.equal(closed, 1, 'the page goes first, then the field');
+  assert.deepEqual(e.log.tools, ['hand']);
+  assert.equal(body.querySelector('[data-guide="again"]'), null, 'her first steps are over at level 6');
+  e.specs.guide.onClose();
+  e.specs.guide.onClose();
+  assert.deepEqual(e.log.done.filter(([, a]) => a.id === 'farm_guide').length, 1, 'found by itself: no card about it later, said once');
+  assert.ok(guideTiles(e.S).every((x) => x.icons.length === (x.id === 'swipe' ? 2 : 1)));
 });
 
 test('levels 2 to 5 name one new thing each', () => {

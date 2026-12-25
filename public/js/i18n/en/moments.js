@@ -96,7 +96,7 @@ export default {
   'moments.coach.end': 'I know farming: end the guide',
   'moments.coach.endTitle': 'End the guide?',
   'moments.coach.endLead': 'Grandma stops showing you the first steps.',
-  'moments.coach.endBody': 'You can bring her back any time: Settings, Farm, "Show the guide again".',
+  'moments.coach.endBody': 'You can bring her back any time: Farm book, Guide.',
   'moments.coach.endOk': 'End the guide',
   'moments.coach.endKeep': 'Keep the guide',
   'moments.coach.tip': 'Tip: ',

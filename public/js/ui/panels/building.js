@@ -234,7 +234,7 @@ export const buildingPanel = {
         // share the busy row: the first Make stays put under the second press (QA r2 P2-C1, carried P-10: with fewer
         // than 6 slots the buy card wrapped under a full-width strip and the recipes rose a row after the first Make)
         slots.append(h('div.pn-slot.pn-slot-strip', { role: 'listitem', style: { '--n': String(v.slots) } }, h('span.pn-slot-plus', { 'aria-hidden': 'true' }, '+'), h('span', t('farm.bld.queueOf', { n: 0, max: v.slots }))));
-        if (v.nextCost !== null) slots.append(buySlot(v));
+        if (moreSlots(v)) slots.append(buySlot(v));
         listRole(slots);
         return;
       }
@@ -249,9 +249,11 @@ export const buildingPanel = {
       for (let i = v.queue.length; i < v.slots; i++) {
         slots.append(h('div.pn-slot.empty', { role: 'listitem' }, h('span.pn-slot-plus', '+'), h('small', t('farm.bld.emptySlot'))));
       }
-      if (v.nextCost !== null) slots.append(buySlot(v));
+      if (moreSlots(v)) slots.append(buySlot(v));
       listRole(slots);
     }
+    // the first evening's sheet has one button, Make (2.1): a slot for 550 of a new farmer's 810 coins stood over it
+    const moreSlots = (v) => v.nextCost !== null && levelOf(ctx.store.state) >= 4;
 
     function buySlot(v) {
       return h('div.pn-slot.buy', { role: 'listitem' },

@@ -792,13 +792,13 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
       });
     });
     // the font and painting preloads and the <picture> sources: the same URL the CSS (relative url()s) and the <img> ask
-    // for, on the host, or here with its version (the inline script of index.html preloads the picker's painting itself)
+    // for, on the host, or here with its version (the inline scripts of index.html preload the paintings themselves)
     const picture = (u) => (base ? toAsset(u) : versioned(u) ?? u);
     html = html.replace(/<link\b[^>]*\brel=["']preload["'][^>]*>/gi, (tag) => tag.replace(/\bhref=(["'])(\/[^"'?#]*)\1/i,
       (all, q, url) => (fileOf(this.root, url) && this.info(fileOf(this.root, url).abs) ? `href=${q}${picture(url)}${q}` : all)));
     html = html.replace(/<(source|img)\b[^>]*\bsrcset=[^>]*>/gi, (tag) => tag.replace(/\bsrcset=(["'])([^"']*)\1/i, (all, q, set) =>
       `srcset=${q}${set.split(',').map((part) => part.trim().replace(/^(\/[^\s?#]*)/, (u) => (local(u) ? picture(u) : u))).join(', ')}${q}`));
-    if (!base) html = html.replace("'/assets/art/welcome.webp'", (all) => `'${picture('/assets/art/welcome.webp')}'`);
+    if (!base) html = html.replace(/'(\/assets\/art\/[\w-]+\.webp)'/g, (all, u) => `'${picture(u)}'`);
     // the asset packs (SV-03): their index rides in the game page; a changed model re-renders it (deps). Another page
     // (the multi-farm landing page) loads no models: no index there (it was 5.7 KB of the front door's 10 KB gzip)
     let meta = `<meta name="hh-build" content="${this.build}">`;
@@ -835,6 +835,8 @@ try { if (parent !== window) parent.postMessage({ hhSri: yes }, location.origin)
     html = /<meta\s+charset=[^>]*>/i.test(html)
       ? html.replace(/<meta\s+charset=[^>]*>/i, (m) => `${m}\n  ${meta}`)
       : html.replace(/<head(\s[^>]*)?>/i, (h) => `${h}\n  ${meta}`);
+    // the page's own comments are for whoever edits it: 1.5 KB gzip of every visit (2.1). Only comments that stand alone
+    if (name === 'index.html') html = html.replace(/^[ \t]*<!--(?:(?!-->)[\s\S])*-->[ \t]*\n/gm, '');
     if (probe && !base) html = html.replace(/<\/body>/i, () => `<script>${PROBE_LOADER}</script>\n</body>`);
     const body = Buffer.from(html);
     const page = { hash: me.hash, deps, body, etag: `"${sha(body).slice(0, 16)}"`, gz: zlib.gzipSync(body, { level: 6 }) };

@@ -20,11 +20,36 @@
   <!-- Fonts are vendored (public/assets/fonts, SIL OFL): LAN play may have no internet, and no public CDN (tech §12.1). -->
   <link rel="preload" href="/assets/fonts/fredoka-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/baloo2-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <!-- release 1.0 S8 (feel#3): the boot painting and the logo before the 275 module preloads (at 85 KB/s the painting
+  <!-- release 1.0 S8 (feel#3): the logo and the boot painting before the 275 module preloads (at 85 KB/s the painting
        came at 30.8 s, with these at 8 s); the slot picker's painting next. infra rewrites the hrefs for option 2 -->
-  <link rel="preload" as="image" href="/assets/art/welcome-couple.webp" fetchpriority="high" media="(min-width: 960px), (min-resolution: 1.5dppx)">
-  <link rel="preload" as="image" href="/assets/art/welcome-couple_960.webp" fetchpriority="high" media="(max-width: 959px) and (max-resolution: 1.49dppx)">
   <link rel="preload" as="image" href="/assets/art/logo.webp" fetchpriority="high">
+  <!-- the season's painting (2.1), the one css/shell.css will paint: html.winter from December to February -->
+  <script>
+    var hhWinter = (function () { var m = new Date().getMonth(); return m === 11 || m < 2; })();
+    (function () {
+      try {
+        if (hhWinter) document.documentElement.classList.add('winter');
+        var logo = document.querySelector('link[rel="preload"][href*="/assets/art/logo.webp"]');
+        var at = logo ? String(logo.getAttribute('href')) : '/assets/art/logo.webp';
+        var big = '(min-width: 960px), (min-resolution: 1.5dppx)';
+        var small = '(max-width: 959px) and (max-resolution: 1.49dppx)';
+        var wide = '(min-aspect-ratio: 751/1000) and ';
+        var ask = hhWinter ? [['/assets/art/winter-tall.webp', '(max-aspect-ratio: 3/4)'],
+          ['/assets/art/winter-couple.webp', big.split(', ').map(function (q) { return wide + q; }).join(', ')], ['/assets/art/winter-couple_960.webp', wide + small],
+          ['/assets/art/logo-snow.webp', '']]
+          : [['/assets/art/welcome-couple.webp', big], ['/assets/art/welcome-couple_960.webp', small]];
+        ask.forEach(function (x) {
+          var l = document.createElement('link');
+          l.rel = 'preload';
+          l.as = 'image';
+          l.setAttribute('fetchpriority', 'high');
+          if (x[1]) l.media = x[1];
+          l.href = at.replace(/\/assets\/art\/logo\.webp(?:\?.*)?$/, x[0]);
+          document.head.appendChild(l);
+        });
+      } catch (e) { /* the stylesheet asks for its painting itself */ }
+    })();
+  </script>
   <!-- the slot picker's painting only for a page that shows the picker: no farmer's key stored for this farm (QA r1
        S-12: a returning farmer's page logged "welcome.webp was preloaded but not used" all session). It sits beside the
        logo: the server moves the logo preload to the asset host for option 2, the same place the stylesheet's
@@ -48,7 +73,7 @@
         // a hosted farm's page (/f/<id>) without a key shows the farm gate first, which paints this painting only on a
         // wide screen (farm.css): a phone there preloaded it for nothing (QA r2 OBS-1, the multi host's warning gate)
         l.media = m ? '(min-width: 961px)' : '(min-width: 960px), (min-resolution: 1.5dppx)';
-        l.href = at.replace(/\/assets\/art\/logo\.webp(?:\?.*)?$/, '/assets/art/welcome.webp');
+        l.href = at.replace(/\/assets\/art\/logo\.webp(?:\?.*)?$/, typeof hhWinter !== 'undefined' && hhWinter ? '/assets/art/winter.webp' : '/assets/art/welcome.webp');
         document.head.appendChild(l);
       } catch (e) { /* storage blocked: the picker paints its painting when it shows */ }
     })();
@@ -173,12 +198,15 @@
     <div class="smoke" aria-hidden="true" data-rest="keep">
       <div class="plume plume--farm"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="plume plume--village"><i></i><i></i><i></i><i></i></div>
+      <b class="glow glow--porch"></b><b class="glow glow--loft"></b>
     </div>
+    <div class="snow" aria-hidden="true" data-rest="keep"><i></i><i></i><i></i></div>
     <div class="boot-card">
       <h1 class="boot-title"><picture><source srcset="/assets/art/logo.webp" type="image/webp">
         <img class="boot-logo" src="/assets/art/logo.png" alt="Harness Hollow" width="1200" height="538"></picture></h1>
       <p class="boot-line" id="boot-line"><span class="spin" aria-hidden="true"></span><span id="boot-text" role="status" aria-live="polite">Waking up the farm…</span><span class="boot-pct" id="boot-pct" aria-hidden="true"></span>
         <span class="boot-prog" aria-hidden="true"><i id="boot-prog"></i></span></p>
+      <p class="boot-tip" id="boot-tip" aria-hidden="true"></p>
       <!-- the language toggle (i18n): works before any module has loaded (the inline script below), remembered per device -->
       <div class="lang-pick" role="group" aria-label="English / Български"><button type="button" class="lang-opt" data-lang="en" lang="en">English</button><span class="lang-dot" aria-hidden="true">·</span><button type="button" class="lang-opt" data-lang="bg" lang="bg">Български</button></div>
     </div>
@@ -195,8 +223,21 @@
         var n = (navigator.languages && navigator.languages[0]) || navigator.language || '';
         L = /^bg\b/i.test(n) ? 'bg' : 'en';
       }
+      // one tip a visit: [en, bg]
+      var TIPS = [
+        ['Drag across ripe crops: they come in and the field is planted again.', 'Плъзни по зрелите култури: прибират се и нивата се засява отново.'],
+        ['Not sure what to do? Follow Grandma\u2019s arrow.', 'Чудиш се какво да правиш? Следвай стрелката на Баба.'],
+        ['Orders pay more than the stand, in coins and XP together.', 'Поръчките плащат повече от сергията, в монети и опит заедно.'],
+        ['Away for an hour? One tap can bring in everything that is ready.', 'Нямаше те час? С едно докосване прибираш всичко готово.'],
+        ['From level 10 a Tractor harvests and plants for you.', 'От ниво 10 трактор жъне и сее вместо теб.'],
+        ['From level 15, golden soil makes more harvests come double.', 'От ниво 15 златната почва дава по-често двойна реколта.']
+      ];
+      var tipNo = 0;
+      try { tipNo = (Number(localStorage.getItem('hh.tip')) || 0) % TIPS.length; localStorage.setItem('hh.tip', String(tipNo + 1)); } catch (e) { /* the first one */ }
       var opts = document.querySelectorAll('#boot .lang-opt');
       function paint(l, text) {
+        var tip = document.getElementById('boot-tip');
+        if (tip) tip.textContent = TIPS[tipNo][l === 'bg' ? 1 : 0];
         document.documentElement.lang = l;
         var t = document.getElementById('boot-text');
         if (t && text) t.textContent = T[l];
@@ -252,7 +293,9 @@
     <div class="smoke" aria-hidden="true" data-rest="keep">
       <div class="plume plume--farm"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="plume plume--village"><i></i><i></i><i></i><i></i></div>
+      <b class="glow glow--porch"></b><b class="glow glow--loft"></b>
     </div>
+    <div class="snow" aria-hidden="true" data-rest="keep"><i></i><i></i><i></i></div>
     <div class="slot-card wood">
       <!-- the carved wide logo above the card (art lane Hookup 4: the welcome painting keeps its sky free for it) -->
       <h1 class="slot-title" id="slot-title"><picture><source srcset="/assets/art/logo-wide.webp" type="image/webp">

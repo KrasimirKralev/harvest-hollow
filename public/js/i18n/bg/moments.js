@@ -92,7 +92,7 @@ export default {
   'moments.coach.end': 'Разбирам от ферми: край на водача',
   'moments.coach.endTitle': 'Край на водача?',
   'moments.coach.endLead': 'Баба спира да ти показва първите стъпки.',
-  'moments.coach.endBody': 'Можеш да я върнеш по всяко време: Настройки, Ферма, „Покажи водача пак“.',
+  'moments.coach.endBody': 'Можеш да я върнеш по всяко време: Книжка, „Помощ“.',
   'moments.coach.endOk': 'Край на водача',
   'moments.coach.endKeep': 'Остави водача',
   'moments.coach.tip': 'Съвет: ',

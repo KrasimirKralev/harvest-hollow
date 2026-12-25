@@ -441,14 +441,17 @@ export function createSettings(S) {
         grid.append(...S.harness.settingsRows(ctx));
       } else {
         const st = S.store.state;
+        const teach = Boolean(S.tutorial?.canTeach?.());
         grid.append(
           h('h3', t('settings.farm.ours')),
           h('div.set-row', h('span.lbl', t('settings.farm.name')), h('div.set-inline',
             h('strong.set-farm-name', farmName(st) ?? ''),
             h('button.btn.btn--sky.btn--small', { type: 'button', on: { click: () => { ctx.close(); S.ui.nameFarm(); } } }, t('settings.farm.rename')))),
-          h('div.set-row', h('span.lbl', t('settings.farm.guide')), h('div',
-            h('button.btn.btn--paper.btn--small', { type: 'button', dataset: { guide: 'again' }, on: { click: () => { ctx.close(); S.tutorial?.restart(); } } }, t('settings.farm.guideAgain'))),
-          h('span.help', t('settings.farm.guideHelp'))),
+          h('div.set-row', h('span.lbl', t(!teach ? 'feat.card.farm_guide.title' : 'settings.farm.guide')), h('div',
+            ...(S.ui.panels.has('guide') ? [h('button.btn.btn--sky.btn--small', { type: 'button', dataset: { guide: 'page' }, on: { click: () => { ctx.close(); S.ui.panels.open('guide'); } } }, t('first.guide.open'))] : []),
+            // only while she has something to teach: from level 6, or once a farmer was through, her button did nothing (2.1)
+            ...(!teach ? [] : [h('button.btn.btn--paper.btn--small', { type: 'button', dataset: { guide: 'again' }, on: { click: () => { ctx.close(); S.tutorial?.restart(); } } }, t('settings.farm.guideAgain'))])),
+          h('span.help', t(!teach ? 'first.guide.help' : 'settings.farm.guideHelp'))),
           ...(S.ui.panels.has('avatar') ? [h('div.set-row', h('span.lbl', t('settings.farm.farmer')), h('div',
             h('button.btn.btn--sky.btn--small', { type: 'button', dataset: { look: 'open' }, on: { click: () => { ctx.close(); S.ui.panels.open('avatar'); } } }, t('settings.farm.look'))),
           h('span.help', t('settings.farm.lookHelp')))] : []),

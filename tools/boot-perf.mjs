@@ -163,7 +163,7 @@ function recorder() {
   try {
     new PerformanceObserver((l) => {
       for (const e of l.getEntries()) {
-        if (/\/welcome-couple(_960)?\.webp/.test(e.name) && e.responseEnd > 0 && M.t.painting == null) M.t.painting = Math.round(e.responseEnd);
+        if (/\/(welcome-couple|winter-couple|winter-tall)(_960)?\.webp/.test(e.name) && e.responseEnd > 0 && M.t.painting == null) M.t.painting = Math.round(e.responseEnd);
       }
     }).observe({ type: 'resource', buffered: true });
   } catch { /* no resource timing */ }

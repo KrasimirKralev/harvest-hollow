@@ -1,6 +1,6 @@
 {
   "name": "harvest-hollow",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Harvest Hollow: a cozy 3D co-op farming game for two, in the browser. Play free online or self-host (Node + Three.js). Phones too.",
   "license": "MIT",

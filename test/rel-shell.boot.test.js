@@ -5,17 +5,66 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const html = read('public/index.html');
 const css = read('public/css/shell.css');
 
-test('S8: the painting preloads come before any script, the boot painting and the logo at high priority', () => {
+/** Runs the page's first inline script as if today were in `month` (0 = January): the links it adds and html's classes. */
+function seasonScript(month, logo = '/assets/art/logo.webp') {
+  const src = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  const links = [];
+  const classes = [];
+  const ctx = {
+    Date: class { getMonth() { return month; } },
+    document: { documentElement: { classList: { add: (c) => classes.push(c) } }, querySelector: () => ({ getAttribute: () => logo }),
+      createElement: () => ({ setAttribute(k, v) { this[k] = v; } }), head: { appendChild: (l) => links.push(l) } },
+  };
+  vm.runInNewContext(src, ctx);
+  return { links, classes, winter: ctx.hhWinter };
+}
+const names = (r) => r.links.map((l) => l.href.replace('/assets/art/', ''));
+
+test('S8: the logo\'s preload comes before any script; the first script, before the stylesheets, asks for the season\'s painting at high priority', () => {
   const pre = [...html.matchAll(/<link rel="preload" as="image" href="([^"]+)"([^>]*)>/g)];
-  assert.deepEqual(pre.map((m) => m[1]), ['/assets/art/welcome-couple.webp', '/assets/art/welcome-couple_960.webp', '/assets/art/logo.webp']);
-  for (const m of pre) assert.match(m[2], /fetchpriority="high"/, m[1]);
+  assert.deepEqual(pre.map((m) => m[1]), ['/assets/art/logo.webp']);
+  assert.match(pre[0][2], /fetchpriority="high"/);
   const firstScript = html.indexOf('<script');
-  assert.ok(firstScript > 0 && pre.every((m) => m.index < firstScript), 'before the first script (the server adds the module preloads after them)');
+  assert.ok(firstScript > pre[0].index && firstScript < html.indexOf('<link rel="stylesheet"'), 'before the stylesheets (the server adds the module preloads after them)');
+  for (const m of [2, 5, 10]) {
+    const r = seasonScript(m);
+    assert.deepEqual(names(r), ['welcome-couple.webp', 'welcome-couple_960.webp'], `month ${m}`);
+    assert.deepEqual([r.classes, r.winter], [[], false]);
+  }
+  for (const m of [11, 0, 1]) {
+    const r = seasonScript(m);
+    assert.deepEqual(names(r), ['winter-tall.webp', 'winter-couple.webp', 'winter-couple_960.webp', 'logo-snow.webp'], `month ${m}`);
+    assert.deepEqual([r.classes, r.winter], [['winter'], true]);
+  }
+  assert.ok([...seasonScript(0).links, ...seasonScript(6).links].every((l) => l.fetchpriority === 'high' && l.as === 'image'));
+  assert.deepEqual(seasonScript(0, 'https://h.example/b/1/public/assets/art/logo.webp?v=1').links[1].href, 'https://h.example/b/1/public/assets/art/winter-couple.webp', 'option 2: from the host\'s copy');
+});
+
+test('2.1: one screen asks for one painting: a tall one for its own, the rest by width and pixels, as the stylesheet does', () => {
+  const by = Object.fromEntries(seasonScript(0).links.map((l) => [l.href.replace('/assets/art/', ''), l.media]));
+  assert.equal(by['winter-tall.webp'], '(max-aspect-ratio: 3/4)');
+  for (const f of ['winter-couple.webp', 'winter-couple_960.webp']) assert.ok(by[f].split(', ').every((q) => q.startsWith('(min-aspect-ratio: 751/1000) and ')), f);
+  assert.match(css, /@media \(max-aspect-ratio: 3\/4\) \{\s*html\.winter #boot\.modal-layer \{ background: url\('\.\.\/assets\/art\/winter-tall\.webp'\)[^;]*var\(--lqip-wtall/);
+  assert.match(css, /html\.winter #boot\.modal-layer \{ background: url\([^)]*winter-couple_960[^)]*\)[^;]*var\(--lqip-wboot/);
+  assert.match(css, /html\.winter #slot-picker\.modal-layer \{ background: url\([^)]*winter_960[^)]*\)[^;]*var\(--lqip-wslot/);
+  assert.match(read('public/css/farm.css'), /html\.winter #farm-gate\.modal-layer \{ background-image: url\([^)]*winter_960/);
+});
+
+test('2.1: the snow falls by transforms only and rests with reduced motion; a tip in both languages stands under the progress', () => {
+  const fall = /@keyframes snow-fall \{([^@]*?)\} \}/.exec(css)?.[1] ?? '';
+  assert.match(fall, /transform/);
+  assert.doesNotMatch(fall, /background|top|left|filter/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ html\.winter body:not\(\.motion-set\) \.modal-layer > \.snow \{ display: none/);
+  assert.match(css, /html\.winter body\.motion-reduced \.modal-layer > \.snow \{ display: none/);
+  const tips = vm.runInNewContext(/var TIPS = (\[[\s\S]*?\n      \]);/.exec(html)[1]);
+  assert.ok(tips.length >= 5 && tips.every(([en, bg]) => en && /[а-я]/.test(bg) && en.length < 75 && bg.length < 80));
+  assert.match(html, /id="boot-tip" aria-hidden="true"/);
 });
 
 // QA r1 S-12 (jde#12, fbp#11, ap#2, ap#9): the slot picker's welcome.webp was preloaded for every page and a returning
@@ -23,6 +72,7 @@ test('S8: the painting preloads come before any script, the boot painting and th
 test('S-12: welcome.webp is preloaded only for a page with no farmer\'s key stored (the slot picker will show)', () => {
   assert.doesNotMatch(html, /<link rel="preload" as="image" href="\/assets\/art\/welcome\.webp"/, 'no static preload of the picker painting');
   const i = html.indexOf("'/assets/art/welcome.webp')");
+  assert.match(html.slice(html.lastIndexOf('<script>', i), i), /hhWinter \? '\/assets\/art\/winter\.webp'/, 'the season\'s one');
   assert.ok(i > 0, 'an inline script adds it');
   const script = html.slice(html.lastIndexOf('<script>', i), html.indexOf('</script>', i));
   assert.match(script, /localStorage\.getItem\(pre \+ 'tokens'\)/, 'it reads this farm\'s stored tokens');
@@ -32,9 +82,10 @@ test('S-12: welcome.webp is preloaded only for a page with no farmer\'s key stor
 });
 
 test('S8: an inline LQIP (under 1 KB each) lies under the boot and slot-picker paintings', () => {
-  for (const name of ['boot', 'slot']) {
-    const m = new RegExp(`--lqip-${name}:url\\((data:image/webp;base64,[A-Za-z0-9+/=]+)\\)`).exec(html);
-    assert.ok(m, `--lqip-${name} is inline in index.html`);
+  for (const name of ['boot', 'slot', 'wboot', 'wtall', 'wslot']) {
+    // winter's stand in the stylesheet that paints them: the host's page has a budget (36 KB)
+    const m = new RegExp(`--lqip-${name}: ?url\\((data:image/webp;base64,[A-Za-z0-9+/=]+)\\)`).exec(name[0] === 'w' ? css : html);
+    assert.ok(m, `--lqip-${name} is inline`);
     assert.ok(m[1].length < 1024, `--lqip-${name} is ${m[1].length} B`);
   }
   assert.match(css, /#boot\.modal-layer \{ background: url\([^)]*welcome-couple[^)]*\)[^;]*var\(--lqip-boot/, 'the boot curtain: painting over its LQIP');

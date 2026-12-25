@@ -97,6 +97,9 @@ V2.push({ gzipKB: 3.8, codeKB: 2.6 });
 V2.push({ gzipKB: 6.1, codeKB: 3.7 });
 // round 3's in the world (docs/agent-notes/v2-fix-world.md "Eager JS, round 3"): the farm at rest, no empty canvas. Measured +1.02 / +0.41 KB
 V2.push({ gzipKB: 1.0, codeKB: 0.4 });
+// 2.1 (rel-integration.md "Eager JS: 2.1, the first levels"): Grandma names the deed that brings the next level,
+// her arrow steps aside for a chip, the farm guide's cards. Measured 2,308.9 / 1,477.6 KB
+V2.push({ gzipKB: 4.1, codeKB: 2.8 });
 const RECORD = {
   gzipKB: HEAD.gzipKB + 186.67 + POWERUPS.gzipKB + SHOW_HARVEY.gzipKB + TAP_THROUGH.gzipKB
     + TOP_ROW_STACK.gzipKB + sumV2('gzipKB') + V2_FIX_UI.gzipKB,

@@ -289,6 +289,7 @@ test('pets are M1b (rules-economy builds them), the Hearts shop waits for M2', (
  * second building copy) need nothing new and map to []. A new M1b feature without an entry fails the gate.
  */
 const SUPPORT = {
+  first_soil: ['enrichSoil', 'markSeen'],
   pets: ['adoptPet', 'feedPet', 'petPet', '_petFind'],
   // owner wish 6 (wave 4): a breed chosen when adopting, changeable in the pet panel
   pet_breeds: ['adoptPet', 'petBreed'],

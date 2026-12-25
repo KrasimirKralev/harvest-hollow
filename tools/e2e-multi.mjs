@@ -183,7 +183,7 @@ function fontUsed(page, tag, text) {
 const lateFonts = [];
 // the same window for the picker's painting: tolerated only when a page did paint it (the slot picker or the farm gate
 // showed it as its background); a page that preloads it and never paints it fails, as in OBS-1
-const ART_LATE = /The resource \S+\/assets\/art\/welcome\.webp(\?v=\w+)? was preloaded using link preload but not used/;
+const ART_LATE = /The resource \S+\/assets\/art\/(?:welcome|winter)\.webp(\?v=\w+)? was preloaded using link preload but not used/;
 function artPainted(page, tag, text) {
   return (async () => {
     try {
@@ -192,7 +192,7 @@ function artPainted(page, tag, text) {
         return Boolean(window.__hhPainted?.welcome);
       });
       if (!painted) errors.push(`${tag} console warning: ${text}`);
-      else lateFonts.push(`${tag} welcome.webp`);
+      else lateFonts.push(`${tag} the picker's painting`);
     } catch (e) {
       errors.push(`${tag} console warning: ${text} (not verified: ${String(e.message || e).slice(0, 60)})`);
     }
@@ -234,7 +234,7 @@ async function device(tag, kind, { stars = null } = {}) {
     const look = () => {
       for (const el of document.querySelectorAll('#slot-picker, #farm-gate')) {
         if (el.hidden || !el.getClientRects().length) continue;
-        if (/\/assets\/art\/welcome\.webp/.test(getComputedStyle(el).backgroundImage)) (window.__hhPainted ??= {}).welcome = true;
+        if (/\/assets\/art\/(?:welcome|winter)\.webp/.test(getComputedStyle(el).backgroundImage)) (window.__hhPainted ??= {}).welcome = true;
       }
     };
     setInterval(look, 250);

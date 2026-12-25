@@ -319,6 +319,28 @@ body.motion-reduced .bring-rows li, body.motion-reduced .bring-veil { animation:
 .v2n-tile h3 { margin: 0; font: 800 1rem/1.15 var(--font-display); color: var(--v2-ink, #3B2A1C); }
 .v2n-tile p { flex: 1; margin: 0 0 6px; font: 500 .875rem/1.25 var(--font-ui); color: var(--v2-ink-2, #6A5138); }
 .v2n-tile .btn { align-self: stretch; min-height: 44px; }
+/* what a later level opens: its picture greyed, its level where the button would be (2.1) */
+.v2n-tile.is-later { background: var(--v2-paper, #FBF4E4); }
+.v2n-tile.is-later .v2n-pic { filter: saturate(.35); opacity: .75; }
+.v2n-later { align-self: stretch; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; font: 700 .875rem/1 var(--font-ui); color: var(--v2-ink-2, #6A5138); }
+/* the farm guide (2.1): one row a thing, the whole row goes there; two columns where there is room */
+.guide-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+.guide-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 72px; margin: 0; padding: 8px 12px 8px 8px; border: 0;
+  border-radius: var(--v2-r-card, 16px); background: var(--v2-card, #fff); box-shadow: var(--v2-edge), var(--v2-shadow-card); color: var(--v2-ink, #3B2A1C); text-align: left; font: 500 .9375rem/1.25 var(--font-ui); }
+button.guide-row { cursor: pointer; }
+button.guide-row:active { transform: translateY(1px); }
+@media (hover: hover) { button.guide-row:hover { background: var(--v2-honey, #FFE9A8); } }
+.guide-pic { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 12px; background: linear-gradient(#FFF2C9, #FBE3A2); }
+.guide-pic .ic { width: 48px; height: 48px; }
+.guide-row:is([data-guide="winter"], [data-guide="bring"]) .guide-pic { background: linear-gradient(#DDF0FA, #F6FBEF); }
+.guide-row:is([data-guide="orders"], [data-guide="shed"], [data-guide="wagon"]) .guide-pic { background: linear-gradient(#FBE7DA, #F6D3BE); }
+.guide-txt { display: grid; gap: 2px; min-width: 0; }
+.guide-txt b { font: 800 1.0625rem/1.15 var(--font-display); }
+.guide-txt span { color: var(--v2-ink-2, #6A5138); }
+.guide-go { font: 800 1.625rem/1 var(--font-display); color: var(--v2-ink-2, #6A5138); }
+.guide-row.is-later { background: var(--v2-paper, #FBF4E4); box-shadow: var(--v2-edge); }
+.guide-row.is-later .guide-pic { filter: saturate(.35); opacity: .75; }
+.guide-lvl { grid-column: 2 / -1; display: flex; align-items: center; gap: 5px; font: 700 .875rem/1.1 var(--font-ui); color: var(--v2-ink-2, #6A5138); }
 /* (all four buttons in one view at 360 x 640, in Bulgarian too: QA r2 S-14) */
 @media (max-width: 600px) and (max-height: 760px) { .v2n-pic { height: 44px; margin-bottom: 0; } .v2n-pic .ic { width: 42px; height: 42px; } .v2n-tile[data-v2="swipe"] .v2n-pic .ic + .ic { width: 34px; height: 34px; margin: 12px 0 0 -16px; } }
 

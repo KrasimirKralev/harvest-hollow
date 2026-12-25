@@ -182,7 +182,8 @@ export function createSeeds(S) {
         'aria-label': `${key === 'crop' ? '' : `${label}: `}${tr('toolbar.pop.seed', { name: N(o.crop, 'crops'), seed: o.price, d: fmtDuration(o.readyAt - now, { trim: true }) })} · ${readyText(now, o.readyAt - now, tz)}`,
         on: { click: () => on(key === 'same' ? null : o.crop, o.crop) } },
       h('span.ps-art', icon(o.crop, { size: 38 }), have ? h('span.ss-n', { 'aria-hidden': 'true' }, fmtShort(have)) : null),
-      h('span.ps-for', label),
+      // ("Strawberr-y" on a 360 px phone without a hyphenation dictionary)
+      h('span.ps-for', label.replace(/(\w{3,})berry$/, '$1\u00adberry')),
       h('span.ps-cost', icon('coins', { size: 15 }), h('b', n > 1 ? fmtShort(price) : fmt(price))),
       h('span.ps-when', when));
     };

@@ -1,0 +1,1 @@
+import{j as i,o as s,pa as e,qa as c}from"./chunk-LNJR6N3J.js";import{Da as f}from"./chunk-ZR64UGQT.js";var l="winter_lights";function p(m,y){if(!e(l))return null;let u=f.festivals.get(l),t=i(m,y),{y:n}=s(t);for(let r of[n,n-1]){let o=c(u,r);if(t>=o.from&&t<=o.to)return{y:r,to:o.to,daysLeft:o.to-t+1}}return null}export{p as a};

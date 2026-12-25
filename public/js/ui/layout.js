@@ -245,6 +245,7 @@ export function createLayout(S) {
         for (const b of [...(minis?.children ?? [])]) take(b, grids[bookPageOf(bookGroupOf(b.dataset?.dock))]);
         // Your look sits in the same row as the places that are yours (a grid of its own stacked them one per row)
         if (!phone && look) grids.you.append(look);
+        if (guide) grids.you.append(guide);
         if (settings) grids.you.append(settings);
         for (const [key, g] of Object.entries(grids)) {
           const sec0 = g.closest?.('section');
@@ -253,6 +254,7 @@ export function createLayout(S) {
       }
       // You: the numbers, then the places that are yours, then Your look (desktop: Settings has it too)
       const look = ui.panels.has('avatar') ? tile('smile', t('hud.edge.look'), { tile: 'look' }, () => { ctx.close(); ui.panels.open('avatar'); }) : null;
+      const guide = ui.panels.has('guide') ? tile('help', t('first.guide.tile'), { tile: 'guide' }, () => { ctx.close(); ui.panels.open('guide'); }, t('feat.card.farm_guide.title')) : null;
       const settings = phone ? tile('gear', t('game.key.settings'), { tile: 'settings' }, () => { ctx.close(); ui.panels.open('settings'); }) : null;
       const sections = [
         sec('week', t('dock.book.week'), grids.week),

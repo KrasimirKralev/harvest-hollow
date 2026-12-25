@@ -198,6 +198,8 @@ const GLYPHS = {
   note: `<path d="M9 7h22l8 8v26H9z" fill="#FFF4D6" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M31 7v8h8" fill="#EFD49A" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M15 22h17M15 28h17M15 34h10" stroke="#8A6440" stroke-width="2.5" stroke-linecap="round"/>`,
+  help: `<circle cx="24" cy="24" r="18" fill="#7CC4EE" stroke="${INK}" stroke-width="2.5"/><path d="M12 19c2-6 7-9 13-9" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="3" stroke-linecap="round"/>
+    <path d="M18.5 19.5c0-3.5 2.5-5.5 5.7-5.5s5.6 2 5.6 5.1c0 4-5.3 4.3-5.3 8.4" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/><circle cx="24.3" cy="34" r="2.6" fill="${INK}"/>`,
   book: `<path d="M4 13h40v27c-6-2-15-2-20 2-5-4-14-4-20-2z" fill="#D8573F" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M24 11c-4-4-11-4-16-2v26c5-2 12-2 16 2 4-4 11-4 16-2V9c-5-2-12-2-16 2z" fill="#FFF4D6" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>
     <path d="M24 11v26" stroke="${INK}" stroke-width="2.5"/><path d="M12 16c3-.8 5-.7 8 .4M12 22c3-.8 5-.7 8 .4M28 16.4c3-1.1 5-1.2 8-.4" fill="none" stroke="#C9A264" stroke-width="2" stroke-linecap="round"/>

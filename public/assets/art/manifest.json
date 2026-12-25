@@ -479,5 +479,55 @@
       "bytes": 56276
     }
   },
-  "totalBytes": 2223644
+  "winter": {
+    "1920": {
+      "file": "winter.webp",
+      "w": 1920,
+      "h": 1080,
+      "bytes": 132572
+    },
+    "960": {
+      "file": "winter_960.webp",
+      "w": 960,
+      "h": 540,
+      "bytes": 59618
+    }
+  },
+  "winter-couple": {
+    "1920": {
+      "file": "winter-couple.webp",
+      "w": 1920,
+      "h": 1080,
+      "bytes": 122876
+    },
+    "960": {
+      "file": "winter-couple_960.webp",
+      "w": 960,
+      "h": 540,
+      "bytes": 54444
+    }
+  },
+  "winter-tall": {
+    "full": {
+      "file": "winter-tall.webp",
+      "w": 1080,
+      "h": 1920,
+      "bytes": 116154
+    }
+  },
+  "logo-snow": {
+    "webp": {
+      "file": "logo-snow.webp",
+      "w": 900,
+      "h": 404,
+      "bytes": 30370
+    },
+    "wide": {
+      "file": "logo-wide-snow.webp",
+      "w": 900,
+      "h": 216,
+      "bytes": 15458
+    }
+  },
+  "totalBytes": 2755136
 }

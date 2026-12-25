@@ -444,6 +444,7 @@ test('the validator catches broken M2 data (furniture, track rewards, the fishin
 // docs/agent-notes/w3-rules-economy.md and w3-rules-goals.md; passive systems (rested XP, Gold mastery, Legacy) need
 // only the action that already carries them.
 const SUPPORT = {
+  first_wagon: ['wagonBuy', 'markSeen'],
   perks: ['perkPick', 'perkRespec'],
   rested_xp: ['harvest'],
   nursery: ['nurse', 'nursePick'],
