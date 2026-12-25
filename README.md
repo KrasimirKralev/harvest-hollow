@@ -281,7 +281,7 @@ than 3,400 tests are all in the repository. [The whole story](docs/how-it-was-bu
 ## Contributing
 
 Bug reports and ideas are welcome: open an [issue](https://github.com/KrasimirKralev/harvest-hollow/issues/new/choose), or
-start with a [good first issue](https://github.com/KrasimirKralev/harvest-hollow/labels/good%20first%20issue).
+start with an [open issue](https://github.com/KrasimirKralev/harvest-hollow/issues).
 [CONTRIBUTING.md](CONTRIBUTING.md) has the few rules that keep the game working for two players at once. The game speaks
 English and Bulgarian (Български). Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
