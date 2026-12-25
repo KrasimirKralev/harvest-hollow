@@ -20,7 +20,6 @@
   <a href="https://github.com/KrasimirKralev/harvest-hollow/releases"><img src="https://img.shields.io/github/v/release/KrasimirKralev/harvest-hollow?label=release&color=E0A030" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-3B7A57" alt="MIT licence"></a>
   <a href="https://github.com/KrasimirKralev/harvest-hollow/stargazers"><img src="https://img.shields.io/github/stars/KrasimirKralev/harvest-hollow?label=stars&color=3B6EA8" alt="Stars on GitHub"></a>
-  <a href="https://github.com/KrasimirKralev/harvest-hollow/labels/good%20first%20issue"><img src="https://img.shields.io/github/issues/KrasimirKralev/harvest-hollow/good%20first%20issue?label=good%20first%20issues&color=8A5BB0" alt="Good first issues"></a>
 </p>
 
 <p align="center">
